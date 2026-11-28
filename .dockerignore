@@ -3,6 +3,7 @@
 !package.json
 !package-lock.json
 !src/
+src/**
 !src/pilot-auth.ts
 !src/pilot-server.ts
 !src/serve-pilot.ts
