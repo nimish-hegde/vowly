@@ -55,3 +55,21 @@ The pilot serves the built React workspace at `/workspace` using the existing Go
 4. Deploy only with separate PM approval. Keep IAM private and retain the existing callback log exclusions. Authorize controlled testers separately for browser UAT. Verify two owners, first-time and returning onboarding, concurrent save handling, mobile account and sign-out, and immediate allowlist denial before inviting real users.
 
 Rollback routes traffic to the last private staging revision. Leave persisted workspace rows in place for recovery. Verify database recovery with synthetic workspace data before technical pilot release.
+
+## Authenticated text extraction
+
+The text extraction migration starts with its operator switch off. Keep both activation gates off during review and deployment preparation. The pilot endpoint accepts up to 8 KiB of pasted text from an authorized workspace member and returns a draft for existing quote review. It accepts no files. The local demo remains separate.
+
+After separate PM approval, verify the provider terms, supported regional endpoint, billing SKU/rates, disabled caching and logging, and the approved disclosure. Configure the dedicated runtime identity for regional Gemini on Google Cloud. Confirm the pinned `gemini-3.5-flash-lite` model and its worst-case context and output limits. The transport uses the workload identity and has no Developer API fallback. [Google Cloud model details](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-5-flash-lite)
+
+| Runtime setting | Expected value after approval |
+| --- | --- |
+| `VOWLY_GEMINI_CONFIGURATION_VERIFIED` | `true` after all gates pass |
+| `VOWLY_GEMINI_PROJECT` | Approved inference project |
+| `VOWLY_GEMINI_REGION` | Approved non-global region with model availability |
+| `VOWLY_GEMINI_INPUT_NANODOLLARS`, `VOWLY_GEMINI_OUTPUT_NANODOLLARS` | Reviewed upper rates per token in nanodollars, including reasoning at the output rate |
+| `VOWLY_GEMINI_DISCLOSURE` | Approved retention and processing disclosure shown before sending text |
+
+The database administrator can disable new inference immediately with `update pilot_private.extraction_settings set enabled = false where id;`. Requests already dispatched may still be billed. Only the administrator can enable the database switch after PM approval. The application writer has no direct access to the switch or ledger.
+
+The US$5 cap applies to this gateway's gross inference spend per UTC calendar month. The gateway reserves before dispatch, counts all attempts toward the quotas, deducts known usage after responses, and retains the full reservation on uncertain outcomes. New reservations pause for the last two minutes of the UTC month. The ledger stores request and authorization IDs, a text fingerprint for replay checks, and accounting metadata. It stores no raw quote or model response. Reconcile the ledger against provider billing before approving live use.

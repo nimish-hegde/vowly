@@ -7,9 +7,10 @@
     "node": ">=22.18.0"
   },
   "scripts": {
-    "test": "node --test src/calculator.test.ts src/validator.test.ts src/eval.test.ts src/extractor.test.ts src/telemetry.test.ts src/review.test.ts src/extract-handler.test.ts src/v05-uat.test.ts src/pilot-server.test.ts src/pilot-workspace-actions.test.ts scripts/run-model-benchmark.test.ts",
+    "test": "node --test src/calculator.test.ts src/validator.test.ts src/eval.test.ts src/extractor.test.ts src/telemetry.test.ts src/review.test.ts src/extract-handler.test.ts src/v05-uat.test.ts src/pilot-server.test.ts src/pilot-workspace-actions.test.ts src/pilot-extraction-provider.test.ts scripts/run-model-benchmark.test.ts",
     "test:financial-parity": "node --test scripts/financial-parity.test.ts",
     "test:pilot-db": "node --test src/pilot-workspaces.test.ts",
+    "test:pilot-extraction-db": "node --test src/pilot-extraction-ledger.test.ts",
     "eval": "node src/eval.ts",
     "eval:dev": "node src/eval.ts --split dev",
     "eval:regression": "node src/eval.ts --split regression",

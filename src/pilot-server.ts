@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createServer, type ServerResponse } from 'node:http';
 import type { PilotAuth } from './pilot-auth.ts';
+import { handlePilotExtraction, PILOT_EXTRACTION_API } from './pilot-extraction-http.ts';
 import { handleWorkspaceApi, isWorkspaceApi, workspaceJson, type PilotWorkspaceOptions } from './pilot-workspace-http.ts';
 
 const FLOW_COOKIE = '__Host-vowly-pilot-flow';
@@ -37,6 +38,10 @@ ${control}</main></html>`);
 function redirect(res: ServerResponse, location: string) {
   res.writeHead(303, { Location: location });
   res.end();
+}
+
+function isPilotApi(path: string) {
+  return isWorkspaceApi(path) || path === PILOT_EXTRACTION_API;
 }
 
 export function createPilotServer(origin: string, supabaseOrigin: string, auth: PilotAuth, pilot?: PilotWorkspaceOptions) {
@@ -77,12 +82,12 @@ export function createPilotServer(origin: string, supabaseOrigin: string, auth: 
         }
       }
 
-      if (pilot && (isWorkspaceApi(url.pathname) || (req.method === 'GET' && url.pathname === '/workspace'))) {
+      if (pilot && (isPilotApi(url.pathname) || (req.method === 'GET' && url.pathname === '/workspace'))) {
         const account = session && await auth.getIdentity(session.accessToken);
         if (!session || !account || sessions.get(sessionId) !== session || session.expiresAt <= Date.now()) {
           sessions.delete(sessionId);
           res.setHeader('Set-Cookie', cookie(SESSION_COOKIE, '', 0));
-          if (isWorkspaceApi(url.pathname)) workspaceJson(res, 401, { error: 'Sign in again to open your workspace.' });
+          if (isPilotApi(url.pathname)) workspaceJson(res, 401, { error: 'Sign in again to open your workspace.' });
           else redirect(res, '/');
           return;
         }
@@ -91,7 +96,14 @@ export function createPilotServer(origin: string, supabaseOrigin: string, auth: 
           res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(pilot.assets.page);
           return;
         }
-        await handleWorkspaceApi(req, res, url.pathname, origin, account, session.accessToken, pilot.workspaces);
+        if (url.pathname === PILOT_EXTRACTION_API) {
+          await handlePilotExtraction(
+            req, res, url, origin, account, session.accessToken, pilot.workspaces, pilot.extraction,
+            () => sessions.get(sessionId) === session && session.expiresAt > Date.now(),
+          );
+        } else {
+          await handleWorkspaceApi(req, res, url.pathname, origin, account, session.accessToken, pilot.workspaces);
+        }
         return;
       }
 
@@ -184,7 +196,7 @@ export function createPilotServer(origin: string, supabaseOrigin: string, auth: 
     } catch {
       if (!res.headersSent) {
         const path = req.url?.split('?')[0] ?? '';
-        if (isWorkspaceApi(path)) workspaceJson(res, 503, { error: 'The workspace is temporarily unavailable. Try again.' });
+        if (isPilotApi(path)) workspaceJson(res, 503, { error: 'The workspace is temporarily unavailable. Try again.' });
         else sendPage(res, 503, 'Sign-in is temporarily unavailable. Try again shortly.', path === '/auth/callback' ? 'restart' : 'login');
       } else res.end();
     }

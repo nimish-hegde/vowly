@@ -31,6 +31,7 @@ import {
 import { findAmbiguousLegacyOvertimeItems } from '../engine/legacyOvertimeReview';
 import { createManualQuoteDraft, hasIncompleteManualPricing } from '../engine/manualQuoteDraft';
 import { buildQuoteRevisionPreview, getApprovedRevisionBaseline } from '../engine/revisionPreview';
+import { extractPilotText, getPilotExtractionDisclosure, isPilotExtractionTextValid, PilotExtractionUnavailable } from '../services/pilotTextExtraction';
 import {
   ExtractionAttachmentInput,
   liveQuoteExtractor,
@@ -156,6 +157,11 @@ export function QuoteImportModal({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [unlinkedNotice, setUnlinkedNotice] = useState<string | null>(null);
   const isExtractingRef = useRef(false);
+  const [pilotDisclosure, setPilotDisclosure] = useState<string | null>(null);
+  const [pilotShareApproved, setPilotShareApproved] = useState(false);
+  const pilotRequestIds = useRef(new Map<string, string>());
+  const completedPilotRequests = useRef(new Set<string>());
+  const pilotRequest = useRef<AbortController | null>(null);
 
   // Input state
   const [sourceType, setSourceType] = useState<'pasted_message' | 'pdf' | 'screenshot'>(
@@ -192,6 +198,31 @@ export function QuoteImportModal({
   const [onboardingEventName, setOnboardingEventName] = useState('');
   const [onboardingPlannedGuests, setOnboardingPlannedGuests] = useState('');
   const [extractionMetaLabel, setExtractionMetaLabel] = useState<string | null>(null);
+  const isPilotTextValid = isPilot && isPilotExtractionTextValid(rawText);
+  const priorPilotRequest = pilotRequestIds.current.get(rawText);
+  const pilotRequestComplete = priorPilotRequest !== undefined && completedPilotRequests.current.has(priorPilotRequest);
+
+  useEffect(() => {
+    if (!isPilot || !isOpen) return;
+    const controller = new AbortController();
+    setPilotDisclosure(null);
+    setPilotShareApproved(false);
+    void getPilotExtractionDisclosure(
+      activeWorkspace.id,
+      AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+    ).then((disclosure) => {
+      if (!controller.signal.aborted) setPilotDisclosure(disclosure);
+    });
+    return () => {
+      controller.abort();
+      pilotRequest.current?.abort();
+      pilotRequest.current = null;
+    };
+  }, [isOpen, isPilot, activeWorkspace.id]);
+  useEffect(() => () => {
+    pilotRequestIds.current.clear();
+    completedPilotRequests.current.clear();
+  }, [activeWorkspace.id]);
 
   // Rotate playful loading messages while extracting
   useEffect(() => {
@@ -447,7 +478,7 @@ export function QuoteImportModal({
   };
 
   const handleRunExtraction = async () => {
-    if (isPilot) return;
+    if (isPilot && (!pilotDisclosure || !pilotShareApproved || !isPilotTextValid || pilotRequestComplete)) return;
     if (isExtractingRef.current) return;
     if (!rawText.trim() && !uploadedAttachment) return;
 
@@ -455,6 +486,10 @@ export function QuoteImportModal({
     setExtractError(null);
     setUnlinkedNotice(null);
     setStep('extracting');
+    const request = isPilot ? new AbortController() : null;
+    if (request) pilotRequest.current = request;
+    const requestId = request ? priorPilotRequest ?? crypto.randomUUID() : undefined;
+    if (requestId) pilotRequestIds.current.set(rawText, requestId);
 
     const contextualEvent =
       activeWorkspace.events.find((e) => selectedEventIds.includes(e.id)) ??
@@ -467,7 +502,7 @@ export function QuoteImportModal({
       const useDemoPreset = Boolean(selectedPresetId && !uploadedAttachment);
       const adapter = useDemoPreset ? simulatedQuoteExtractor : liveQuoteExtractor;
 
-      const result = await adapter.extractQuote({
+      const extractionInput = {
         sourceType,
         sourceChannel,
         rawText,
@@ -477,7 +512,15 @@ export function QuoteImportModal({
         presetId: selectedPresetId,
         targetVendorId: initialVendorId ?? undefined,
         targetEventIds: selectedEventIds.length > 0 ? selectedEventIds : undefined,
-      });
+      };
+      const result = request && requestId
+        ? await extractPilotText(
+          activeWorkspace.id, requestId, rawText,
+          AbortSignal.any([request.signal, AbortSignal.timeout(60_000)]),
+        )
+        : await adapter.extractQuote(extractionInput);
+      if (request && pilotRequest.current !== request) return;
+      if (requestId) completedPilotRequests.current.add(requestId);
 
       setVendorName(result.suggestedVendorName);
       const suggestedClean = result.suggestedVendorName.trim().toLowerCase();
@@ -501,7 +544,7 @@ export function QuoteImportModal({
           ).toFixed(1)}s`
         );
       } else {
-        setExtractionMetaLabel(useDemoPreset ? 'Demo preset (offline)' : null);
+        setExtractionMetaLabel(isPilot ? 'AI extraction' : useDemoPreset ? 'Demo preset (offline)' : null);
       }
 
       if (onCompleteForOnboarding) {
@@ -547,6 +590,10 @@ export function QuoteImportModal({
         );
       }
 
+      if (isPilot && resolvedVendor?.draftQuote) {
+        setUnlinkedNotice(`This quote will be saved separately to keep the draft for ${resolvedVendor.name} intact.`);
+        resolvedVendor = undefined;
+      }
       const importedRevision = onCompleteForOnboarding
         ? undefined
         : newRevisionDraft(resolvedVendor, 'partial');
@@ -573,6 +620,10 @@ export function QuoteImportModal({
       setStep('review');
       setMobilePane('extracted');
     } catch (err) {
+      if (request && pilotRequest.current !== request) return;
+      if (requestId && err instanceof PilotExtractionUnavailable) {
+        completedPilotRequests.current.add(requestId);
+      }
       setExtractError(
         err instanceof Error
           ? err.message
@@ -580,12 +631,21 @@ export function QuoteImportModal({
       );
       setStep('input');
     } finally {
-      isExtractingRef.current = false;
+      if (!request || pilotRequest.current === request) {
+        isExtractingRef.current = false;
+        if (request) pilotRequest.current = null;
+      }
     }
   };
 
   const handleManualEntry = () => {
     if (!isPilot && !rawText.trim() && !uploadedAttachment) return;
+    if (isPilot) {
+      pilotRequest.current?.abort();
+      pilotRequest.current = null;
+      isExtractingRef.current = false;
+      setExtractionMetaLabel(null);
+    }
 
     const target = activeWorkspace.vendors.find((vendor) => vendor.id === initialVendorId && !vendor.archived);
     const linked = target?.draftQuote ? undefined : target;
@@ -830,7 +890,7 @@ export function QuoteImportModal({
                   ? 'Import Vendor Quote'
                   : step === 'extracting'
                     ? 'Analyzing Your Quote'
-                    : revisionDraft ? 'Review quote revision' : isPilot ? 'Review Manual Quote' : 'Review Extracted Quote'}
+                    : revisionDraft ? 'Review quote revision' : isPilot ? 'Review Quote' : 'Review Extracted Quote'}
               </h2>
               {step === 'review' && isDemoVenue && <DemoDataNote />}
               {step === 'review' && extractionMetaLabel && (
@@ -842,7 +902,7 @@ export function QuoteImportModal({
             <p className="text-xs text-[#6B655C]">
               {step === 'input'
                 ? isPilot
-                  ? 'Enter quote details manually. You can paste a vendor message to keep it with your quote. AI extraction and file uploads are unavailable during this pilot.'
+                  ? 'Paste a vendor message or enter quote details manually. File uploads are unavailable during this pilot.'
                   : 'Paste a vendor message or upload a screenshot/PDF. Vowly extracts prices, inclusions, and payment terms.'
                 : step === 'extracting'
                   ? 'Extracting structured pricing, inclusions, and fine print.'
@@ -873,7 +933,7 @@ export function QuoteImportModal({
                     <div>{extractError}</div>
                   </div>
                 </div>
-                <div className="flex flex-wrap gap-2">
+                {!isPilot && <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={handleManualEntry}
@@ -890,7 +950,7 @@ export function QuoteImportModal({
                     <RefreshCw className="w-3.5 h-3.5" />
                     Retry
                   </button>
-                </div>
+                </div>}
               </div>
             )}
 
@@ -1024,6 +1084,10 @@ export function QuoteImportModal({
                   onChange={(e) => {
                     setRawText(e.target.value);
                     setSelectedPresetId(undefined);
+                    if (isPilot) {
+                      setPilotShareApproved(false);
+                      setExtractError(null);
+                    }
                   }}
                   placeholder="Paste an email, WhatsApp thread, or Instagram DM from a vendor..."
                   className="w-full rounded-xl border border-[#E5DED2] bg-[#FAF8F4] p-3.5 text-sm text-[#22201D] placeholder:text-[#9A9388] focus:outline-none focus:border-[#486755]"
@@ -1032,9 +1096,42 @@ export function QuoteImportModal({
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 {isPilot ? (
-                  <button type="button" onClick={handleManualEntry} className="rounded-xl bg-[#486755] px-5 py-2.5 text-sm font-medium text-white">
-                    Continue with manual entry
-                  </button>
+                  <div className="w-full space-y-4">
+                    {pilotDisclosure && (
+                      <div className="space-y-2 rounded-xl border border-[#E5DED2] bg-[#FAF8F4] p-3 text-xs text-[#6B655C]">
+                        <p>{pilotDisclosure}</p>
+                        <p>Remove any personal details you do not want to send.</p>
+                        {rawText.trim() && !isPilotTextValid && (
+                          <p role="status">The pasted text exceeds the 8,192-byte limit for AI extraction. Manual entry is still available.</p>
+                        )}
+                        <label className="flex items-start gap-2 font-medium text-[#22201D]">
+                          <input
+                            type="checkbox"
+                            checked={pilotShareApproved}
+                            onChange={(event) => setPilotShareApproved(event.target.checked)}
+                            disabled={!isPilotTextValid}
+                            className="mt-0.5 accent-[#486755]"
+                          />
+                          I agree to send this pasted text for AI extraction.
+                        </label>
+                      </div>
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" onClick={handleManualEntry} className="rounded-xl border border-[#486755] px-4 py-2.5 text-sm font-medium text-[#395344]">
+                        Continue with manual entry
+                      </button>
+                      {pilotDisclosure && (
+                        <button
+                          type="button"
+                          onClick={handleRunExtraction}
+                          disabled={!pilotShareApproved || !isPilotTextValid || pilotRequestComplete}
+                          className="rounded-xl bg-[#486755] px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50"
+                        >
+                          {pilotRequestComplete ? 'Extraction already requested' : priorPilotRequest ? 'Check extraction request' : 'Analyze text with AI'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 ) : <>
                 <span className="text-[11px] text-[#6B655C]">
                   {selectedPresetId
@@ -1102,12 +1199,17 @@ export function QuoteImportModal({
             </div>
             <div className="space-y-1.5 max-w-md">
               <h3 className="text-lg font-semibold text-[#22201D]">
-                {LOADING_MESSAGES[loadingMsgIdx]}
+                {isPilot ? 'Analyzing the pasted text…' : LOADING_MESSAGES[loadingMsgIdx]}
               </h3>
               <p className="text-xs text-[#6B655C]">
                 Reading your {uploadedAttachment ? uploadedAttachment.fileName : 'vendor message'} — checking pricing, inclusions, taxes, and payment terms.
               </p>
             </div>
+            {isPilot && (
+              <button type="button" onClick={handleManualEntry} className="rounded-xl border border-[#486755] px-4 py-2.5 text-sm font-medium text-[#395344]">
+                Continue with manual entry
+              </button>
+            )}
           </div>
         )}
 
@@ -2733,7 +2835,7 @@ export function QuoteImportModal({
                                 <option
                                   key={v.id}
                                   value={v.id}
-                                  disabled={Boolean(draftQuote.manualEntry && v.draftQuote && v.draftQuote.id !== draftQuote.id)}
+                                  disabled={Boolean((isPilot || draftQuote.manualEntry) && v.draftQuote && v.draftQuote.id !== draftQuote.id)}
                                 >
                                   Update {v.name} ({v.status})
                                 </option>
