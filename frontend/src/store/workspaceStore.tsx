@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { createDemoWorkspace } from '../data/demoWorkspace';
+import type { PilotConnection } from '../PilotWorkspace';
 import {
   calculateWorkspaceFinancials,
   WorkspaceFinancialSummary,
@@ -40,6 +41,7 @@ export interface ToastMessage {
 }
 
 interface WorkspaceContextValue {
+  pilotAccount: string | null;
   workspaces: WeddingWorkspace[];
   activeWorkspace: WeddingWorkspace;
   financials: WorkspaceFinancialSummary;
@@ -71,16 +73,16 @@ interface WorkspaceContextValue {
         'name' | 'coupleNames' | 'location' | 'dateRangeLabel' | 'budgetTarget'
       >
     >
-  ) => void;
+  ) => void | Promise<boolean>;
   resetDemoWorkspace: () => void;
 
   // Events
-  updateEventGuestCount: (eventId: string, guestCount: number | null) => void;
-  upsertEvent: (event: WeddingEvent) => void;
+  updateEventGuestCount: (eventId: string, guestCount: number | null) => void | Promise<boolean>;
+  upsertEvent: (event: WeddingEvent) => void | Promise<boolean>;
   deleteEvent: (eventId: string) => void;
 
   // Vendors & Quotes
-  addVendor: (vendor: Vendor, onViewVendor?: (vendorId: string) => void) => void;
+  addVendor: (vendor: Vendor, onViewVendor?: (vendorId: string) => void) => void | Promise<boolean>;
   updateVendor: (vendorId: string, patch: Partial<Pick<Vendor, 'status' | 'notes'>>) => void;
   setPreferredVendor: (vendorId: string) => void;
   setVendorArchived: (vendorId: string, archived: boolean, confirmedForecastRemoval?: boolean) => void;
@@ -89,13 +91,13 @@ interface WorkspaceContextValue {
     vendorId: string | null,
     newVendorPayload: Omit<Vendor, 'id' | 'quotes'> | null,
     draftQuote: Quote
-  ) => string | null;
+  ) => string | null | Promise<string | null>;
   approveQuote: (
     vendorId: string | null,
     newVendorPayload: Omit<Vendor, 'id' | 'quotes'> | null,
     approvedQuote: Quote,
     revisionNote?: string
-  ) => string | null;
+  ) => string | null | Promise<string | null>;
   confirmBooking: (payload: {
     vendorId: string;
     contractTotal: number;
@@ -103,16 +105,16 @@ interface WorkspaceContextValue {
       PaymentMilestone,
       'id' | 'vendorId' | 'vendorName' | 'isDemoVenue' | 'eventId' | 'eventLabel'
     >[];
-  }) => void;
+  }) => void | Promise<boolean>;
 
   // Manual Expenses
-  upsertManualExpense: (expense: ManualExpense) => void;
+  upsertManualExpense: (expense: ManualExpense) => void | Promise<boolean>;
   deleteManualExpense: (expenseId: string) => void;
 
   // Payments
-  markPaymentPaid: (paymentId: string, paidBy: string) => void;
+  markPaymentPaid: (paymentId: string, paidBy: string) => void | Promise<boolean>;
   undoPaymentPaid: (paymentId: string) => void;
-  updatePaymentPayer: (paymentId: string, payer: string) => void;
+  updatePaymentPayer: (paymentId: string, payer: string) => void | Promise<boolean>;
   togglePaymentReminder: (paymentId: string) => void;
 
   // Tasks & Collaboration
@@ -172,8 +174,14 @@ function loadInitialState(): {
   };
 }
 
-export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
-  const initial = useMemo(() => loadInitialState(), []);
+export function WorkspaceProvider({ children, pilot }: { children: React.ReactNode; pilot?: PilotConnection }) {
+  const initial = useMemo(() => {
+    if (pilot) return {
+      stored: { workspaces: [], activeWorkspaceId: '' },
+      isFirstTimeVisitor: false,
+    };
+    return loadInitialState();
+  }, []);
   const [store, setStore] = useState<StoredState>(initial.stored);
   const [hasSavedSession, setHasSavedSession] = useState<boolean>(
     !initial.isFirstTimeVisitor
@@ -188,20 +196,22 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   // Only persist once the user has chosen/created/resumed a workspace so first-time onboarding stays accurate
   useEffect(() => {
-    if (!hasSavedSession) return;
+    if (pilot || !hasSavedSession) return;
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
     } catch {
       // Ignore storage quota errors
     }
-  }, [store, hasSavedSession]);
+  }, [store, hasSavedSession, Boolean(pilot)]);
 
+  const pilotWorkspace = pilot?.record.workspace;
   const activeWorkspace = useMemo(() => {
     return (
+      pilotWorkspace ??
       store.workspaces.find((w) => w.id === store.activeWorkspaceId) ??
       store.workspaces[0]
     );
-  }, [store]);
+  }, [store, pilotWorkspace]);
 
   const financials = useMemo(
     () => calculateWorkspaceFinancials(activeWorkspace),
@@ -813,16 +823,27 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     pushToast(`Invitation sent to ${cleanName}`);
   };
 
+  const remote = <Args extends unknown[],>(type: string, local: (...args: Args) => void) =>
+    pilot ? (...args: Args) => pilot.apply(type, args).then(Boolean) : local;
+  const saveRemoteQuote = async (type: 'saveDraftQuote' | 'approveQuote', vendorId: string | null, args: unknown[]) => {
+    const targetId = vendorId ?? `ven-${crypto.randomUUID()}`;
+    args[type === 'saveDraftQuote' ? 3 : 4] = targetId;
+    const record = await pilot?.apply(type, args);
+    return record?.workspace.vendors.some((vendor) => vendor.id === targetId) ? targetId : null;
+  };
+  const unavailable = () => {};
+
   return (
     <WorkspaceContext.Provider
       value={{
-        workspaces: store.workspaces,
+        pilotAccount: pilot?.displayName ?? null,
+        workspaces: pilotWorkspace ? [pilotWorkspace] : store.workspaces,
         activeWorkspace,
         financials,
         activeNav,
         setActiveNav,
         showOnboarding,
-        setShowOnboarding,
+        setShowOnboarding: pilot ? unavailable : setShowOnboarding,
         hasExistingWorkspace: hasSavedSession,
         selectedVendorId,
         setSelectedVendorId,
@@ -831,32 +852,37 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         toasts,
         pushToast,
         dismissToast,
-        switchWorkspace,
-        createWorkspace,
-        enterDemoWorkspace,
-        updateWorkspaceMeta,
-        resetDemoWorkspace,
-        updateEventGuestCount,
-        upsertEvent,
-        deleteEvent,
-        addVendor,
-        updateVendor,
-        setPreferredVendor,
-        setVendorArchived,
-        toggleVendorAddOn,
-        saveDraftQuote,
-        approveQuote,
-        confirmBooking,
-        upsertManualExpense,
-        deleteManualExpense,
-        markPaymentPaid,
-        undoPaymentPaid,
-        updatePaymentPayer,
-        togglePaymentReminder,
-        reassignTask,
-        toggleTaskStatus,
-        addTask,
-        invitePartner,
+        switchWorkspace: pilot ? unavailable : switchWorkspace,
+        createWorkspace: pilot ? () => false : createWorkspace,
+        enterDemoWorkspace: pilot ? unavailable : enterDemoWorkspace,
+        updateWorkspaceMeta: remote('updateWorkspaceMeta', updateWorkspaceMeta),
+        resetDemoWorkspace: pilot ? unavailable : resetDemoWorkspace,
+        updateEventGuestCount: remote('updateEventGuestCount', updateEventGuestCount),
+        upsertEvent: remote('upsertEvent', upsertEvent),
+        deleteEvent: remote('deleteEvent', deleteEvent),
+        addVendor: pilot ? async (vendor, onViewVendor) => {
+          const record = await pilot.apply('addVendor', [vendor]);
+          if (!record) return false;
+          if (onViewVendor && record.workspace.vendors.some((item) => item.id === vendor.id)) onViewVendor(vendor.id);
+          return true;
+        } : addVendor,
+        updateVendor: remote('updateVendor', updateVendor),
+        setPreferredVendor: remote('setPreferredVendor', setPreferredVendor),
+        setVendorArchived: remote('setVendorArchived', setVendorArchived),
+        toggleVendorAddOn: remote('toggleVendorAddOn', toggleVendorAddOn),
+        saveDraftQuote: pilot ? (...args) => saveRemoteQuote('saveDraftQuote', args[0], args) : saveDraftQuote,
+        approveQuote: pilot ? (...args) => saveRemoteQuote('approveQuote', args[0], args) : approveQuote,
+        confirmBooking: remote('confirmBooking', confirmBooking),
+        upsertManualExpense: remote('upsertManualExpense', upsertManualExpense),
+        deleteManualExpense: remote('deleteManualExpense', deleteManualExpense),
+        markPaymentPaid: remote('markPaymentPaid', markPaymentPaid),
+        undoPaymentPaid: remote('undoPaymentPaid', undoPaymentPaid),
+        updatePaymentPayer: remote('updatePaymentPayer', updatePaymentPayer),
+        togglePaymentReminder: remote('togglePaymentReminder', togglePaymentReminder),
+        reassignTask: remote('reassignTask', reassignTask),
+        toggleTaskStatus: remote('toggleTaskStatus', toggleTaskStatus),
+        addTask: remote('addTask', addTask),
+        invitePartner: pilot ? unavailable : invitePartner,
       }}
     >
       {children}

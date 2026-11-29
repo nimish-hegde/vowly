@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Mail, RotateCcw, UserPlus, X } from 'lucide-react';
 import { CATEGORY_META } from '../engine/financialCalculator';
 import { useWorkspace } from '../store/workspaceStore';
+import { confirmWorkspaceFormChanges, workspaceFormChanges } from '../store/workspaceFormChanges';
 import {
   EventPlanningStatus,
   ManualExpense,
@@ -24,7 +25,7 @@ export function EventModal({
   editingEvent: WeddingEvent | null;
   onClose: () => void;
 }) {
-  const { upsertEvent } = useWorkspace();
+  const { activeWorkspace, pilotAccount, upsertEvent, pushToast } = useWorkspace();
 
   const [name, setName] = useState('');
   const [date, setDate] = useState('');
@@ -69,7 +70,7 @@ export function EventModal({
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
     const formattedDate = date
@@ -87,11 +88,11 @@ export function EventModal({
         ? Math.max(1, parseInt(trimmedGuests, 10))
         : null;
 
-    upsertEvent({
+    let draft: WeddingEvent = {
       id: editingEvent?.id ?? `evt-${Date.now()}`,
       name: name.trim(),
       date,
-      dateDisplay: formattedDate,
+      dateDisplay: editingEvent?.date === date ? editingEvent.dateDisplay : formattedDate,
       time: time.trim(),
       location: location.trim() || 'Location TBD',
       guestCount: parsedGuests,
@@ -102,8 +103,27 @@ export function EventModal({
           : null,
       tone,
       notes: notes.trim() || undefined,
-    });
-    onClose();
+    };
+    if (pilotAccount !== null && editingEvent) {
+      const current = activeWorkspace.events.find((event) => event.id === editingEvent.id);
+      if (!current) {
+        pushToast('This event was removed in another edit. Your form is still open.', 'amber');
+        return;
+      }
+      const { patch, conflicts } = workspaceFormChanges(editingEvent, draft, current, {
+        name: 'Event name', date: 'Date', dateDisplay: 'Displayed date', time: 'Time', location: 'Location',
+        guestCount: 'Guest count', status: 'Planning status', budgetAllowance: 'Budget allowance',
+        tone: 'Event color', notes: 'Notes',
+      }, ['date', 'dateDisplay']);
+      if (!confirmWorkspaceFormChanges(conflicts)) return;
+      if (!Object.keys(patch).length) {
+        onClose();
+        return;
+      }
+      draft = { ...current, ...patch };
+    }
+    const saved = upsertEvent(draft);
+    if (await saved !== false) onClose();
   };
 
   return (
@@ -286,7 +306,7 @@ export function ManualExpenseModal({
   editingExpense: ManualExpense | null;
   onClose: () => void;
 }) {
-  const { activeWorkspace, upsertManualExpense } = useWorkspace();
+  const { activeWorkspace, pilotAccount, upsertManualExpense, pushToast } = useWorkspace();
   const [name, setName] = useState('');
   const [category, setCategory] = useState<VendorCategory>('other');
   const [eventIds, setEventIds] = useState<string[]>([]);
@@ -319,13 +339,13 @@ export function ManualExpenseModal({
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
     const isUnpriced = priceSource === 'Unpriced / TBD' || allowanceStr.trim() === '';
     const amount = isUnpriced ? null : parseFloat(allowanceStr) || null;
 
-    upsertManualExpense({
+    let draft: ManualExpense = {
       id: editingExpense?.id ?? `exp-${Date.now()}`,
       name: name.trim(),
       category,
@@ -337,8 +357,32 @@ export function ManualExpenseModal({
       priceSource: amount === null ? 'Unpriced / TBD' : priceSource,
       status: amount === null ? 'Unpriced' : 'Estimated',
       notes: notes.trim() || undefined,
-    });
-    onClose();
+    };
+    if (pilotAccount !== null && editingExpense) {
+      const current = activeWorkspace.manualExpenses.find((expense) => expense.id === editingExpense.id);
+      if (!current) {
+        pushToast('This expense was removed in another edit. Your form is still open.', 'amber');
+        return;
+      }
+      const changedPricing = editingExpense.estimatedAmount !== draft.estimatedAmount || editingExpense.priceSource !== draft.priceSource;
+      const { patch, conflicts } = workspaceFormChanges(editingExpense, draft, current, {
+        name: 'Expense name', category: 'Category', eventIds: 'Events', notes: 'Notes',
+        ...(changedPricing && {
+          estimatedAmount: 'Estimated amount', budgetAllowance: 'Budget allowance',
+          priceSource: 'Price source', status: 'Status',
+        }),
+      }, changedPricing ? ['estimatedAmount', 'budgetAllowance', 'priceSource', 'status'] : []);
+      if (!confirmWorkspaceFormChanges(conflicts, (ids) =>
+        ids.map((id) => activeWorkspace.events.find((event) => event.id === id)?.name ?? 'Removed event').join(', ')
+      )) return;
+      if (!Object.keys(patch).length) {
+        onClose();
+        return;
+      }
+      draft = { ...current, ...patch };
+    }
+    const saved = upsertManualExpense(draft);
+    if (await saved !== false) onClose();
   };
 
   return (
@@ -531,7 +575,7 @@ export function AddVendorModal({
 
   const hasExplicitEventChoice = wholeWedding || eventIds.length > 0;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !hasExplicitEventChoice) return;
     const newVendor: Vendor = {
@@ -548,8 +592,7 @@ export function AddVendorModal({
       notes: notes.trim(),
       quotes: [],
     };
-    addVendor(newVendor, onViewVendor);
-    onClose();
+    if (await addVendor(newVendor, onViewVendor) !== false) onClose();
   };
 
   return (
@@ -890,8 +933,10 @@ export function SettingsModal({
   isOpen: boolean;
   onClose: () => void;
 }) {
-  const { activeWorkspace, updateWorkspaceMeta, resetDemoWorkspace } =
+  const { activeWorkspace, updateWorkspaceMeta, resetDemoWorkspace, pilotAccount } =
     useWorkspace();
+  const original = useRef(activeWorkspace);
+  const [workspaceName, setWorkspaceName] = useState(activeWorkspace.name);
   const [coupleNames, setCoupleNames] = useState(activeWorkspace.coupleNames);
   const [location, setLocation] = useState(activeWorkspace.location);
   const [dateRangeLabel, setDateRangeLabel] = useState(
@@ -903,19 +948,22 @@ export function SettingsModal({
 
   useEffect(() => {
     if (!isOpen) return;
+    original.current = activeWorkspace;
+    setWorkspaceName(activeWorkspace.name);
     setCoupleNames(activeWorkspace.coupleNames);
     setLocation(activeWorkspace.location);
     setDateRangeLabel(activeWorkspace.dateRangeLabel);
     setBudgetStr(
       activeWorkspace.budgetTarget !== null ? String(activeWorkspace.budgetTarget) : ''
     );
-  }, [isOpen, activeWorkspace]);
+  }, [isOpen, pilotAccount === null ? activeWorkspace : activeWorkspace.id]);
 
   if (!isOpen) return null;
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    updateWorkspaceMeta({
+    const draft = {
+      ...(pilotAccount !== null && { name: workspaceName.trim() || activeWorkspace.name }),
       coupleNames: coupleNames.trim() || activeWorkspace.coupleNames,
       location: location.trim() || activeWorkspace.location,
       dateRangeLabel: dateRangeLabel.trim() || 'Date TBD',
@@ -923,13 +971,24 @@ export function SettingsModal({
         budgetStr.trim() !== '' && !Number.isNaN(parseFloat(budgetStr))
           ? parseFloat(budgetStr)
           : null,
-    });
-    onClose();
+    };
+    if (pilotAccount !== null) {
+      const { patch, conflicts } = workspaceFormChanges(original.current, draft, activeWorkspace, {
+        name: 'Workspace name', coupleNames: 'Couple names', location: 'Location',
+        dateRangeLabel: 'Wedding date range', budgetTarget: 'Wedding budget target',
+      });
+      if (!confirmWorkspaceFormChanges(conflicts)) return;
+      if (Object.keys(patch).length && await updateWorkspaceMeta(patch) === false) return;
+      onClose();
+      return;
+    }
+    const saved = updateWorkspaceMeta(draft);
+    if (await saved !== false) onClose();
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div className="bg-white border border-[#E5DED2] rounded-2xl w-full max-w-lg overflow-hidden shadow-xl">
+      <div className={`bg-white border border-[#E5DED2] rounded-2xl w-full max-w-lg shadow-xl ${pilotAccount === null ? 'overflow-hidden' : 'max-h-[90dvh] overflow-y-auto'}`}>
         <div className="px-6 py-4 border-b border-[#E5DED2] flex items-center justify-between">
           <h2 className="text-base font-semibold text-[#22201D]">
             Workspace Settings & Data
@@ -944,6 +1003,13 @@ export function SettingsModal({
         </div>
 
         <form onSubmit={handleSave} className="p-6 space-y-4 text-xs">
+          {pilotAccount !== null && (
+            <label className="block">
+              <span className="mb-1 block font-medium text-[#22201D]">Workspace name</span>
+              <input required maxLength={100} value={workspaceName} onChange={(event) => setWorkspaceName(event.target.value)}
+                className="w-full rounded-xl border border-[#E5DED2] px-3 py-2 text-sm" />
+            </label>
+          )}
           <div>
             <label className="block font-medium text-[#22201D] mb-1">
               Couple names
@@ -1010,7 +1076,9 @@ export function SettingsModal({
           </div>
         </form>
 
-        <div className="px-6 py-4 bg-[#FAF8F4] border-t border-[#E5DED2] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        {pilotAccount !== null ? (
+          <p className="border-t border-[#E5DED2] px-6 py-3 text-xs text-[#6B655C]">Settings are saved to your private workspace.</p>
+        ) : <div className="px-6 py-4 bg-[#FAF8F4] border-t border-[#E5DED2] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="text-xs text-[#6B655C]">
             Changes are saved automatically in your browser. Reset anytime to restore Meera & Kabir’s original GTA demo data.
           </div>
@@ -1025,7 +1093,7 @@ export function SettingsModal({
             <RotateCcw className="w-3.5 h-3.5" />
             Reset Demo Data
           </button>
-        </div>
+        </div>}
       </div>
     </div>
   );

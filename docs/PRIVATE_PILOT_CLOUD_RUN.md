@@ -1,6 +1,6 @@
 # Restricted Cloud Run staging
 
-This runbook covers PR #29 on Issue #20. Deployment, API activation, and any new cloud resources require explicit PM approval. Keep the project on the free trial with zero out-of-pocket spending. Use controlled Google test accounts and synthetic data only.
+This runbook covers Cloud Run staging for Issue #20. Deployment, API activation, and any new cloud resources require explicit PM approval. Keep the project on the free trial with zero out-of-pocket spending. Use controlled Google test accounts and synthetic data only.
 
 ## Before deployment
 
@@ -24,7 +24,7 @@ Run from the repository root using Linux containers. The reserved test domains a
 ```powershell
 docker build --platform linux/amd64 -t vowly-pilot:local .
 if ($LASTEXITCODE -ne 0) { throw 'Pilot image build failed' }
-docker run --rm -d --name vowly-pilot-local -p 127.0.0.1:3080:8080 -e PORT=8080 -e VOWLY_PILOT_ORIGIN=https://pilot.example.test -e SUPABASE_URL=https://supabase.example.test -e SUPABASE_PUBLISHABLE_KEY=sb_publishable_synthetic vowly-pilot:local
+docker run --rm -d --name vowly-pilot-local -p 127.0.0.1:3080:8080 -e PORT=8080 -e VOWLY_PILOT_ORIGIN=https://pilot.example.test -e SUPABASE_URL=https://supabase.example.test -e SUPABASE_PUBLISHABLE_KEY=sb_publishable_synthetic -e VOWLY_WORKSPACE_DATABASE_URL=postgresql://synthetic:synthetic@127.0.0.1/synthetic vowly-pilot:local
 if ($LASTEXITCODE -ne 0) { throw 'Pilot container failed to start' }
 try {
   curl.exe --fail --retry 5 --retry-connrefused http://127.0.0.1:3080/
@@ -65,13 +65,14 @@ docker push "${image}:$revisionTag"
 $digestRef = '<full-image-reference-with-sha256-digest>'
 ```
 
-3. Deploy with the IAM invoker check enabled and no `allUsers` or `allAuthenticatedUsers` binding. Use a deliberately inert HTTPS origin until Cloud Run assigns its real URL. Pass the three settings through a local env YAML file outside the repository. Do not set `PORT` manually. Cloud Run sets it to 8080 by default. The image listens on `0.0.0.0` through `HOST` and serves the existing `npm run pilot` entry point. Leave Gemini and all extraction settings unset.
+3. Deploy with the IAM invoker check enabled and no `allUsers` or `allAuthenticatedUsers` binding. Use a deliberately inert HTTPS origin during initial bootstrap. Use an env YAML file outside the repository for non-secret settings. For the workspace build, complete the [owner workspace configuration](PRIVATE_PILOT_SETUP.md#owner-workspace-pr--issue-20) and inject the restricted database login from an approved runtime secret. Grant the runtime identity access to that secret only. Cloud Run supplies `PORT` and the image listens on `0.0.0.0`. Leave Gemini and all extraction settings unset.
 
 | Runtime variable | Value |
 |---|---|
 | `VOWLY_PILOT_ORIGIN` | `https://bootstrap.invalid` during the private bootstrap. Replace with the exact Cloud Run `status.url` before opening access. |
 | `SUPABASE_URL` | Exact HTTPS project origin for the existing Supabase `vowly-staging` project. |
 | `SUPABASE_PUBLISHABLE_KEY` | The same project's `sb_publishable_` key. |
+| `VOWLY_WORKSPACE_DATABASE_URL` | TLS-verified connection for the dedicated workspace writer login, injected from the approved runtime secret. |
 | `HOST` | `0.0.0.0` set by the container. |
 | `PORT` | Supplied by Cloud Run. |
 
@@ -107,7 +108,7 @@ try {
 ## Hosted verification before recommending merge
 
 - [ ] Record the result of the private callback logging probe before starting hosted OAuth testing.
-- [ ] Sign in with an approved controlled Google account and see only the protected empty landing page. Use a separate controlled account with no allowlist entry and verify denial. Verify sign-out, then sign in again and remove the tester from the allowlist. Verify the same browser loses access on the next request. Confirm secure, HttpOnly, SameSite cookies without recording values.
+- [ ] Sign in with an approved controlled Google account. On the workspace build, confirm a first-time tester reaches onboarding, creates an empty workspace, and returns to saved data. Verify two owners' workspace isolation, a stale edit, and mobile account controls. Use a controlled account without an allowlist entry to verify denial. Verify sign-out and confirm an existing session loses access on the next request after allowlist removal. Confirm secure, HttpOnly, SameSite cookies without recording values.
 - [ ] Check that `/api/state`, `/api/health`, `/index.html`, and POSTs to `/api/extract` and `/api/review/approve` return 404 with and without a pilot session. Verify the HTTP-to-HTTPS behavior and check billing activity against the project limits.
 - [ ] Keep the later AI gate separate. Verify US$10/month developer credit redemption, balance, and exact SKU eligibility before future inference. The application cap remains US$5/month gross. No Gemini use belongs in staging auth verification.
 

@@ -17,6 +17,7 @@ import {
 import { QuoteImportModal } from './components/QuoteImportModal';
 import { VendorDetailDrawer } from './components/VendorDetailDrawer';
 import { VendorsView } from './components/VendorsView';
+import { PilotWorkspace } from './PilotWorkspace';
 import { useWorkspace, WorkspaceProvider } from './store/workspaceStore';
 import { ManualExpense, WeddingEvent } from './types/vowly';
 
@@ -273,6 +274,15 @@ function VowlyAppContent() {
 }
 
 export default function App() {
+  if (window.location.pathname === '/workspace' || window.location.pathname === '/workspace/') {
+    return (
+      <PilotWorkspace render={(pilot) => (
+        <WorkspaceProvider pilot={pilot}>
+          <VowlyAppContent />
+        </WorkspaceProvider>
+      )} />
+    );
+  }
   return (
     <WorkspaceProvider>
       <VowlyAppContent />

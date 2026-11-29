@@ -41,4 +41,17 @@ PM approved the security architecture and a **US$5 monthly application-side AI c
 3. Deploy only `npm run pilot` on the staging HTTPS origin. Set `VOWLY_PILOT_ORIGIN` to that origin and configure `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` from the approved project. Terminate TLS at the ingress and forward only to the pilot server on its private listener. `PORT` defaults to 3000 and `HOST` defaults to loopback. Keep query strings, request bodies, and cookies out of auth route logs. Keep this deployment on one instance. The in-memory pilot sessions last up to 30 minutes and require sign-in again after a restart. No workspace data is stored in those sessions.
 4. Use two controlled synthetic Google accounts to confirm approved sign-in, rejection for an unlisted account, removal with an existing session, and sign-out. Verify legacy demo routes return 404 both signed out and signed in. Record the observed results before inviting pilot users. Local development continues to use `npm run ui` and the existing frontend dev command.
 
-Use the [Cloud Run staging runbook](PRIVATE_PILOT_CLOUD_RUN.md) for the deployment approval, remaining URL configuration, billing and logging checks, and rollback. The hosted Supabase and Google checks remain pending. No live AI is needed for this PR.
+Use the [Cloud Run staging runbook](PRIVATE_PILOT_CLOUD_RUN.md) for deployment approval, URL configuration, billing and logging checks, and rollback. The roadmap records the authentication-only hosted verification. Live AI stays disabled.
+
+## Owner workspace PR · Issue #20
+
+The pilot serves the built React workspace at `/workspace` using the existing Google callback and server-side session. The local demo still uses browser storage. Pilot data starts in Supabase and is never imported from the browser. First-time approved testers create one owner workspace with a name and CAD or USD. Quote import supports pasted text and manual review. Partner invitations, file uploads, and live extraction remain separate release gates.
+
+### Configuration after deployment approval
+
+1. Build the pilot container from the reviewed commit. The Docker build includes the React bundle and pilot server. The prior private staging revision remains the rollback target.
+2. Apply the new workspace migration to the approved Supabase project. It creates workspace and membership records with RLS, plus private guarded write functions. Keep automatic grants off and verify grants and workspace isolation with controlled accounts.
+3. Create a dedicated database login and grant it the `vowly_workspace_writer` role. Keep the login outside application-table grants and assign no administrative roles. Supply its TLS-verified connection string to `VOWLY_WORKSPACE_DATABASE_URL` through the approved runtime secret path. Keep the existing Supabase HTTPS URL, publishable key, and app origin. Browser requests use the existing opaque session cookie. The browser receives no database credential or Supabase session token.
+4. Deploy only with separate PM approval. Keep IAM private and retain the existing callback log exclusions. Authorize controlled testers separately for browser UAT. Verify two owners, first-time and returning onboarding, concurrent save handling, mobile account and sign-out, and immediate allowlist denial before inviting real users.
+
+Rollback routes traffic to the last private staging revision. Leave persisted workspace rows in place for recovery. Verify database recovery with synthetic workspace data before technical pilot release.

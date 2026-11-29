@@ -3,11 +3,13 @@ import { once } from 'node:events';
 import { test, type TestContext } from 'node:test';
 import { createSupabasePilotAuth, type PilotAuth } from './pilot-auth.ts';
 import { createPilotServer } from './pilot-server.ts';
+import type { PilotWorkspaceOptions } from './pilot-workspace-http.ts';
+import { WorkspaceConflict, type WorkspaceRecord } from './pilot-workspaces.ts';
 
 const origin = 'https://pilot.example.test';
 const supabase = 'https://supabase.example.test';
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, pilot?: PilotWorkspaceOptions) {
   let allowed = true;
   let unavailable = false;
   let signOutCalls = 0;
@@ -22,13 +24,17 @@ async function setup(t: TestContext) {
         },
       };
     },
-    async isAllowed(token) {
+    async getIdentity(token) {
       if (unavailable) throw new Error('internal provider error');
-      return allowed && token === 'synthetic-allowed';
+      if (!allowed || !['synthetic-allowed', 'synthetic-other-owner'].includes(token)) return null;
+      return {
+        userId: token === 'synthetic-allowed' ? '00000000-0000-4000-8000-000000000001' : '00000000-0000-4000-8000-000000000002',
+        displayName: 'Synthetic Tester',
+      };
     },
     async signOut() { signOutCalls++; },
   };
-  const server = createPilotServer(origin, supabase, provider).listen(0, '127.0.0.1');
+  const server = createPilotServer(origin, supabase, provider, pilot).listen(0, '127.0.0.1');
   t.after(() => new Promise<void>((done) => { server.close(() => done()); }));
   await once(server, 'listening');
   const address = server.address();
@@ -39,7 +45,7 @@ async function setup(t: TestContext) {
   const callback = (flow: string, code = 'synthetic-allowed') =>
     request('/auth/callback?code=' + code + '&next=https://outside.example.test', { headers: { Cookie: flow } });
   const flowCookie = async () => (await login()).headers.getSetCookie()[0]!.split(';')[0]!;
-  const session = async () => (await callback(await flowCookie())).headers.getSetCookie()[1]!.split(';')[0]!;
+  const session = async (code?: string) => (await callback(await flowCookie(), code)).headers.getSetCookie()[1]!.split(';')[0]!;
   return {
     request, login, callback, flowCookie, session,
     removeTester: () => { allowed = false; },
@@ -75,6 +81,7 @@ test('pilot rejects unlisted, expired, invalid, and unbound callbacks', async (t
     const response = await callback(await flowCookie(), code);
     assert.equal(response.status, 403);
     assert.equal(response.headers.getSetCookie().length, 1);
+    assert.match(await response.text(), /href="\/">Return to sign-in/);
   }
   assert.equal((await callback('')).status, 403);
 });
@@ -131,9 +138,11 @@ test('managed Auth adapter exchanges PKCE and checks a verified Google identity 
   const identity = await pending.exchange('synthetic-code');
   assert.ok(identity);
   assert.deepEqual(Object.keys(identity).sort(), ['accessToken', 'expiresAt']);
-  assert.equal(await auth.isAllowed(identity.accessToken), true);
+  assert.deepEqual(await auth.getIdentity(identity.accessToken), {
+    userId: '7bf8bd2e-f1ab-4a39-b149-000000000001', displayName: 'Planner',
+  });
   verified = false;
-  assert.equal(await auth.isAllowed(identity.accessToken), false);
+  assert.equal(await auth.getIdentity(identity.accessToken), null);
   await auth.signOut(identity.accessToken);
   assert.deepEqual(paths, ['/auth/v1/token', '/auth/v1/user', '/rest/v1/rpc/can_use_pilot', '/auth/v1/user', '/auth/v1/logout']);
 });
@@ -155,4 +164,66 @@ test('pilot denies cross-origin auth writes and never routes demo or workspace r
   assert.equal(logout.status, 303);
   assert.equal(signOutCalls(), 1);
   assert.match(await (await request('/', { headers: { Cookie } })).text(), /Sign in with Google/);
+});
+
+test('workspace onboarding, authorized actions, save conflicts, replay and revocation use the pilot session', async (t) => {
+  const workspaceId = '00000000-0000-4000-8000-000000000010';
+  const operationId = '00000000-0000-4000-8000-000000000011';
+  let saved: WorkspaceRecord | null = null;
+  let writes = 0;
+  const { request, session, callback, flowCookie, removeTester } = await setup(t, {
+    assets: { page: '<title>Workspace app</title>', assets: new Map() },
+    workspaces: {
+      async get(token) { return token === 'synthetic-allowed' ? saved : null; },
+      async create(_identity, input) {
+        return saved ??= {
+          version: 1,
+          workspace: {
+            id: workspaceId, name: input.name, currency: input.currency, coupleNames: input.displayName,
+            isDemoWorkspace: false, location: '', dateRangeLabel: '', weddingStyle: '', budgetTarget: null,
+            partners: [], events: [], vendors: [], manualExpenses: [], payments: [], tasks: [], activities: [],
+          },
+        };
+      },
+      async replay(_identity, _id, operation) { return operation === operationId ? saved : null; },
+      async save(_identity, _id, version, _operation, workspace) {
+        if (saved?.version !== version) throw new WorkspaceConflict();
+        writes++;
+        return saved = { version: version + 1, workspace };
+      },
+    },
+  });
+  const api = '/api/pilot/workspace';
+  const guestEntry = await request('/workspace');
+  assert.equal(guestEntry.headers.get('location'), '/');
+  assert.equal((await request(api)).status, 401);
+  const reply = await callback(await flowCookie());
+  assert.equal(reply.headers.get('location'), '/workspace');
+  const cookie = reply.headers.getSetCookie()[1]!.split(';')[0]!;
+  const read = () => request(api, { headers: { Cookie: cookie } });
+  const post = (path: string, body: unknown, authCookie = cookie, from = origin) => request(path, {
+    method: 'POST', headers: { Cookie: authCookie, Origin: from, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  assert.match(await (await request('/workspace', { headers: { Cookie: cookie } })).text(), /Workspace app/);
+  assert.deepEqual(await (await read()).json(), {
+    account: { id: '00000000-0000-4000-8000-000000000001', displayName: 'Synthetic Tester' }, record: null,
+  });
+  const input = { name: 'Synthetic Wedding', currency: 'CAD' };
+  assert.equal((await post(api, input)).status, 200);
+  assert.equal((await post(api, input)).status, 200);
+  const action = { workspaceId, version: 1, operationId, action: { type: 'updateWorkspaceMeta', args: [{ name: 'Saved wedding' }] } };
+  const other = await session('synthetic-other-owner');
+  assert.equal((await post(api + '/actions', action, other)).status, 403);
+  assert.equal((await post(api + '/actions', action, cookie, 'https://outside.example.test')).status, 403);
+  assert.equal((await post(api + '/actions', action)).status, 200);
+  assert.equal((await post(api + '/actions', action)).status, 200);
+  assert.equal(writes, 1);
+  assert.equal((await post(api + '/actions', { ...action, operationId: '00000000-0000-4000-8000-000000000012' })).status, 409);
+  assert.equal((await (await read()).json() as { record: WorkspaceRecord }).record.workspace.name, 'Saved wedding');
+  for (const path of ['/api/extract', '/api/review/approve']) {
+    assert.equal((await post(path, {})).status, 404);
+  }
+  removeTester();
+  assert.equal((await read()).status, 401);
 });

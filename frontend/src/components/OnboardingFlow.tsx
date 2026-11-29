@@ -21,6 +21,7 @@ import {
 } from '../types/vowly';
 import { ALL_PASTEL_TONES, PASTEL_TONES } from '../utils/pastelStyles';
 import { QuoteImportModal } from './QuoteImportModal';
+import { WorkspaceCurrencySelect } from './WorkspaceCurrencySelect';
 
 interface OnboardingFlowProps {
   onCloseToWorkspace: () => void;
@@ -635,15 +636,12 @@ export function OnboardingFlow({ onCloseToWorkspace }: OnboardingFlowProps) {
                     >
                       Workspace currency
                     </label>
-                    <select
+                    <WorkspaceCurrencySelect
                       id="workspace-currency"
                       value={workspaceCurrency}
-                      onChange={(e) => setWorkspaceCurrency(e.target.value === 'USD' ? 'USD' : 'CAD')}
+                      onChange={setWorkspaceCurrency}
                       className="w-full rounded-xl border border-[#E5DED2] bg-white px-3.5 py-2.5 text-xs text-[#22201D]"
-                    >
-                      <option value="CAD">CAD (Canadian dollar)</option>
-                      <option value="USD">USD (US dollar)</option>
-                    </select>
+                    />
                   </div>
                   <div>
                     <label

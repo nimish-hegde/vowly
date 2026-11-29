@@ -1,6 +1,6 @@
 # Vowly Roadmap & Decision Log
 
-**Last updated:** November 28, 2026
+**Last updated:** November 29, 2026
 
 **Related docs:** [Product spec](PRODUCT_SPEC.md) · [AI eval report](EVAL_REPORT.md) · [Changelog](../CHANGELOG.md) · [Agent instructions](../AGENTS.md)
 
@@ -8,7 +8,7 @@ This document is the single living tracker for Vowly milestones, PM-owned accept
 
 ---
 
-## Living Milestone & Acceptance-Criteria Tracker (Nov 28, 2026)
+## Living Milestone & Acceptance-Criteria Tracker (Nov 29, 2026)
 
 | Milestone | Scope | Measurable Acceptance Criteria (PM Gate) | Status | Ship / Hold |
 |---|---|---|---|---|
@@ -17,7 +17,7 @@ This document is the single living tracker for Vowly milestones, PM-owned accept
 | **v0.4** | Interactive React frontend prototype (`frontend/`, mock mode) & financial safeguards | Production build + type-check pass; centralized booking eligibility across all entry points; draft revision isolation; unpaid-by-default deposits; 0 secrets/personal data. | Done (`#12`) | Shipped |
 | **v0.4.x (Framework)** | Reusable Antigravity development framework (`AGENTS.md`, 4 workflow skills, roadmap/decision log, PR template) | Persistent rules cover architecture, financial safeguards, eval standards, UX metrics, agent orchestration, and PM gates; zero application code changes. | Done (`#14`) | Shipped |
 | **v0.5** | Real multimodal AI quote import & progressive-disclosure quote review | Real Gemini text/image/PDF extraction via server-side API; mutually exclusive packages & package-scoped terms; conditional overtime & extra-guest thresholds; unknown tax booking gate; manual editing with revision history; live Gemini evals with **0 critical financial errors** and **0 currency guesses**; browser E2E UAT passing. | Done (`#13`) | **Shipped** (`a0b942c`) — `53/53` backend, `17/17` frontend, `66/66` mock & `66/66` live Gemini (`0` blockers) |
-| **v0.6** | Private pilot readiness: multimodal holdout & model benchmark (`#15`), shared deterministic financial engine (`#16`), extraction accuracy (`#21`), category-aware comparison (`#17`), follow-up delegation (`#4`), backend persistence & partner collaboration (`#20`, `#5`) | Shared backend/frontend deterministic engine (`30/30` parity); frozen 30-case multimodal benchmark; `0` critical financial errors on live evals; category-aware vendor & package comparison; auth, persistence, and helper-link delegation (`#4`, `#5`). | **In progress.** `#15`, `#16`, `#17`, and `#21` shipped. Restricted sign-in and private staging are complete under `#20`. `#4`, `#5`, and the remaining `#20` work are planned. | In progress |
+| **v0.6** | Private pilot readiness: multimodal holdout & model benchmark (`#15`), shared deterministic financial engine (`#16`), extraction accuracy (`#21`), category-aware comparison (`#17`), follow-up delegation (`#4`), backend persistence & partner collaboration (`#20`, `#5`) | Shared backend/frontend deterministic engine (`30/30` parity); frozen 30-case multimodal benchmark; `0` critical financial errors on live evals; category-aware vendor & package comparison; auth, persistence, and helper-link delegation (`#4`, `#5`). | **In progress.** `#15`, `#16`, `#17`, and `#21` shipped. Restricted sign-in and private staging are complete under `#20`. Owner workspace persistence is in review. | In progress |
 | **v0.7+** | Vendor/event/budget UX polish & scale | Vendor archiving & duplicate management (`#18`), event/budget setup improvements (`#19`), Google Places autocomplete, and multi-installment booking schedules. | Basic archiving shipped in [PR #28](https://github.com/nimish-hegde/vowly/pull/28). Duplicate detection and vendor merging are deferred. Other improvements are planned. | Partially shipped |
 
 ---
@@ -202,3 +202,10 @@ Record significant product, architecture, and model decisions here as they are m
 - **Changes:** Supabase Google OAuth and a server-checked tester allowlist protect an empty pilot landing page. Cloud Run staging runs in Montréal with IAM protection, and the local demo remains available. The [staging runbook](PRIVATE_PILOT_CLOUD_RUN.md) records deployment, logging privacy, and rollback controls.
 - **Verification:** Controlled accounts confirmed approved sign-in, denial of an unapproved account, sign-out, and immediate allowlist revocation. Legacy routes returned HTTP 404 with and without a pilot session. IAM was restored after UAT, anonymous requests returned HTTP 403, and Cloud Run admin audit records remained available. UAT used zero live AI calls and no real wedding data.
 - **Decision:** PM approved the authentication slice after hosted UAT. [PR #29](https://github.com/nimish-hegde/vowly/pull/29) shipped at [`84c8c20`](https://github.com/nimish-hegde/vowly/commit/84c8c20cee0b16c0d848d28d02fb39b4de54d617). Keep staging private and hold pilot invitations and real-document AI processing until their release gates pass.
+
+### D-015 — Issue #20 owner workspace and persistence
+
+- **Acceptance criteria:** Approved testers can sign in, create exactly one empty workspace, and return to saved edits. A second owner, a signed-out account, and a revoked tester cannot access that workspace. Concurrent saves produce one write and one visible conflict. Retrying a write cannot create duplicate commitments.
+- **Scope:** Reuse the React workspace, Google session, and financial transitions. Supabase stores the current workspace and separate memberships. The pilot supports manual quote entry and explicit save feedback. Partner invitations, private file uploads, and Gemini activation remain separate release gates.
+- **Verification:** 78 backend tests, 165 frontend tests, 33 financial parity tests, and 70 offline extraction cases passed. Frontend type-check, production build, and local pilot container smoke passed. Five tests against disposable PostgreSQL 17 verified RLS, restricted writes, concurrency and retries. A synthetic restore preserved workspace data and access policies. Local Chrome with a synthetic OAuth provider and real PostgreSQL verified two isolated owners, denied unapproved access, persisted manual drafts, failed-save retry, two-tab conflict recovery, and account sign-out at 390px. The local demo opened independently.
+- **Release gate:** Hold for independent review and explicit PM approval. Verify Google sign-in and Supabase configuration on the hosted build after deployment approval. Staging remains private.

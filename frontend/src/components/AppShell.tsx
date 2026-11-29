@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useWorkspace } from '../store/workspaceStore';
+import { PilotAccountMenu } from '../PilotWorkspace';
 import { NavSection } from '../types/vowly';
 import { PASTEL_TONES } from '../utils/pastelStyles';
 
@@ -51,6 +52,7 @@ export function AppShell({
   onOpenSettingsModal,
 }: AppShellProps) {
   const {
+    pilotAccount,
     workspaces,
     activeWorkspace,
     activeNav,
@@ -99,6 +101,11 @@ export function AppShell({
           </div>
 
           {/* Workspace Selector */}
+          {pilotAccount !== null ? (
+            <div className="rounded-xl border border-[#E5DED2] bg-white px-3 py-2.5 text-xs font-semibold break-words">
+              {activeWorkspace.name}
+            </div>
+          ) : (
           <div className="relative" ref={wsRef}>
             <button
               type="button"
@@ -171,6 +178,7 @@ export function AppShell({
               </div>
             )}
           </div>
+          )}
 
           {/* Prominent + Add Action */}
           <div className="relative" ref={addRef}>
@@ -268,25 +276,25 @@ export function AppShell({
 
         {/* Secondary Sidebar Controls */}
         <div className="pt-4 border-t border-[#E5DED2] space-y-1">
-          <button
+          {pilotAccount === null && <button
             type="button"
             onClick={onOpenPartnerModal}
             className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#5A544C] hover:bg-white/70 hover:text-[#22201D] cursor-pointer"
           >
             <UserPlus className="w-4 h-4 text-[#7C756B]" />
             Partner collaboration
-          </button>
+          </button>}
           <button
             type="button"
             onClick={onOpenSettingsModal}
             className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#5A544C] hover:bg-white/70 hover:text-[#22201D] cursor-pointer"
           >
             <Settings className="w-4 h-4 text-[#7C756B]" />
-            Settings & Reset Demo
+            {pilotAccount === null ? 'Settings & Reset Demo' : 'Workspace settings'}
           </button>
 
           {/* Profile */}
-          {primaryPartner && (
+          {pilotAccount !== null ? <PilotAccountMenu displayName={pilotAccount} /> : primaryPartner && (
             <button
               type="button"
               onClick={onOpenPartnerModal}
@@ -330,17 +338,17 @@ export function AppShell({
               onClick={onOpenSettingsModal}
               className="text-xs font-medium text-[#6B655C] truncate"
             >
-              {activeWorkspace.coupleNames}
+              {pilotAccount === null ? activeWorkspace.coupleNames : activeWorkspace.name}
             </button>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <button
+            {pilotAccount !== null ? <PilotAccountMenu displayName={pilotAccount} /> : <button
               type="button"
               onClick={() => setShowOnboarding(true)}
               className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-[#E5DED2] text-[#6B655C] whitespace-nowrap"
             >
               New
-            </button>
+            </button>}
             <button
               type="button"
               onClick={onOpenQuoteImport}

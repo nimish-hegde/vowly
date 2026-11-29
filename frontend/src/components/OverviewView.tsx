@@ -43,6 +43,7 @@ export function OverviewView({
 }: OverviewViewProps) {
   const {
     activeWorkspace,
+    pilotAccount,
     financials,
     setActiveNav,
     updateWorkspaceMeta,
@@ -83,12 +84,11 @@ export function OverviewView({
   const isOverTarget =
     financials.remainingBudget !== null && financials.remainingBudget < 0;
 
-  const handleSaveTarget = (e: React.FormEvent) => {
+  const handleSaveTarget = async (e: React.FormEvent) => {
     e.preventDefault();
     const parsed = parseFloat(targetInput);
     if (!Number.isNaN(parsed) && parsed > 0) {
-      updateWorkspaceMeta({ budgetTarget: parsed });
-      setEditingTarget(false);
+      if (await updateWorkspaceMeta({ budgetTarget: parsed }) !== false) setEditingTarget(false);
     }
   };
 
@@ -109,7 +109,7 @@ export function OverviewView({
             )}
           </div>
           <h1 className="mt-1 font-editorial text-2xl sm:text-3xl font-medium tracking-tight text-[#22201D]">
-            {activeWorkspace.coupleNames}
+            {pilotAccount === null ? activeWorkspace.coupleNames : activeWorkspace.name}
           </h1>
         </div>
 

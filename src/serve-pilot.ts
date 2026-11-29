@@ -1,5 +1,7 @@
 import { createSupabasePilotAuth } from './pilot-auth.ts';
 import { createPilotServer } from './pilot-server.ts';
+import { loadPilotAssets } from './pilot-workspace-http.ts';
+import { createSupabasePilotWorkspaces } from './pilot-workspaces.ts';
 
 function httpsOrigin(value: string | undefined) {
   if (!value) return null;
@@ -15,12 +17,15 @@ function httpsOrigin(value: string | undefined) {
 const origin = httpsOrigin(process.env.VOWLY_PILOT_ORIGIN);
 const supabase = httpsOrigin(process.env.SUPABASE_URL);
 const key = process.env.SUPABASE_PUBLISHABLE_KEY;
-if (!origin || !supabase || !key?.startsWith('sb_publishable_')) {
-  throw new Error('Pilot requires HTTPS origins and a Supabase publishable key.');
+const database = process.env.VOWLY_WORKSPACE_DATABASE_URL;
+if (!origin || !supabase || !key?.startsWith('sb_publishable_') || !database) {
+  throw new Error('Pilot requires HTTPS origins, a Supabase publishable key, and the restricted workspace database connection.');
 }
 
 const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? '127.0.0.1';
-createPilotServer(origin, supabase, createSupabasePilotAuth(supabase, key)).listen(port, host, () => {
+const workspaces = createSupabasePilotWorkspaces(supabase, key, database);
+const assets = loadPilotAssets(process.env.VOWLY_PILOT_ASSETS ?? 'frontend/dist');
+createPilotServer(origin, supabase, createSupabasePilotAuth(supabase, key), { workspaces, assets }).listen(port, host, () => {
   console.log('Vowly private pilot listening behind HTTPS ingress.');
 });

@@ -24,6 +24,7 @@ import { useWorkspace } from '../store/workspaceStore';
 import { WeddingEvent } from '../types/vowly';
 import { PASTEL_TONES } from '../utils/pastelStyles';
 import { DemoDataNote, StatusText } from './DemoLabel';
+import { PilotGuestCountInput } from './PilotGuestCountInput';
 
 interface EventsViewProps {
   onCreateEvent: () => void;
@@ -44,6 +45,7 @@ export function EventsView({
 }: EventsViewProps) {
   const {
     activeWorkspace,
+    pilotAccount,
     financials,
     selectedEventId,
     setSelectedEventId,
@@ -329,7 +331,9 @@ export function EventsView({
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    {pilotAccount !== null ? (
+                      <PilotGuestCountInput key={currentEvent.id} event={currentEvent} label="Saved event guest count" stepper />
+                    ) : <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() => handleStepGuests(-10)}
@@ -356,7 +360,7 @@ export function EventsView({
                       >
                         +10
                       </button>
-                    </div>
+                    </div>}
 
                     {/* Resulting Estimate & Signed CAD Delta right alongside */}
                     {guestImpact && (
