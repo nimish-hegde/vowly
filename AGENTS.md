@@ -92,3 +92,11 @@ Use specialized agents (`invoke_subagent` / `define_subagent` / `browser`) when 
   - `vowly-ai-eval` — Benchmark → failure analysis → fix → retest
   - `vowly-release-validation` — Tests → live evals → browser UAT → review
   - `vowly-docs-sync` — Roadmap, decision log, changelog, and evaluation evidence
+
+## 11. UI & Visual Design Standards
+
+- **Dark-first, calm pastel aesthetic:** Vowly uses deep matte slate/obsidian canvases and elevated dark surfaces paired with desaturated pastel accents (`sage`, `lavender`, `blush`, `peach`, `blue`) and soft `1px` translucent borders—never harsh pure `#000000` black or saturated neon.
+- **Semantic tokens only:** Define surface, text, border, and semantic status colors as CSS custom properties in `frontend/src/index.css` and `frontend/src/utils/pastelStyles.ts`. Avoid scattering raw hex colors across components.
+- **Anti-clutter & progressive disclosure:** Favor uncluttered bento layouts, centered pill navigation, generous whitespace, and clear visual hierarchy (lead metric → primary action → secondary context). Keep fine print, raw quote excerpts, and secondary metadata collapsed until requested.
+- **Financial legibility:** Render all currency amounts, dates, and comparisons with tabular numerals (`font-num` / `tabular-nums`) and ensure WCAG AA contrast for status pills, blockers, and overdue/warning states alongside explicit text labels (never color alone).
+
