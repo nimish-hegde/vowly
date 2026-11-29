@@ -1018,6 +1018,21 @@ export async function extractQuote(
   };
 }
 
+/** Shared prompt and response schema for the separately authorized pilot transport. */
+export function buildPilotGeminiTextRequest(rawMessage: string, maxOutputTokens: number) {
+  return {
+    systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+    contents: [{ role: 'user', parts: [{ text: `Extract quote facts from this vendor message:\n\n${rawMessage}` }] }],
+    generationConfig: {
+      candidateCount: 1,
+      maxOutputTokens,
+      thinkingConfig: { thinkingLevel: 'MINIMAL', includeThoughts: false },
+      responseMimeType: 'application/json',
+      responseSchema: GEMINI_RESPONSE_SCHEMA,
+    },
+  };
+}
+
 export type MockQuoteMap = Record<string, ExtractedQuote>;
 
 export function buildMockMap(

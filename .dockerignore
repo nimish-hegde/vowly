@@ -9,6 +9,12 @@ src/**
 !src/pilot-workspace-http.ts
 !src/pilot-workspace-actions.ts
 !src/pilot-workspaces.ts
+!src/pilot-database.ts
+!src/pilot-extraction-http.ts
+!src/pilot-extraction-ledger.ts
+!src/pilot-extraction-provider.ts
+!src/extractor.ts
+!src/validator.ts
 !src/serve-pilot.ts
 !frontend/
 !frontend/index.html

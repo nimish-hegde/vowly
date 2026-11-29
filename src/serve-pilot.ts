@@ -1,5 +1,7 @@
 import { createSupabasePilotAuth } from './pilot-auth.ts';
 import { createPilotServer } from './pilot-server.ts';
+import { createExtractionLedger } from './pilot-extraction-ledger.ts';
+import { createPilotExtractionProvider } from './pilot-extraction-provider.ts';
 import { loadPilotAssets } from './pilot-workspace-http.ts';
 import { createSupabasePilotWorkspaces } from './pilot-workspaces.ts';
 
@@ -26,6 +28,8 @@ const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? '127.0.0.1';
 const workspaces = createSupabasePilotWorkspaces(supabase, key, database);
 const assets = loadPilotAssets(process.env.VOWLY_PILOT_ASSETS ?? 'frontend/dist');
-createPilotServer(origin, supabase, createSupabasePilotAuth(supabase, key), { workspaces, assets }).listen(port, host, () => {
+const provider = createPilotExtractionProvider();
+const extraction = provider ? { provider, ledger: createExtractionLedger(database) } : undefined;
+createPilotServer(origin, supabase, createSupabasePilotAuth(supabase, key), { workspaces, assets, extraction }).listen(port, host, () => {
   console.log('Vowly private pilot listening behind HTTPS ingress.');
 });

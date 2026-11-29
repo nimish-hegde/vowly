@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
 import { test, type TestContext } from 'node:test';
 import { createSupabasePilotAuth, type PilotAuth } from './pilot-auth.ts';
 import { createPilotServer } from './pilot-server.ts';
 import type { PilotWorkspaceOptions } from './pilot-workspace-http.ts';
 import { WorkspaceConflict, type WorkspaceRecord } from './pilot-workspaces.ts';
+import type { ExtractionReservation } from './pilot-extraction-ledger.ts';
+import type { ExtractedQuote } from './types.ts';
 
 const origin = 'https://pilot.example.test';
 const supabase = 'https://supabase.example.test';
@@ -226,4 +229,91 @@ test('workspace onboarding, authorized actions, save conflicts, replay and revoc
   }
   removeTester();
   assert.equal((await read()).status, 401);
+});
+
+test('text inference uses current workspace access and a reservation before any stub dispatch', async (t) => {
+  const workspaceId = randomUUID();
+  const record = { version: 1, workspace: { id: workspaceId } } as WorkspaceRecord;
+  const quote = {
+    vendorName: 'Synthetic Catering', category: 'catering', currency: 'CAD', lineItems: [], openQuestions: [],
+  } as ExtractedQuote;
+  const reservations = new Set<string>();
+  const charges: number[] = [];
+  let reserveState: ExtractionReservation = 'reserved';
+  let enabled = true;
+  let fail = false;
+  let calls = 0;
+  const { request, session, removeTester } = await setup(t, {
+    assets: { page: '', assets: new Map() },
+    workspaces: {
+      async get(token) { return token === 'synthetic-allowed' ? record : null; },
+      async create() { assert.fail('Extraction cannot create workspaces'); },
+      async replay() { assert.fail('Extraction cannot write workspaces'); },
+      async save() { assert.fail('Extraction cannot save an approval, quote or workspace'); },
+    },
+    extraction: {
+      provider: {
+        disclosure: 'Synthetic disclosure',
+        reservationMicros: 600_000,
+        async extract(text) {
+          calls++;
+          assert.equal(text, '  Synthetic catering quote  ');
+          if (fail) throw new Error('Sensitive provider exception');
+          return { quote, actualMicros: 120, sourceWarnings: ['Synthetic warning'] };
+        },
+      },
+      ledger: {
+        async status() { return enabled; },
+        async reserve(_identity, _workspace, operation, fingerprint, amount) {
+          assert.equal(fingerprint.length, 64);
+          assert.equal(amount, 600_000);
+          if (!enabled) return 'disabled';
+          if (reserveState !== 'reserved') return reserveState;
+          if (reservations.has(operation)) return 'duplicate';
+          reservations.add(operation);
+          return 'reserved';
+        },
+        async settle(_identity, _workspace, _operation, amount) { charges.push(amount); },
+      },
+    },
+  });
+  const path = '/api/pilot/extraction';
+  const cookie = await session();
+  const outsider = await session('synthetic-other-owner');
+  const text = '  Synthetic catering quote  ';
+  const body = { workspaceId, requestId: randomUUID(), text };
+  const post = (value: unknown, authCookie = cookie, from = origin) => request(path, {
+    method: 'POST', body: JSON.stringify(value),
+    headers: { Origin: from, Cookie: authCookie, 'Content-Type': 'application/json' },
+  });
+  const status = () => request(path + '?workspaceId=' + workspaceId, { headers: { Cookie: cookie } });
+  assert.deepEqual(await (await status()).json(), { enabled: true, disclosure: 'Synthetic disclosure' });
+  assert.equal((await post(body, '')).status, 401);
+  assert.equal((await post(body, outsider)).status, 403);
+  assert.equal((await post(body, cookie, 'https://outside.example.test')).status, 403);
+  assert.equal((await post({ ...body, attachments: [] })).status, 422);
+  assert.equal((await post({ ...body, text: 'é'.repeat(4097) })).status, 422);
+  enabled = false;
+  assert.deepEqual(await (await status()).json(), { enabled: false });
+  assert.equal((await post(body)).status, 503);
+  enabled = true;
+  reserveState = 'limit';
+  assert.equal((await post(body)).status, 429);
+  assert.equal(calls, 0);
+
+  reserveState = 'reserved';
+  const pair = await Promise.all([post(body), post(body)]);
+  assert.deepEqual(pair.map((res) => res.status).sort(), [200, 409]);
+  assert.deepEqual(await pair.find((res) => res.ok)?.json(), { quote, sourceWarnings: ['Synthetic warning'] });
+  assert.deepEqual(charges, [120]);
+  fail = true;
+  const uncertain = { ...body, requestId: randomUUID() };
+  const failed = await post(uncertain);
+  assert.equal(failed.status, 503);
+  assert.doesNotMatch(await failed.text(), /Sensitive provider exception/);
+  assert.equal((await post(uncertain)).status, 409);
+  assert.deepEqual(charges, [120]);
+  removeTester();
+  assert.equal((await post(body)).status, 401);
+  assert.equal(calls, 2);
 });

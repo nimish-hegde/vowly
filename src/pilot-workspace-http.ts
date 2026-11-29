@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type { PilotIdentity } from './pilot-auth.ts';
+import type { PilotExtractionOptions } from './pilot-extraction-http.ts';
 import { applyPilotWorkspaceAction, WorkspaceActionError } from './pilot-workspace-actions.ts';
 import { WorkspaceAccessDenied, WorkspaceConflict, type PilotWorkspaces } from './pilot-workspaces.ts';
 
@@ -41,6 +42,7 @@ export function loadPilotAssets(directory: string) {
 export type PilotWorkspaceOptions = {
   workspaces: PilotWorkspaces;
   assets: ReturnType<typeof loadPilotAssets>;
+  extraction?: PilotExtractionOptions;
 };
 
 export function isWorkspaceApi(path: string) {
@@ -51,7 +53,7 @@ export function workspaceJson(res: ServerResponse, status: number, body: unknown
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(body));
 }
 
-class WorkspaceRequestError extends Error {
+export class WorkspaceRequestError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {
     super(message);
@@ -59,7 +61,7 @@ class WorkspaceRequestError extends Error {
   }
 }
 
-async function readInput(req: IncomingMessage): Promise<Record<string, unknown>> {
+export async function readInput(req: IncomingMessage, limit = BODY_LIMIT): Promise<Record<string, unknown>> {
   if (req.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') {
     throw new WorkspaceRequestError(415, 'Send workspace changes as JSON.');
   }
@@ -69,7 +71,7 @@ async function readInput(req: IncomingMessage): Promise<Record<string, unknown>>
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     length += bytes.length;
-    if (length > BODY_LIMIT) {
+    if (length > limit) {
       req.resume();
       throw new WorkspaceRequestError(413, 'This change is too large to save.');
     }
