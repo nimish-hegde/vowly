@@ -60,6 +60,7 @@ export function VendorDetailDrawer({
 }: VendorDetailDrawerProps) {
   const {
     activeWorkspace,
+    pilotAccount,
     updateVendor,
     updateEventGuestCount,
     setPreferredVendor,
@@ -534,6 +535,7 @@ export function VendorDetailDrawer({
                   <select
                     id="drawer-status"
                     value={vendor.status}
+                    disabled={pilotAccount !== null && vendor.status === 'Booked'}
                     onChange={(e) => {
                       const nextStatus = e.target.value as VendorStatus;
                       if (nextStatus === 'Booked') {
@@ -569,7 +571,7 @@ export function VendorDetailDrawer({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  {vendor.status !== 'Booked' && !vendor.isPreferred && (
+                  {vendor.status !== 'Booked' && !vendor.isPreferred && (pilotAccount === null || Boolean(activeQuote)) && (
                     <button
                       type="button"
                       onClick={() => setPreferredVendor(vendor.id)}

@@ -238,10 +238,9 @@ export function PaymentsView({
             {/* Editable Payer */}
             {isCustomPayer ? (
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
-                  updatePaymentPayer(pay.id, customPayerText);
-                  setCustomPayerId(null);
+                  if (await updatePaymentPayer(pay.id, customPayerText) !== false) setCustomPayerId(null);
                 }}
                 className="flex items-center gap-1"
               >
@@ -323,10 +322,9 @@ export function PaymentsView({
         {/* Inline Payment Confirmation: Confirm Who Actually Paid */}
         {isConfirming && (
           <form
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              markPaymentPaid(pay.id, actualPayerDraft);
-              setConfirmingPaidId(null);
+              if (await markPaymentPaid(pay.id, actualPayerDraft) !== false) setConfirmingPaidId(null);
             }}
             className="rounded-xl bg-[#EAF5EE] border border-[#B6D7C0] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
           >

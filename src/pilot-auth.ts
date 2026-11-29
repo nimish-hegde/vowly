@@ -1,13 +1,14 @@
 import { createClient } from '@supabase/supabase-js';
 
 type PilotSession = { accessToken: string; expiresAt: number };
+export type PilotIdentity = { userId: string; displayName: string };
 
 export interface PilotAuth {
   begin(callback: string): Promise<{
     url: string;
     exchange(code: string): Promise<PilotSession | null>;
   }>;
-  isAllowed(accessToken: string): Promise<boolean>;
+  getIdentity(accessToken: string): Promise<PilotIdentity | null>;
   signOut(accessToken: string): Promise<void>;
 }
 
@@ -60,14 +61,19 @@ export function createSupabasePilotAuth(url: string, publishableKey: string): Pi
         },
       };
     },
-    async isAllowed(accessToken) {
+    async getIdentity(accessToken) {
       const { data, error } = await verifier.auth.getUser(accessToken);
       if (error || !data.user?.email_confirmed_at || data.user.app_metadata.provider !== 'google') {
-        return false;
+        return null;
       }
       const caller = createClient(url, publishableKey, { global, accessToken: async () => accessToken });
       const result = await caller.rpc('can_use_pilot');
-      return !result.error && result.data === true;
+      if (result.error || result.data !== true) return null;
+      const name = data.user.user_metadata?.full_name;
+      return {
+        userId: data.user.id,
+        displayName: (typeof name === 'string' && name.trim().slice(0, 100)) || 'Planner',
+      };
     },
     async signOut(accessToken) {
       // Supabase's logout endpoint uses the caller's JWT, never a service-role key.

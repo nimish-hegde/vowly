@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createManualQuoteDraft } from '../frontend/src/engine/manualQuoteDraft.ts';
+import type { WeddingWorkspace } from '../frontend/src/types/vowly.ts';
+import { applyPilotWorkspaceAction, WorkspaceActionError } from './pilot-workspace-actions.ts';
+
+function workspace(): WeddingWorkspace {
+  return {
+    id: 'workspace-a', name: 'Synthetic wedding', coupleNames: 'Synthetic', location: '',
+    dateRangeLabel: '', weddingStyle: '', currency: 'CAD', budgetTarget: null, isDemoWorkspace: false,
+    partners: [], events: [], vendors: [], manualExpenses: [], payments: [], tasks: [], activities: [],
+  };
+}
+
+const details = {
+  name: 'Synthetic vendor', category: 'other', eventIds: [], location: '', contactName: '',
+  contactEmail: '', contactPhone: '', status: 'Quoted', isPreferred: true, notes: '',
+};
+
+function apply(ws: WeddingWorkspace, type: string, ...args: unknown[]) {
+  return applyPilotWorkspaceAction(ws, { type, args });
+}
+
+function approvedQuote() {
+  const draft = createManualQuoteDraft({
+    sourceType: 'pasted_message', sourceChannel: 'Email', sourceText: 'Synthetic service CAD 100',
+  });
+  return {
+    ...draft, currency: 'CAD', currencySource: 'user_confirmed', taxHandling: 'included',
+    lineItems: [{ id: 'line-a', label: 'Service', pricingModel: 'flat', unitPrice: 100 }],
+  };
+}
+
+test('pilot blocks arbitrary snapshots, vendor state injection, and embedded attachments', () => {
+  const ws = workspace();
+  assert.throws(() => apply(ws, 'updateWorkspaceMeta', { budgetTarget: 100, payments: [] }), WorkspaceActionError);
+  assert.throws(() => apply(ws, 'addVendor', {
+    ...details, id: 'vendor-a', status: 'Shortlisted', isPreferred: false, quotes: [], bookedContractTotal: 100,
+  }), WorkspaceActionError);
+  assert.throws(() => apply(ws, 'saveDraftQuote', null, details, {
+    ...approvedQuote(), attachmentPreview: { dataUrl: 'data:application/pdf;base64,AAAA' },
+  }), /Attachments are unavailable/);
+  assert.throws(() => apply(ws, 'invitePartner', 'Synthetic partner', 'synthetic@example.test'), WorkspaceActionError);
+});
+
+test('pilot preserves incomplete draft source and blocks invalid approval', () => {
+  const source = 'Synthetic service without a price';
+  const draft = createManualQuoteDraft({ sourceType: 'pasted_message', sourceChannel: 'Email', sourceText: source });
+  const ws = apply(workspace(), 'saveDraftQuote', null, details, draft, 'vendor-a');
+  assert.equal(ws.vendors[0]?.draftQuote?.sourceText, source);
+  assert.equal(ws.vendors[0]?.isPreferred, false);
+  assert.deepEqual(ws.vendors[0]?.quotes, []);
+  assert.throws(() => apply(ws, 'setPreferredVendor', 'vendor-a'), /Approve a quote/);
+  assert.throws(() => apply(ws, 'approveQuote', 'vendor-a', details, draft), WorkspaceActionError);
+  assert.throws(() => apply(ws, 'saveDraftQuote', 'vendor-a', details, {
+    ...draft, sourceText: 'Replacement source',
+  }), /original source/);
+  assert.throws(() => apply(ws, 'approveQuote', 'vendor-a', details, {
+    ...draft, currency: 'JPY',
+  }), WorkspaceActionError);
+  assert.throws(() => apply(ws, 'approveQuote', 'vendor-a', details, {
+    ...draft, currency: 'CAD', manualEntry: undefined,
+  }), /Enter and name the quoted charges/);
+  assert.throws(() => apply(ws, 'approveQuote', 'vendor-a', details, {
+    ...draft, currency: 'CAD', lineItems: [{ id: 'line-a', label: 'Service', pricingModel: 'flat', unitPrice: 100 }],
+    unconfirmedFees: [{ id: 'fee-a', label: 'Mandatory fee', description: '', mandatory: true, status: 'confirmed_amount' }],
+  }), /confirmed fee amount/);
+});
+
+test('pilot applies mixed-currency revision guards and retains the approved quote', () => {
+  const baseline = approvedQuote();
+  const ws = apply(workspace(), 'approveQuote', null, details, baseline, null, 'vendor-a');
+  const revised = {
+    ...baseline, id: 'revised-quote', currency: 'USD',
+    revisionDraft: { baselineQuoteId: baseline.id, mode: 'partial' },
+  };
+  assert.throws(() => apply(ws, 'approveQuote', 'vendor-a', details, {
+    ...revised, revisionDraft: undefined,
+  }), /Edit the existing approved quote as a revision/);
+  assert.throws(() => apply(ws, 'approveQuote', 'vendor-a', details, revised), /currenc/i);
+  assert.equal(ws.vendors[0]?.quotes[0]?.currency, 'CAD');
+});
+
+test('pilot requires separate paid action and preserves booked commitments', () => {
+  const price = approvedQuote();
+  let ws = apply(workspace(), 'approveQuote', null, details, { ...price, revisions: [{}] }, null, 'vendor-a');
+  assert.equal(ws.vendors[0]?.activeQuoteId, price.id);
+  assert.equal(ws.vendors[0]?.quotes[0]?.revisions, undefined);
+  const originalBooking = { vendorId: 'vendor-a', contractTotal: 100, milestones: [
+    { label: 'Deposit', dueDate: '2027-02-03', amount: 100, payer: 'Synthetic', reminderEnabled: false, status: 'Upcoming' },
+  ] };
+  assert.throws(() => apply(ws, 'confirmBooking', { ...originalBooking, milestones: [
+    { ...originalBooking.milestones[0], status: 'Paid', paidBy: 'Synthetic' },
+  ] }), /Mark any payments as paid/);
+  assert.throws(() => apply(ws, 'confirmBooking', { ...originalBooking, contractTotal: 200 }), /add up/);
+  ws = apply(ws, 'confirmBooking', originalBooking);
+  assert.equal(ws.vendors[0]?.bookedContractTotal, 100);
+  assert.equal(ws.payments[0]?.status, 'Upcoming');
+  assert.equal(ws.payments[0]?.paidBy, undefined);
+  assert.throws(() => apply(ws, 'confirmBooking', originalBooking), /already booked/);
+  assert.throws(() => apply(ws, 'updateVendor', 'vendor-a', { status: 'Declined' }), /financial commitment/);
+  assert.throws(() => apply(ws, 'setVendorArchived', 'vendor-a', true, true), /cannot be archived/);
+  assert.ok(ws.payments[0]);
+  const paid = apply(ws, 'markPaymentPaid', ws.payments[0].id, 'Synthetic');
+  assert.equal(paid.payments[0]?.status, 'Paid');
+  assert.equal(paid.payments[0]?.paidBy, 'Synthetic');
+  assert.equal(paid.payments.length, 1);
+});
+
+test('pilot add-on edits leave superseded approved quotes intact', () => {
+  const price = approvedQuote();
+  const ws = apply(workspace(), 'approveQuote', null, details, price, null, 'vendor-a');
+  const vendor = ws.vendors[0]!;
+  const old = { ...vendor.quotes[0]!, id: 'old-quote' };
+  const withHistory = { ...ws, vendors: [{ ...vendor, quotes: [...vendor.quotes, old] }] };
+  assert.throws(() => apply(withHistory, 'toggleVendorAddOn', 'vendor-a', old.id, 'add-on'), /active approved quote/);
+});
+
+test('pilot event deletion keeps unrelated expenses and blocks linked record loss', () => {
+  const event = {
+    id: 'event-a', name: 'Synthetic ceremony', date: '', dateDisplay: 'Date TBD', time: '',
+    location: '', guestCount: null, status: 'Early planning', budgetAllowance: null, tone: 'sage',
+  };
+  const expense = {
+    id: 'expense-a', name: 'Synthetic expense', category: 'other', eventIds: [], budgetAllowance: 30,
+    estimatedAmount: 30, committedAmount: 0, paidAmount: 0, priceSource: 'User-entered allowance', status: 'Estimated',
+  };
+  const ws = apply(apply(workspace(), 'upsertEvent', event), 'upsertManualExpense', expense);
+  const deleted = apply(ws, 'deleteEvent', event.id);
+  assert.deepEqual(deleted.events, []);
+  assert.deepEqual(deleted.manualExpenses, [expense]);
+  const linked = apply(ws, 'upsertManualExpense', { ...expense, eventIds: [event.id] });
+  assert.throws(() => apply(linked, 'deleteEvent', event.id), /linked records/);
+  assert.throws(() => apply(ws, 'upsertManualExpense', { ...expense, paidAmount: 30 }), /cannot establish/);
+});

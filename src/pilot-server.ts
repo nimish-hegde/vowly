@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createServer, type ServerResponse } from 'node:http';
 import type { PilotAuth } from './pilot-auth.ts';
+import { handleWorkspaceApi, isWorkspaceApi, workspaceJson, type PilotWorkspaceOptions } from './pilot-workspace-http.ts';
 
 const FLOW_COOKIE = '__Host-vowly-pilot-flow';
 const SESSION_COOKIE = '__Host-vowly-pilot-session';
@@ -14,9 +15,12 @@ function cookie(name: string, value: string, maxAge: number) {
   return `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
 }
 
-function sendPage(res: ServerResponse, status: number, text: string, action: 'login' | 'logout') {
+function sendPage(res: ServerResponse, status: number, text: string, action: 'login' | 'logout' | 'restart') {
   res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' });
   const label = action === 'login' ? 'Sign in with Google' : 'Sign out';
+  const control = action === 'restart'
+    ? '<a href="/">Return to sign-in</a>'
+    : `<form method="post" action="/auth/${action}"><button>${label}</button></form>`;
   res.end(`<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vowly private pilot</title><style>
@@ -27,7 +31,7 @@ button { padding: .75rem 1rem; border: 0; border-radius: .5rem; background: #395
 color: white; font: inherit; cursor: pointer; }
 button:focus-visible { outline: 3px solid #22201d; outline-offset: 3px; }
 </style><main><h1>Vowly private pilot</h1><p>${text}</p>
-<form method="post" action="/auth/${action}"><button>${label}</button></form></main></html>`);
+${control}</main></html>`);
 }
 
 function redirect(res: ServerResponse, location: string) {
@@ -35,7 +39,7 @@ function redirect(res: ServerResponse, location: string) {
   res.end();
 }
 
-export function createPilotServer(origin: string, supabaseOrigin: string, auth: PilotAuth) {
+export function createPilotServer(origin: string, supabaseOrigin: string, auth: PilotAuth, pilot?: PilotWorkspaceOptions) {
   const flows = new Map<string, { exchange: Awaited<ReturnType<PilotAuth['begin']>>['exchange']; expiresAt: number }>();
   const sessions = new Map<string, { accessToken: string; expiresAt: number }>();
   let startWindow = 0;
@@ -65,11 +69,38 @@ export function createPilotServer(origin: string, supabaseOrigin: string, auth: 
       for (const [id, session] of sessions) if (session.expiresAt <= now) sessions.delete(id);
       const session = sessions.get(sessionId);
 
+      if (pilot && req.method === 'GET') {
+        const asset = pilot.assets.assets.get(url.pathname);
+        if (asset) {
+          res.writeHead(200, { 'Content-Type': asset.type }).end(asset.file);
+          return;
+        }
+      }
+
+      if (pilot && (isWorkspaceApi(url.pathname) || (req.method === 'GET' && url.pathname === '/workspace'))) {
+        const account = session && await auth.getIdentity(session.accessToken);
+        if (!session || !account || sessions.get(sessionId) !== session || session.expiresAt <= Date.now()) {
+          sessions.delete(sessionId);
+          res.setHeader('Set-Cookie', cookie(SESSION_COOKIE, '', 0));
+          if (isWorkspaceApi(url.pathname)) workspaceJson(res, 401, { error: 'Sign in again to open your workspace.' });
+          else redirect(res, '/');
+          return;
+        }
+        if (url.pathname === '/workspace') {
+          res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(pilot.assets.page);
+          return;
+        }
+        await handleWorkspaceApi(req, res, url.pathname, origin, account, session.accessToken, pilot.workspaces);
+        return;
+      }
+
       if (req.method === 'GET' && url.pathname === '/') {
-        const allowed = session && await auth.isAllowed(session.accessToken) &&
+        const allowed = session && await auth.getIdentity(session.accessToken) &&
           sessions.get(sessionId) === session && session.expiresAt > Date.now();
         if (allowed) {
-          sendPage(res, 200, 'You are signed in as an approved tester.', 'logout');
+          if (pilot) redirect(res, '/workspace');
+          else sendPage(res, 200, 'You are signed in as an approved tester.', 'logout');
         } else {
           if (sessionId) {
             sessions.delete(sessionId);
@@ -125,16 +156,16 @@ export function createPilotServer(origin: string, supabaseOrigin: string, auth: 
         res.setHeader('Set-Cookie', cookie(FLOW_COOKIE, '', 0));
         const code = url.searchParams.get('code');
         if (!flow || !code || url.searchParams.has('error')) {
-          sendPage(res, 403, 'This sign-in could not be completed. Start again.', 'login');
+          sendPage(res, 403, 'This sign-in could not be completed. Start again.', 'restart');
           return;
         }
         const verified = await flow.exchange(code);
-        if (!verified || verified.expiresAt <= Date.now() || !await auth.isAllowed(verified.accessToken)) {
-          sendPage(res, 403, 'This account could not be signed in to the pilot.', 'login');
+        if (!verified || verified.expiresAt <= Date.now() || !await auth.getIdentity(verified.accessToken)) {
+          sendPage(res, 403, 'This account could not be signed in to the pilot.', 'restart');
           return;
         }
         if (sessions.size >= MAX_SESSIONS && !session) {
-          sendPage(res, 503, 'The pilot is at its sign-in limit. Try again shortly.', 'login');
+          sendPage(res, 503, 'The pilot is at its sign-in limit. Try again shortly.', 'restart');
           return;
         }
         sessions.delete(sessionId);
@@ -145,14 +176,17 @@ export function createPilotServer(origin: string, supabaseOrigin: string, auth: 
           cookie(FLOW_COOKIE, '', 0),
           cookie(SESSION_COOKIE, id, Math.max(0, Math.floor((expiresAt - Date.now()) / 1000))),
         ]);
-        redirect(res, '/');
+        redirect(res, pilot ? '/workspace' : '/');
         return;
       }
 
-      // The pilot has no workspace, demo, API, or static-file route.
       res.writeHead(404).end();
     } catch {
-      sendPage(res, 503, 'Sign-in is temporarily unavailable. Try again shortly.', 'login');
+      if (!res.headersSent) {
+        const path = req.url?.split('?')[0] ?? '';
+        if (isWorkspaceApi(path)) workspaceJson(res, 503, { error: 'The workspace is temporarily unavailable. Try again.' });
+        else sendPage(res, 503, 'Sign-in is temporarily unavailable. Try again shortly.', path === '/auth/callback' ? 'restart' : 'login');
+      } else res.end();
     }
   });
 }

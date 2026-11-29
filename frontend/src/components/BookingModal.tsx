@@ -18,7 +18,7 @@ interface BookingModalProps {
 }
 
 export function BookingModal({ vendorId, onClose }: BookingModalProps) {
-  const { activeWorkspace, confirmBooking } = useWorkspace();
+  const { activeWorkspace, confirmBooking, pilotAccount } = useWorkspace();
   const vendor = activeWorkspace.vendors.find((v) => v.id === vendorId);
   const activeQuote = vendor ? getVendorActiveQuote(vendor) : undefined;
   const eligibility = vendor
@@ -89,7 +89,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
   const depositNum = Math.min(schedulableTotal, Math.max(0, parseFloat(depositAmount) || 0));
   const remainingNum = Math.max(0, Math.round((schedulableTotal - depositNum) * 100) / 100);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canBook || totalNum <= 0) return;
 
@@ -109,12 +109,12 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
       balancePayer,
     });
 
-    confirmBooking({
+    const saved = confirmBooking({
       vendorId: vendor.id,
       contractTotal: totalNum,
       milestones,
     });
-    onClose();
+    if (await saved !== false) onClose();
   };
 
   const payerOptions = Array.from(
@@ -203,7 +203,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
           </div>
 
           <div className="rounded-xl bg-[#FAF8F4] border border-[#E5DED2] p-3.5 space-y-3">
-            <label className="flex items-center gap-2 text-xs font-medium text-[#22201D] cursor-pointer">
+            {pilotAccount === null ? <label className="flex items-center gap-2 text-xs font-medium text-[#22201D] cursor-pointer">
               <input
                 type="checkbox"
                 checked={depositAlreadyPaid}
@@ -211,7 +211,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
                 className="accent-[#486755]"
               />
               Deposit has already been paid
-            </label>
+            </label> : <p className="text-xs text-[#6B655C]">New payments start unpaid. Record any payments after confirming the booking.</p>}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <div className="flex items-center justify-between mb-1">

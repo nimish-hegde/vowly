@@ -146,7 +146,8 @@ export function QuoteImportModal({
   editApprovedForVendorId,
   onCompleteForOnboarding,
 }: QuoteImportModalProps) {
-  const { activeWorkspace, saveDraftQuote, approveQuote } = useWorkspace();
+  const { activeWorkspace, saveDraftQuote, approveQuote, pilotAccount } = useWorkspace();
+  const isPilot = pilotAccount !== null;
 
   const [step, setStep] = useState<'input' | 'extracting' | 'review'>('input');
   const [loadingMsgIdx, setLoadingMsgIdx] = useState(0);
@@ -290,7 +291,7 @@ export function QuoteImportModal({
     setSelectedEventIds(activeWorkspace.vendors.find((vendor) => vendor.id === initialVendorId)?.eventIds ?? []);
     setUploadedAttachment(null);
 
-    if (initialPresetId) {
+    if (!isPilot && initialPresetId) {
       const preset = SAMPLE_QUOTE_PRESETS.find((p) => p.id === initialPresetId);
       if (preset) {
         setSelectedPresetId(preset.id);
@@ -446,6 +447,7 @@ export function QuoteImportModal({
   };
 
   const handleRunExtraction = async () => {
+    if (isPilot) return;
     if (isExtractingRef.current) return;
     if (!rawText.trim() && !uploadedAttachment) return;
 
@@ -583,7 +585,7 @@ export function QuoteImportModal({
   };
 
   const handleManualEntry = () => {
-    if (!rawText.trim() && !uploadedAttachment) return;
+    if (!isPilot && !rawText.trim() && !uploadedAttachment) return;
 
     const target = activeWorkspace.vendors.find((vendor) => vendor.id === initialVendorId && !vendor.archived);
     const linked = target?.draftQuote ? undefined : target;
@@ -704,7 +706,7 @@ export function QuoteImportModal({
     });
   };
 
-  const handleSave = (asDraft: boolean) => {
+  const handleSave = async (asDraft: boolean) => {
     if (!draftQuote) return;
     if (!asDraft && !canApproveWithVendor) return;
     setSaveError(false);
@@ -750,12 +752,12 @@ export function QuoteImportModal({
     };
 
     if (asDraft) {
-      if (!saveDraftQuote(linkedVendorId, newVendorPayload, draftQuote)) {
+      if (!(await saveDraftQuote(linkedVendorId, newVendorPayload, draftQuote))) {
         setSaveError(true);
         return;
       }
     } else {
-      const approvedVendorId = approveQuote(
+      const approvedVendorId = await approveQuote(
         linkedVendorId,
         newVendorPayload,
         draftQuote,
@@ -816,7 +818,7 @@ export function QuoteImportModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[2px] p-2 sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="AI Quote Import and Review"
+      aria-label={isPilot ? 'Quote Import and Review' : 'AI Quote Import and Review'}
     >
       <div className="bg-[#FAF8F4] border border-[#E5DED2] rounded-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden shadow-xl">
         {/* Top Modal Header */}
@@ -828,7 +830,7 @@ export function QuoteImportModal({
                   ? 'Import Vendor Quote'
                   : step === 'extracting'
                     ? 'Analyzing Your Quote'
-                    : revisionDraft ? 'Review quote revision' : 'Review Extracted Quote'}
+                    : revisionDraft ? 'Review quote revision' : isPilot ? 'Review Manual Quote' : 'Review Extracted Quote'}
               </h2>
               {step === 'review' && isDemoVenue && <DemoDataNote />}
               {step === 'review' && extractionMetaLabel && (
@@ -839,7 +841,9 @@ export function QuoteImportModal({
             </div>
             <p className="text-xs text-[#6B655C]">
               {step === 'input'
-                ? 'Paste a vendor message or upload a screenshot/PDF. Vowly extracts prices, inclusions, and payment terms.'
+                ? isPilot
+                  ? 'Enter quote details manually. You can paste a vendor message to keep it with your quote. AI extraction and file uploads are unavailable during this pilot.'
+                  : 'Paste a vendor message or upload a screenshot/PDF. Vowly extracts prices, inclusions, and payment terms.'
                 : step === 'extracting'
                   ? 'Extracting structured pricing, inclusions, and fine print.'
                   : revisionDraft
@@ -892,7 +896,7 @@ export function QuoteImportModal({
 
             {/* Source Input Card */}
             <div className="bg-white rounded-2xl border border-[#E5DED2] p-5 space-y-4">
-              <div className="flex flex-wrap items-center gap-2">
+              {!isPilot && <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -942,9 +946,9 @@ export function QuoteImportModal({
                   <FileText className="w-3.5 h-3.5" />
                   Upload PDF
                 </button>
-              </div>
+              </div>}
 
-              {(sourceType === 'pdf' || sourceType === 'screenshot') && (
+              {!isPilot && (sourceType === 'pdf' || sourceType === 'screenshot') && (
                 <div className="space-y-2">
                   <label className="block rounded-xl border border-dashed border-[#C5DEC9] bg-[#F3F8F5] p-5 text-center cursor-pointer hover:bg-[#E7F1EA] transition-colors">
                     <FileUp className="w-5 h-5 text-[#486755] mx-auto" />
@@ -1011,7 +1015,7 @@ export function QuoteImportModal({
                 >
                   {uploadedAttachment
                     ? 'Optional accompanying note (e.g. context from DM or email)'
-                    : 'Paste vendor message or quote text'}
+                    : isPilot ? 'Paste vendor message or quote text (optional)' : 'Paste vendor message or quote text'}
                 </label>
                 <textarea
                   id="quote-raw-text"
@@ -1027,6 +1031,11 @@ export function QuoteImportModal({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                {isPilot ? (
+                  <button type="button" onClick={handleManualEntry} className="rounded-xl bg-[#486755] px-5 py-2.5 text-sm font-medium text-white">
+                    Continue with manual entry
+                  </button>
+                ) : <>
                 <span className="text-[11px] text-[#6B655C]">
                   {selectedPresetId
                     ? 'Demo preset selected (runs offline simulation)'
@@ -1045,11 +1054,12 @@ export function QuoteImportModal({
                   <Sparkles className="w-4 h-4" />
                   Analyze Quote
                 </button>
+                </>}
               </div>
             </div>
 
             {/* Collapsible Demo Presets */}
-            <details className="rounded-xl border border-[#E5DED2] bg-white p-4">
+            {!isPilot && <details className="rounded-xl border border-[#E5DED2] bg-white p-4">
               <summary className="text-xs font-semibold text-[#6B655C] cursor-pointer select-none">
                 Or try an offline GTA sample preset (4 examples)
               </summary>
@@ -1080,7 +1090,7 @@ export function QuoteImportModal({
                   );
                 })}
               </div>
-            </details>
+            </details>}
           </div>
         )}
 
@@ -2777,7 +2787,9 @@ export function QuoteImportModal({
             {/* Bottom Review Action Footer */}
             {saveError && (
               <p role="alert" className="px-5 py-2 text-xs text-[#991B1B] bg-[#FEE2E2]">
-                Browser storage could not save this quote and its source. Keep this review open and try again after freeing up storage.
+                {isPilot
+                  ? 'This quote has not been confirmed saved. Your edits are still open for review.'
+                  : 'Browser storage could not save this quote and its source. Keep this review open and try again after freeing up storage.'}
               </p>
             )}
             <div className="px-5 py-3.5 bg-white border-t border-[#E5DED2] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
