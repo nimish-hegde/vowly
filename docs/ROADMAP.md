@@ -1,13 +1,14 @@
 # Vowly Roadmap & Decision Log
 
-**Last updated:** November 27, 2026  
+**Last updated:** November 28, 2026
+
 **Related docs:** [Product spec](PRODUCT_SPEC.md) · [AI eval report](EVAL_REPORT.md) · [Changelog](../CHANGELOG.md) · [Agent instructions](../AGENTS.md)
 
 This document is the single living tracker for Vowly milestones, PM-owned acceptance criteria, unit-economics observations, and versioned ship/hold decisions. Avoid duplicating detailed benchmark tables from [EVAL_REPORT.md](EVAL_REPORT.md) or release bullet points from [CHANGELOG.md](../CHANGELOG.md); link to them instead.
 
 ---
 
-## Living Milestone & Acceptance-Criteria Tracker (Nov 27, 2026)
+## Living Milestone & Acceptance-Criteria Tracker (Nov 28, 2026)
 
 | Milestone | Scope | Measurable Acceptance Criteria (PM Gate) | Status | Ship / Hold |
 |---|---|---|---|---|
@@ -16,7 +17,7 @@ This document is the single living tracker for Vowly milestones, PM-owned accept
 | **v0.4** | Interactive React frontend prototype (`frontend/`, mock mode) & financial safeguards | Production build + type-check pass; centralized booking eligibility across all entry points; draft revision isolation; unpaid-by-default deposits; 0 secrets/personal data. | Done (`#12`) | Shipped |
 | **v0.4.x (Framework)** | Reusable Antigravity development framework (`AGENTS.md`, 4 workflow skills, roadmap/decision log, PR template) | Persistent rules cover architecture, financial safeguards, eval standards, UX metrics, agent orchestration, and PM gates; zero application code changes. | Done (`#14`) | Shipped |
 | **v0.5** | Real multimodal AI quote import & progressive-disclosure quote review | Real Gemini text/image/PDF extraction via server-side API; mutually exclusive packages & package-scoped terms; conditional overtime & extra-guest thresholds; unknown tax booking gate; manual editing with revision history; live Gemini evals with **0 critical financial errors** and **0 currency guesses**; browser E2E UAT passing. | Done (`#13`) | **Shipped** (`a0b942c`) — `53/53` backend, `17/17` frontend, `66/66` mock & `66/66` live Gemini (`0` blockers) |
-| **v0.6** | Private pilot readiness: multimodal holdout & model benchmark (`#15`), shared deterministic financial engine (`#16`), extraction accuracy (`#21`), category-aware comparison (`#17`), follow-up delegation (`#4`), backend persistence & partner collaboration (`#20`, `#5`) | Shared backend/frontend deterministic engine (`30/30` parity); frozen 30-case multimodal benchmark; `0` critical financial errors on live evals; category-aware vendor & package comparison; auth, persistence, and helper-link delegation (`#4`, `#5`). | **In progress** (`#15`, `#16`, `#17`, and `#21` shipped; `#4`, `#5`, and `#20` planned) | In progress |
+| **v0.6** | Private pilot readiness: multimodal holdout & model benchmark (`#15`), shared deterministic financial engine (`#16`), extraction accuracy (`#21`), category-aware comparison (`#17`), follow-up delegation (`#4`), backend persistence & partner collaboration (`#20`, `#5`) | Shared backend/frontend deterministic engine (`30/30` parity); frozen 30-case multimodal benchmark; `0` critical financial errors on live evals; category-aware vendor & package comparison; auth, persistence, and helper-link delegation (`#4`, `#5`). | **In progress.** `#15`, `#16`, `#17`, and `#21` shipped. Restricted sign-in and private staging are complete under `#20`. `#4`, `#5`, and the remaining `#20` work are planned. | In progress |
 | **v0.7+** | Vendor/event/budget UX polish & scale | Vendor archiving & duplicate management (`#18`), event/budget setup improvements (`#19`), Google Places autocomplete, and multi-installment booking schedules. | Basic archiving shipped in [PR #28](https://github.com/nimish-hegde/vowly/pull/28). Duplicate detection and vendor merging are deferred. Other improvements are planned. | Partially shipped |
 
 ---
@@ -43,6 +44,7 @@ This document is the single living tracker for Vowly milestones, PM-owned accept
 - **Closed / Shipped:** `#1` (pre-approval quote revision review, partial updates, coupled-field confirmation gates, and replay protection shipped via `#26`), `#3` (venue comparison & `$500` break-even regression verified and closed on `85e00a9`), `#15` (30-case multimodal holdout & Gemini model benchmark shipped via `#22`, `b76c67c`), `#16` (shared deterministic financial engine shipped via `#23`, `a9b89c0`), `#17` (category-aware vendor & package comparison shipped via `#25`, `4dda164`), `#21` (extraction accuracy for cross-channel pricing-model conflicts, explicit tax/gratuity rates & bases, and ambiguous categories shipped via `#24`, `8f46c9a`).
 - **Closed / Shipped:** `#7` shipped in [PR #27](https://github.com/nimish-hegde/vowly/pull/27). Scratch onboarding offers CAD and USD with CAD preselected. After extraction fails, users can save an incomplete manual quote with its original source.
 - **Partially shipped:** `#18` basic vendor archiving, restore, and directory filtering shipped in [PR #28](https://github.com/nimish-hegde/vowly/pull/28). The issue stays open for deferred duplicate management.
+- **Partially shipped:** `#20` restricted Google sign-in and private Montréal staging shipped in [PR #29](https://github.com/nimish-hegde/vowly/pull/29). Workspace persistence, database authorization, partner access, and private attachments remain open.
 - **Deferred to `v0.6` pilot readiness:** `#4` (assigning open questions from quote + scoped helper link without budget access + helper-submitted price review) and `#5` (5-couple moderated pilot study).
 
 ### Tracked Follow-Up Workstreams
@@ -52,7 +54,7 @@ This document is the single living tracker for Vowly milestones, PM-owned accept
 4. **Category-aware vendor & package comparison (`#17`, Shipped via `#25`):** `VendorComparisonView` supports category-aware comparison using structured inclusions, delivery terms, and side-by-side mutually exclusive package tiers within a vendor.
 5. **Vendor archiving & duplicate management (`#18`, Partially shipped via `#28`):** Basic archive, restore, and directory filtering preserve quote and follow-up history and protect vendors with bookings, contracts, or payments. Automatic duplicate detection, vendor merging or linking, and surfacing duplicate-revision checks remain deferred.
 6. **Event & budget setup improvements (`#19`, Planned for `v0.6+`):** Add multi-installment (`>2` milestones) custom payment schedules in `BookingModal`. Currency selection and manual quote recovery shipped under `#7`.
-7. **Authentication, persistence & partner collaboration (`#20`, Planned for `v0.6`):** Use managed authentication, database-enforced workspace authorization, and private attachments. The [private pilot security and privacy plan](PRIVATE_PILOT_SECURITY.md) defines the threat model, acceptance evidence, provider configuration, and controls for each implementation PR. Issue `#5` is held until the pilot gates pass. If scoped helper access ships under `#4`, it requires its own permission tests.
+7. **Authentication, persistence & partner collaboration (`#20`, In progress for `v0.6`):** Restricted Supabase Google sign-in shipped and private Montréal staging passed hosted UAT. The [private pilot security and privacy plan](PRIVATE_PILOT_SECURITY.md) tracks the remaining gates for database-enforced workspace access, partner invitations and revocation, and private attachments. Issue `#5` is held until the pilot gates pass. If scoped helper access ships under `#4`, it requires its own permission tests.
 
 ---
 
@@ -194,3 +196,9 @@ Record significant product, architecture, and model decisions here as they are m
 - **Safeguards:** The store blocks archival for vendors with bookings, contracts, or payments. Archiving a preferred vendor requires confirmation before its estimate leaves the forecast. Selecting a replacement or putting a restored vendor back in projected spend requires an explicit user action.
 - **Verification:** PR #28 passed three focused regressions, the consolidated offline suite, and desktop and mobile Chrome UAT with zero API requests.
 - **Decision:** PM approved basic archiving and it shipped in [PR #28](https://github.com/nimish-hegde/vowly/pull/28) at [`26a5867`](https://github.com/nimish-hegde/vowly/commit/26a586766e26df500b3da8e72c404271f85c4bfe). Duplicate detection and vendor merging remain deferred under open Issue #18.
+
+### D-014 — Issue #20 restricted authentication and private staging
+
+- **Changes:** Supabase Google OAuth and a server-checked tester allowlist protect an empty pilot landing page. Cloud Run staging runs in Montréal with IAM protection, and the local demo remains available. The [staging runbook](PRIVATE_PILOT_CLOUD_RUN.md) records deployment, logging privacy, and rollback controls.
+- **Verification:** Controlled accounts confirmed approved sign-in, denial of an unapproved account, sign-out, and immediate allowlist revocation. Legacy routes returned HTTP 404 with and without a pilot session. IAM was restored after UAT, anonymous requests returned HTTP 403, and Cloud Run admin audit records remained available. UAT used zero live AI calls and no real wedding data.
+- **Decision:** PM approved the authentication slice after hosted UAT. [PR #29](https://github.com/nimish-hegde/vowly/pull/29) shipped at [`84c8c20`](https://github.com/nimish-hegde/vowly/commit/84c8c20cee0b16c0d848d28d02fb39b4de54d617). Keep staging private and hold pilot invitations and real-document AI processing until their release gates pass.
