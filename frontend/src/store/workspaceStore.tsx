@@ -77,7 +77,7 @@ interface WorkspaceContextValue {
   resetDemoWorkspace: () => void;
 
   // Events
-  updateEventGuestCount: (eventId: string, guestCount: number | null) => void;
+  updateEventGuestCount: (eventId: string, guestCount: number | null) => void | Promise<boolean>;
   upsertEvent: (event: WeddingEvent) => void | Promise<boolean>;
   deleteEvent: (eventId: string) => void;
 

@@ -26,6 +26,7 @@ import {
   getVendorBookingEligibility,
 } from '../engine/financialCalculator';
 import { useWorkspace } from '../store/workspaceStore';
+import { PilotGuestCountInput } from './PilotGuestCountInput';
 import { getVendorArchiveBlockReason } from '../store/workspaceTransitions';
 import { VendorStatus } from '../types/vowly';
 import { PASTEL_TONES } from '../utils/pastelStyles';
@@ -484,11 +485,13 @@ export function VendorDetailDrawer({
                 <div className="text-[11px] text-[#6B655C] mt-0.5">
                   {unchangedDrawerReason ??
                     (hasPerPersonItems
-                      ? 'Updates saved event & budget totals immediately'
+                      ? pilotAccount === null ? 'Updates saved event & budget totals immediately' : 'Updates event and budget totals when saved'
                       : 'Fixed costs only')}
                 </div>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              {pilotAccount !== null ? (
+                <PilotGuestCountInput key={primaryEvent.id} event={primaryEvent} label={`${primaryEvent.name} saved guest count`} />
+              ) : <div className="flex items-center gap-2 shrink-0">
                 <input
                   type="text"
                   inputMode="numeric"
@@ -500,7 +503,7 @@ export function VendorDetailDrawer({
                   className="w-20 rounded-lg border border-[#E5DED2] px-2.5 py-1.5 text-center font-num text-sm font-semibold text-[#22201D]"
                 />
                 <span className="text-xs text-[#6B655C]">guests</span>
-              </div>
+              </div>}
             </div>
           )}
 
