@@ -17,6 +17,7 @@ Follow this three-stage procedure (`requirements → plan → implementation`) f
 3. Inspect the actual code across backend (`src/`) and frontend (`frontend/src/`) before forming hypotheses. Never assume information missing from the UI is missing from the model response.
 4. Define **measurable PM acceptance criteria** and explicit **non-goals** before coding.
 5. Identify the simplest user-controlled path first. Limit automation to common, unambiguous cases and defer rare cases until pilot feedback justifies them.
+6. For AI-touching features, complete the 6-item pre-build check in `docs/AI_PM_PLAYBOOK.md` (§3).
 
 ## 2. Plan & Orchestration
 
@@ -28,7 +29,7 @@ Follow this three-stage procedure (`requirements → plan → implementation`) f
    - UI/adapter (`frontend/src/components/`, `frontend/src/services/`)
 2. For complex or multi-layer scope, delegate bounded work to specialized subagents (Extraction Specialist, Financial Engine Specialist, Frontend UX Specialist, QA & Release Verifier) with explicit file ownership and deliverables. The primary agent owns integration and final verification.
 3. Get user/PM confirmation on the plan and acceptance criteria before making code edits.
-   Include the manual override or fallback where appropriate, the clarification required for uncertain facts, and the existing components and data paths the change will reuse. Scope the PR to the acceptance criteria and justify any architecture change in the plan.
+   Include the manual override or fallback where appropriate, the clarification required for uncertain facts, and the existing components and data paths the change will reuse. Scope the PR to the acceptance criteria and justify any architecture change in the plan. If mid-flight implementation or review remediation expands beyond accepted scope or requires brittle heuristics, pause and confirm a scoped simplification with the PM.
 
 ## 3. Focused Implementation & Verification
 

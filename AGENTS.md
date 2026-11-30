@@ -8,7 +8,7 @@ Vowly is an AI-powered wedding planning and financial decision workspace that ma
 
 - **Backend & eval harness (`src/`, `eval-data/`, `ui/`):** Node.js + TypeScript quote extraction pipeline (`extractor.ts`), schema/evidence validator (`validator.ts`), deterministic calculator (`calculator.ts`), review session safeguards (`review.ts`), telemetry (`telemetry.ts`), local HTTP server (`server.ts`), and evaluation runner (`eval.ts`).
 - **Frontend (`frontend/`):** React + TypeScript + Vite + Tailwind CSS v4 planning workspace (`src/components/`, `src/engine/`, `src/services/`, `src/store/`, `src/types/`).
-- **Documentation (`docs/`, `README.md`, `CHANGELOG.md`):** Product spec ([docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md)), living roadmap & decision log ([docs/ROADMAP.md](docs/ROADMAP.md)), and AI evaluation report ([docs/EVAL_REPORT.md](docs/EVAL_REPORT.md)).
+- **Documentation (`docs/`, `README.md`, `CHANGELOG.md`):** Product spec ([docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md)), AI PM playbook ([docs/AI_PM_PLAYBOOK.md](docs/AI_PM_PLAYBOOK.md)), living roadmap & decision log ([docs/ROADMAP.md](docs/ROADMAP.md)), and AI evaluation report ([docs/EVAL_REPORT.md](docs/EVAL_REPORT.md)).
 
 ## 2. Core Architectural Boundary: AI Extracts Facts, Deterministic Code Calculates
 
@@ -72,7 +72,7 @@ Preserve four distinct financial states at all times:
   - Always distinguish mock results from live model performance. Never claim extraction readiness from mock evals alone.
   - Track and report: end-to-end accuracy, field-level accuracy, source grounding, false positives, missed mandatory charges, human correction rate, latency (including and excluding retries), retries, and cost per successful extraction (and cost per accepted quote as telemetry matures).
   - Record exact resolved model versions and evaluation dataset versions in [docs/EVAL_REPORT.md](docs/EVAL_REPORT.md).
-  - **Holdout integrity:** Never tune against or alter locked `regression/`, `held-out/`, or `held-out-v2/` datasets to make a change pass. Add new cases to `dev/` or a new versioned holdout split.
+  - **Holdout integrity:** Never tune against or alter locked `regression/`, `held-out/`, `held-out-v2/`, `held-out-v3-multimodal/`, or any future frozen split to make a change pass. Add new cases to `dev/` or a new versioned holdout split.
 
 ## 8. User Experience Validation & Browser E2E UAT
 
