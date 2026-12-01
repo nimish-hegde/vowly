@@ -413,13 +413,17 @@ function legacyGuestRule(
   const sameRate = (amount: number | null) =>
     amount !== null && item.amount !== null && Math.abs(amount - item.amount) < 0.01;
   const bases = selectedItems.flatMap((base) => {
-    if (base === item || hasGuestPricingFacts(base) || base.eventId !== item.eventId ||
+    // A legacy extra row can still refer to a base whose pricing group has
+    // already been edited. Only the extra row opts into explicit matching.
+    if (base === item || base.extraGuestTreatment !== undefined || base.eventId !== item.eventId ||
         (base.packageId !== item.packageId && !(isPackageBase(base) && item.packageId === selectedPackage?.id))) return [];
     if (base.pricingType === 'per_person' &&
-        (base.guestThreshold !== undefined || !EXTRA_GUEST_LABEL_PATTERN.test(base.label) || isPackageBase(base))) {
+        (base.guestPricingGroup !== undefined || base.guestThreshold !== undefined ||
+          !EXTRA_GUEST_LABEL_PATTERN.test(base.label) || isPackageBase(base))) {
       return [{ item: base, cap: base.guestThreshold }];
     }
     if (base.pricingType !== 'flat') return [];
+    if (base.guestPricingGroup !== undefined) return [{ item: base, cap: base.guestThreshold }];
     const statedCap = `${base.label} ${base.sourceExcerpt}`.match(INCLUDED_GUESTS_PATTERN)?.[1];
     const packageCap = isPackageBase(base) ? selectedPackage?.includedGuests ?? selectedPackage?.minGuests : undefined;
     const cap = base.guestThreshold ?? packageCap ?? (statedCap ? Number(statedCap.replaceAll(',', '')) : undefined);
@@ -435,7 +439,9 @@ function legacyGuestRule(
     });
   } else if (bases.length > 1) {
     // A generic row needs a single plausible rate or cap in the selected scope.
-    matches = bases.filter((base) => base.cap === undefined ? sameRate(base.item.amount) : threshold === base.cap);
+    matches = bases.filter((base) => base.cap === undefined
+      ? base.item.pricingType === 'per_person' && sameRate(base.item.amount)
+      : threshold === base.cap);
   }
   if (!matches.length && bases.length) return { kind: 'unresolved', threshold };
 
@@ -452,7 +458,7 @@ function legacyGuestRule(
   if (base.cap !== undefined) {
     return threshold === base.cap ? { kind: 'replacement', base: base.item, threshold } : { kind: 'unresolved', threshold };
   }
-  return { kind: sameRate(base.item.amount) ? 'restatement' : 'unresolved', threshold };
+  return { kind: base.item.pricingType === 'per_person' && sameRate(base.item.amount) ? 'restatement' : 'unresolved', threshold };
 }
 
 function validGuestCount(value: number | undefined): value is number {

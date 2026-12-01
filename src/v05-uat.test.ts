@@ -923,3 +923,35 @@ test('a standalone flat package retains its included count and extra rate throug
   assert.ok(validated.quote);
   assert.equal(calculateQuote(validated.quote, { guestCount: 175 }).knownSubtotal, 9625);
 });
+
+test('editing one row of a legacy service cannot turn a restatement into a charge', () => {
+  type Item = ExtractedQuote['lineItems'][number];
+  const base: Item = { label: 'Dinner', pricingType: 'per_person', amount: 75, sourceExcerpt: 'Dinner $75/person' };
+  const extra: Item = { label: 'Dinner extra guests', pricingType: 'per_extra_guest', amount: 75,
+    guestThreshold: 120, sourceExcerpt: 'Dinner extra guests $75/person' };
+  const groupedBase = { ...base, guestPricingGroup: 'dinner' };
+  const groupedExtra = { ...extra, guestPricingGroup: 'dinner', extraGuestTreatment: 'restatement' as const };
+  const cappedBase = { ...groupedBase, guestThreshold: 120 };
+  const overage = { ...extra, amount: 85 };
+  const tests: Array<[string, Item, Item, number, boolean]> = [
+    ['both legacy', base, extra, 11250, false],
+    ['only the base gets a group', groupedBase, extra, 11250, false],
+    ['only the extra row gets relationship metadata', base, groupedExtra, 11250, true],
+    ['both structured', groupedBase, groupedExtra, 11250, false],
+    ['the legacy restatement can no longer be matched', { ...groupedBase, label: 'Reception' }, extra, 11250, true],
+    ['only the capped base gets a group', cappedBase, overage, 11550, false],
+    ['the legacy overage contradicts the cap', cappedBase, { ...overage, guestThreshold: 150 }, 9000, true],
+    ['an explicitly additive row remains billable', groupedBase, { ...groupedExtra, extraGuestTreatment: 'additive' }, 13500, false],
+  ];
+  for (const [name, baseRate, extraRate, subtotal, blocked] of tests) {
+    for (const asAddOn of [false, true]) {
+      const lineItems = asAddOn ? [extraRate] : [baseRate, extraRate];
+      const addOns = asAddOn ? [{ item: { ...baseRate, id: 'optional-base' }, selected: true }] : [];
+      const result = calculateQuote({ currency: 'CAD', taxStatus: 'included', gratuityStatus: 'included', lineItems },
+        { guestCount: 150, addOns });
+      assert.equal(result.knownSubtotal, subtotal, name);
+      assert.equal(result.blockers.includes('pricing_rule'), blocked, name);
+      assert.equal(result.isEstimateComplete, !blocked, name);
+    }
+  }
+});
