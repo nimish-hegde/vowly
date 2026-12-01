@@ -25,7 +25,7 @@ export interface PilotAttachmentObjectStore {
 }
 
 export interface PilotAttachments {
-  scanner: AttachmentScanner;
+  scanner: AttachmentScanner | null;
   create(
     identity: WorkspaceIdentity,
     workspaceId: string,
@@ -47,11 +47,13 @@ export interface PilotAttachments {
     workspaceId: string,
     attachmentId: string,
   ): Promise<boolean>;
+  listUnlinked(identity: WorkspaceIdentity, workspaceId: string): Promise<PilotAttachmentMetadata[]>;
   remove(
     identity: WorkspaceIdentity,
     workspaceId: string,
     attachmentId: string,
-  ): Promise<boolean>;
+    unlinkedOnly?: boolean,
+  ): Promise<boolean | 'linked'>;
 }
 
 interface AttachmentRow {
@@ -114,7 +116,7 @@ export function createSupabasePilotAttachmentObjectStore(
     },
     async remove(objectKey) {
       const { error } = await client.storage.from(bucket).remove([objectKey]);
-      if (error && !/not found/i.test(error.message)) {
+      if (error) {
         throw new Error('Could not remove the stored file.');
       }
     },
@@ -124,7 +126,7 @@ export function createSupabasePilotAttachmentObjectStore(
 export function createSupabasePilotAttachments(
   databaseUrl: string,
   objectStore: PilotAttachmentObjectStore,
-  scanner: AttachmentScanner,
+  scanner: AttachmentScanner | null,
 ): PilotAttachments {
   const pool = createPilotDatabasePool(databaseUrl);
 
@@ -144,35 +146,30 @@ export function createSupabasePilotAttachments(
     async create({ userId }, workspaceId, validated, bytes) {
       const attachmentId = randomUUID();
       const objectKey = `workspaces/${workspaceId}/${attachmentId}`;
-      // Verify current membership in Postgres before writing bytes to Storage.
-      await query('select id from pilot_private.get_workspace_attachment($1, $2, $3)', [
-        userId,
-        workspaceId,
-        attachmentId,
-      ]);
+      // Persist the cleanup handle before Storage can receive any bytes.
+      const rows = await query<AttachmentRow>(
+        'select id, workspace_id, object_key, file_name, mime_type, size_bytes, sha256, page_count from pilot_private.create_workspace_attachment($1, $2, $3, $4, $5, $6, $7, $8, $9)',
+        [
+          userId,
+          workspaceId,
+          attachmentId,
+          objectKey,
+          validated.fileName,
+          validated.mimeType,
+          validated.sizeBytes,
+          validated.sha256,
+          validated.pageCount,
+        ],
+      );
+      const row = rows[0];
+      if (!row) throw new Error('Attachment metadata could not be saved.');
       await objectStore.put(objectKey, bytes, validated.mimeType);
-      try {
-        const rows = await query<AttachmentRow>(
-          'select id, workspace_id, object_key, file_name, mime_type, size_bytes, sha256, page_count from pilot_private.create_workspace_attachment($1, $2, $3, $4, $5, $6, $7, $8, $9)',
-          [
-            userId,
-            workspaceId,
-            attachmentId,
-            objectKey,
-            validated.fileName,
-            validated.mimeType,
-            validated.sizeBytes,
-            validated.sha256,
-            validated.pageCount,
-          ],
-        );
-        const row = rows[0];
-        if (!row) throw new Error('Attachment metadata could not be saved.');
-        return toMetadata(row);
-      } catch (error) {
-        await objectStore.remove(objectKey).catch(() => {});
-        throw error;
-      }
+      const finished = await query<{ ready: boolean }>(
+        'select pilot_private.finish_workspace_attachment_upload($1, $2, $3) as ready',
+        [userId, workspaceId, attachmentId],
+      );
+      if (!finished[0]?.ready) throw new Error('Attachment upload could not be confirmed.');
+      return toMetadata(row);
     },
     async get(identity, workspaceId, attachmentId) {
       const metadata = await this.getMetadata(identity, workspaceId, attachmentId);
@@ -193,13 +190,21 @@ export function createSupabasePilotAttachments(
     async hasReady(identity, workspaceId, attachmentId) {
       return (await this.getMetadata(identity, workspaceId, attachmentId)) !== null;
     },
-    async remove({ userId }, workspaceId, attachmentId) {
+    async listUnlinked({ userId }, workspaceId) {
+      const rows = await query<AttachmentRow>(
+        'select id, workspace_id, object_key, file_name, mime_type, size_bytes, sha256, page_count from pilot_private.list_unlinked_workspace_attachments($1, $2)',
+        [userId, workspaceId],
+      );
+      return rows.map(toMetadata);
+    },
+    async remove({ userId }, workspaceId, attachmentId, unlinkedOnly = false) {
       const rows = await query<{ object_key: string | null }>(
-        'select pilot_private.begin_delete_workspace_attachment($1, $2, $3) as object_key',
-        [userId, workspaceId, attachmentId],
+        'select pilot_private.begin_delete_workspace_attachment($1, $2, $3, $4) as object_key',
+        [userId, workspaceId, attachmentId, unlinkedOnly],
       );
       const objectKey = rows[0]?.object_key;
       if (!objectKey) return false;
+      if (objectKey === 'linked') return 'linked';
       await objectStore.remove(objectKey);
       await query('select pilot_private.complete_delete_workspace_attachment($1, $2, $3)', [
         userId,

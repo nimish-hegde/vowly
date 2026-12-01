@@ -35,6 +35,7 @@ import { extractPilotText, getPilotExtractionDisclosure, isPilotExtractionTextVa
 import {
   cleanupUnsavedPilotUpload,
   clearPendingPilotUpload,
+  deletePilotAttachment,
   finalizePendingUploadAfterSave,
   getPilotAttachmentStatus,
   getPilotAttachmentUrl,
@@ -607,17 +608,6 @@ export function QuoteImportModal({
       onClose();
       return;
     }
-    const alreadySaved = activeWorkspace.vendors.some(
-      (v) =>
-        v.draftQuote?.attachmentRef?.attachmentId === pilotUploadedAttachment.attachmentId ||
-        v.quotes.some((q) => q.attachmentRef?.attachmentId === pilotUploadedAttachment.attachmentId),
-    );
-    if (alreadySaved) {
-      clearPendingPilotUpload(activeWorkspace.id);
-      setPilotUploadedAttachment(null);
-      onClose();
-      return;
-    }
     setRemovingPilotUpload(true);
     setDismissCleanupError(null);
     try {
@@ -815,7 +805,9 @@ export function QuoteImportModal({
       dataUrl: uploadedAttachment.dataUrl,
       sizeBytes: uploadedAttachment.sizeBytes,
     } : undefined;
-    const attachmentRef = isPilot ? (pilotUploadedAttachment ?? undefined) : undefined;
+    const attachmentRef = isPilot && sourceType !== 'pasted_message'
+      ? (pilotUploadedAttachment ?? undefined)
+      : undefined;
     const effectiveSourceType: Quote['sourceType'] = isPilot
       ? attachmentRef
         ? (attachmentRef.mimeType === 'application/pdf' ? 'pdf' : 'screenshot')
@@ -995,16 +987,19 @@ export function QuoteImportModal({
       );
       if (!approvedVendorId) return;
     }
-    if (isPilot && pilotUploadedAttachment) {
-      const finalized = await finalizePendingUploadAfterSave({
-        workspaceId: activeWorkspace.id,
-        pendingAttachment: pilotUploadedAttachment,
-        savedAttachmentId: draftQuote.attachmentRef?.attachmentId,
-      });
-      if (finalized.cleared) {
-        setPilotUploadedAttachment(null);
-      } else {
-        pushToast(finalized.error, 'amber');
+    if (isPilot) {
+      const uploads = new Map([pilotUploadedAttachment, draftQuote.attachmentRef].flatMap((ref) =>
+        ref ? [[ref.attachmentId, ref] as const] : []));
+      for (const attachment of uploads.values()) {
+        const finalized = await finalizePendingUploadAfterSave({
+          workspaceId: activeWorkspace.id,
+          pendingAttachment: attachment,
+        });
+        if (finalized.cleared && attachment.attachmentId === pilotUploadedAttachment?.attachmentId) {
+          setPilotUploadedAttachment(null);
+        } else if (!finalized.cleared) {
+          pushToast(finalized.error, 'amber');
+        }
       }
     }
     onClose();
@@ -1187,6 +1182,39 @@ export function QuoteImportModal({
 
             {/* Source Input Card */}
             <div className="bg-white rounded-2xl border border-[#E5DED2] p-5 space-y-4">
+              {isPilot && (
+                <details className="rounded-lg border border-[#E5DED2] p-3 text-xs">
+                  <summary className="cursor-pointer font-semibold">Unlinked uploads</summary>
+                  <p className="mt-2 text-[#6B655C]">Remove files that are no longer needed or were left by a failed upload or save.</p>
+                  <button type="button" className="mt-2 underline" onClick={async () => {
+                    const status = await getPilotAttachmentStatus(activeWorkspace.id, AbortSignal.timeout(10_000));
+                    if (status) setPilotAttachmentStatus(status);
+                    else pushToast('Could not refresh uploaded files. Try again.', 'amber');
+                  }}>Refresh files</button>
+                  <ul className="mt-2 space-y-2">
+                    {(pilotAttachmentStatus?.unlinkedAttachments ?? []).filter((ref) =>
+                      ref.attachmentId !== pilotUploadedAttachment?.attachmentId || sourceType === 'pasted_message').map((ref) => (
+                      <li key={ref.attachmentId} className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="break-all">{ref.fileName}</span>
+                        <button type="button" disabled={removingPilotUpload || uploadingAttachment} className="underline" onClick={async () => {
+                          if (!window.confirm('Remove this unlinked file from private storage?')) return;
+                          if (ref.attachmentId === pilotUploadedAttachment?.attachmentId) {
+                            await handleRemovePilotUpload();
+                          } else {
+                            const removed = await deletePilotAttachment(activeWorkspace.id, ref.attachmentId, true);
+                            if (!removed) {
+                              pushToast('Could not remove this file. Try again.', 'amber');
+                              return;
+                            }
+                          }
+                          const status = await getPilotAttachmentStatus(activeWorkspace.id, AbortSignal.timeout(10_000));
+                          if (status) setPilotAttachmentStatus(status);
+                        }}>Remove unlinked file</button>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
               {(!isPilot || pilotAttachmentStatus?.enabled) && <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"

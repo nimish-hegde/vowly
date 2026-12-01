@@ -90,7 +90,7 @@ export function sanitizeAttachmentFileName(
   const safeBase = stripped && stripped !== '.' && stripped !== '..'
     ? stripped
     : `quote.${defaultExtension}`;
-  const trimmed = safeBase.slice(0, 200).trim();
+  const trimmed = safeBase.slice(0, 200).toWellFormed().trim();
   return trimmed || `quote.${defaultExtension}`;
 }
 

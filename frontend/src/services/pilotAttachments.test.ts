@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type { Quote, Vendor } from '../types/vowly.ts';
 import {
   cleanupUnsavedPilotUpload,
   clearPendingPilotUpload,
@@ -7,6 +8,7 @@ import {
   finalizePendingUploadAfterSave,
   getPilotAttachmentStatus,
   getPilotAttachmentUrl,
+  listVendorAttachmentSources,
   loadPendingPilotUpload,
   PILOT_MAX_ATTACHMENT_BYTES,
   removeSavedQuoteAttachment,
@@ -31,6 +33,21 @@ test('pilot upload validation allows PDF, PNG, and JPEG within 10 MB and blocks 
     validatePilotUploadFile({ name: 'big.pdf', type: 'application/pdf', size: PILOT_MAX_ATTACHMENT_BYTES + 1 }) ?? '',
     /10 MB/,
   );
+});
+
+test('saved file controls list earlier versions and archived draft files without repeating shared files', () => {
+  const quote = (id: string, attachmentId: string) => ({
+    id, receivedDate: '2026-11-30',
+    attachmentRef: { attachmentId, fileName: `${attachmentId}.pdf`, mimeType: 'application/pdf', sizeBytes: 10 },
+  }) as Quote;
+  const vendor = {
+    archived: true,
+    quotes: [quote('first', 'a'), quote('older', 'b'), quote('active', 'a')],
+    draftQuote: quote('draft', 'c'),
+  } as Vendor;
+  assert.deepEqual(listVendorAttachmentSources(vendor, 'active').map(({ quoteId, label, ref }) => [quoteId, label, ref.attachmentId]), [
+    ['active', 'Current quote', 'a'], ['draft', 'Draft', 'c'], ['older', 'Earlier quote', 'b'],
+  ]);
 });
 
 test('pilot attachment status, upload, URL construction, and delete use workspace-scoped same-origin endpoints', async (t) => {
@@ -191,7 +208,7 @@ test('unsaved pilot uploads clean up on dismissal and retain a recoverable pendi
   assert.equal(loadPendingPilotUpload('ws-1'), null);
 });
 
-test('finalizePendingUploadAfterSave preserves referenced uploads and cleans or retains unreferenced ones', async (t) => {
+test('every save outcome asks the server to clean up an upload only if it is unlinked', async (t) => {
   const storage = new Map<string, string>();
   const mockSessionStorage = {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -211,38 +228,20 @@ test('finalizePendingUploadAfterSave preserves referenced uploads and cleans or 
     sizeBytes: 2048,
   };
 
-  // 1. Saved quote references this upload: clear pending handle without deleting from storage
-  savePendingPilotUpload('ws-1', pending);
-  const deletedIds: string[] = [];
-  const kept = await finalizePendingUploadAfterSave({
-    workspaceId: 'ws-1',
-    pendingAttachment: pending,
-    savedAttachmentId: pending.attachmentId,
-    deleteAttachment: async (_ws, id) => { deletedIds.push(id); return true; },
-  });
-  assert.deepEqual(kept, { cleared: true });
-  assert.equal(deletedIds.length, 0);
-  assert.equal(loadPendingPilotUpload('ws-1'), null);
-
-  // 2. Saved quote does NOT reference upload (e.g. switched to pasted-text AI): delete fails -> retain retry handle
-  savePendingPilotUpload('ws-1', pending);
-  const failedCleanup = await finalizePendingUploadAfterSave({
-    workspaceId: 'ws-1',
-    pendingAttachment: pending,
-    savedAttachmentId: undefined,
-    deleteAttachment: async () => false,
-  });
-  assert.equal(failedCleanup.cleared, false);
-  assert.deepEqual(loadPendingPilotUpload('ws-1'), pending);
-
-  // 3. Unused upload delete succeeds -> clear pending handle after deleting storage object
-  const cleaned = await finalizePendingUploadAfterSave({
-    workspaceId: 'ws-1',
-    pendingAttachment: pending,
-    savedAttachmentId: undefined,
-    deleteAttachment: async (_ws, id) => { deletedIds.push(id); return true; },
-  });
-  assert.deepEqual(cleaned, { cleared: true });
-  assert.deepEqual(deletedIds, [pending.attachmentId]);
-  assert.equal(loadPendingPilotUpload('ws-1'), null);
+  for (const [label, settled] of [
+    ['saved draft or approved source stays linked', true],
+    ['duplicate revision or switched to text leaves an unlinked upload', true],
+    ['failed removal stays recoverable on reload', false],
+  ] as const) {
+    savePendingPilotUpload('ws-1', pending);
+    const checked: unknown[] = [];
+    const result = await finalizePendingUploadAfterSave({
+      workspaceId: 'ws-1',
+      pendingAttachment: pending,
+      deleteAttachment: async (...args) => { checked.push(args); return settled; },
+    });
+    assert.deepEqual(checked, [['ws-1', pending.attachmentId, true]], label);
+    assert.equal(result.cleared, settled, label);
+    assert.deepEqual(loadPendingPilotUpload('ws-1'), settled ? null : pending, label);
+  }
 });

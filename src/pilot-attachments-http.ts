@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { PilotIdentity } from './pilot-auth.ts';
-import type { PilotAttachments } from './pilot-attachments.ts';
+import type { PilotAttachmentMetadata, PilotAttachments } from './pilot-attachments.ts';
 import {
   AttachmentValidationError,
   PILOT_ALLOWED_MIME_TYPES,
@@ -43,6 +43,10 @@ function encodeRfc5987ValueChars(value: string): string {
     /['()*]/g,
     (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
   );
+}
+
+function attachmentRef({ attachmentId, fileName, mimeType, sizeBytes }: PilotAttachmentMetadata) {
+  return { attachmentId, fileName, mimeType, sizeBytes };
 }
 
 export function contentDispositionValue(fileName: string, mimeType: string): string {
@@ -105,12 +109,13 @@ export async function handlePilotAttachments(
         return;
       }
       workspaceJson(res, 200, {
-        enabled: Boolean(attachments),
+        enabled: Boolean(attachments?.scanner),
         maxBytes: PILOT_ATTACHMENT_MAX_BYTES,
         maxPdfPages: PILOT_ATTACHMENT_MAX_PDF_PAGES,
         maxImageMegapixels: Math.round(PILOT_ATTACHMENT_MAX_IMAGE_PIXELS / 1_000_000),
         allowedMimeTypes: [...PILOT_ALLOWED_MIME_TYPES],
         privacyNotice: ATTACHMENT_PRIVACY_NOTICE,
+        unlinkedAttachments: attachments ? (await attachments.listUnlinked(identity, workspaceId)).map(attachmentRef) : [],
       });
       return;
     }
@@ -120,7 +125,7 @@ export async function handlePilotAttachments(
         workspaceJson(res, 403, { error: 'This request is not allowed.' });
         return;
       }
-      if (!attachments) {
+      if (!attachments?.scanner) {
         workspaceJson(res, 503, { error: 'Private file uploads are unavailable until security scanning is configured.' });
         return;
       }
@@ -158,12 +163,7 @@ export async function handlePilotAttachments(
       }
       const created = await attachments.create(identity, workspaceId, validated, bytes);
       workspaceJson(res, 201, {
-        attachment: {
-          attachmentId: created.attachmentId,
-          fileName: created.fileName,
-          mimeType: created.mimeType,
-          sizeBytes: created.sizeBytes,
-        },
+        attachment: attachmentRef(created),
       });
       return;
     }
@@ -218,7 +218,7 @@ export async function handlePilotAttachments(
         return;
       }
       if (!attachments) {
-        workspaceJson(res, 503, { error: 'Private file uploads are unavailable until security scanning is configured.' });
+        workspaceJson(res, 503, { error: 'Private file storage is temporarily unavailable. Retry removal later.' });
         return;
       }
       if (!sessionCurrent()) {
@@ -230,7 +230,11 @@ export async function handlePilotAttachments(
         workspaceJson(res, 403, { error: 'Workspace access is unavailable.' });
         return;
       }
-      const removed = await attachments.remove(identity, workspaceId, attachmentId);
+      const removed = await attachments.remove(identity, workspaceId, attachmentId, url.searchParams.get('unlinkedOnly') === 'true');
+      if (removed === 'linked') {
+        workspaceJson(res, 200, { deleted: false, linked: true });
+        return;
+      }
       if (!removed) {
         workspaceJson(res, 404, { error: 'Attachment not found.' });
         return;

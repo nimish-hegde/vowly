@@ -51,6 +51,10 @@ test('accepts valid PNG, JPEG, and 10-page PDF (including harmless URI link) wit
   assert.equal(png.pageCount, null);
   assert.equal(png.sha256.length, 64);
 
+  const truncatedName = await validatePilotAttachment(VALID_PNG, `${'a'.repeat(199)}💍.png`, cleanScanner);
+  assert.equal(truncatedName.fileName.length, 200);
+  assert.ok(truncatedName.fileName.isWellFormed());
+
   const jpg = await validatePilotAttachment(VALID_JPG, 'vendor-photo.jpeg', cleanScanner);
   assert.equal(jpg.mimeType, 'image/jpeg');
   assert.equal(jpg.fileName, 'vendor-photo.jpeg');

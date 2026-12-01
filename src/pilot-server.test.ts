@@ -405,9 +405,20 @@ test('pilot attachment uploads default to disabled and enforce workspace isolati
     async hasReady(identity, workspaceId, attachmentId) {
       return Boolean(await this.getMetadata(identity, workspaceId, attachmentId));
     },
-    async remove(identity, workspaceId, attachmentId) {
+    async listUnlinked(identity, workspaceId) {
+      if (identity.userId !== ownerA) return [];
+      const vendors = records.get('synthetic-allowed')?.workspace.vendors ?? [];
+      const linked = new Set(vendors.flatMap((vendor) => [vendor.draftQuote, ...vendor.quotes]
+        .flatMap((quote) => quote?.attachmentRef ? [quote.attachmentRef.attachmentId] : [])));
+      return Array.from(store.values()).map(({ meta }) => meta)
+        .filter((meta) => meta.workspaceId === workspaceId && !linked.has(meta.attachmentId));
+    },
+    async remove(identity, workspaceId, attachmentId, unlinkedOnly) {
       const entry = store.get(attachmentId);
       if (!entry || entry.meta.workspaceId !== workspaceId || identity.userId !== ownerA) return false;
+      if (unlinkedOnly && !(await this.listUnlinked(identity, workspaceId)).some((meta) => meta.attachmentId === attachmentId)) {
+        return 'linked';
+      }
       store.delete(attachmentId);
       return true;
     },
@@ -535,6 +546,47 @@ test('pilot attachment uploads default to disabled and enforce workspace isolati
     args: [null, vendorDetails, { ...baseQuote, attachmentRef: pdfMeta }, null, 'ven-1'],
   });
   assert.equal(okLink.status, 200);
+
+  const recovery = async () => {
+    const response = await enabledSetup.request(`/api/pilot/attachments/status?workspaceId=${wsA}`, {
+      headers: { Cookie: cookieA },
+    });
+    const status = await response.json() as { unlinkedAttachments: { attachmentId: string }[] };
+    return status.unlinkedAttachments.map((file) => file.attachmentId);
+  };
+  const cleanUnlinked = (id: string) => enabledSetup.request(
+    `/api/pilot/attachments/${id}?workspaceId=${wsA}&unlinkedOnly=true`, {
+      method: 'DELETE', headers: { Cookie: cookieA, Origin: origin },
+    },
+  );
+  assert.deepEqual(await (await cleanUnlinked(pdfMeta.attachmentId)).json(), { deleted: false, linked: true });
+  assert.ok(!(await recovery()).includes(pdfMeta.attachmentId));
+
+  const amendment = {
+    ...baseQuote, id: 'q-amendment', attachmentRef: pdfMeta,
+    lineItems: [{ ...baseQuote.lineItems[0], unitPrice: 600 }],
+    revisionDraft: { baselineQuoteId: 'q-1', mode: 'partial' },
+  };
+  assert.equal((await postAction({ type: 'approveQuote', args: ['ven-1', vendorDetails, amendment] })).status, 200);
+  for (const saveFirst of [false, true]) {
+    const upload = await uploadFile(cookieA, wsA, validPdf, 'same-terms.pdf', 'application/pdf');
+    const { attachment } = await upload.json() as { attachment: typeof pdfMeta };
+    const revision = {
+      ...amendment, id: randomUUID(), attachmentRef: attachment,
+    };
+    if (saveFirst) {
+      assert.equal((await postAction({ type: 'saveDraftQuote', args: ['ven-1', vendorDetails, revision] })).status, 200);
+      assert.deepEqual(await (await cleanUnlinked(attachment.attachmentId)).json(), { deleted: false, linked: true });
+    }
+    assert.equal((await postAction({ type: 'approveQuote', args: ['ven-1', vendorDetails, revision] })).status, 200);
+    const vendor = records.get('synthetic-allowed')!.workspace.vendors[0]!;
+    assert.equal(vendor.quotes.length, 2);
+    assert.equal(vendor.draftQuote, undefined);
+    assert.ok((await recovery()).includes(attachment.attachmentId));
+    assert.deepEqual(await (await cleanUnlinked(attachment.attachmentId)).json(), { deleted: true });
+    assert.ok(!store.has(attachment.attachmentId));
+    assert.ok(store.has(pdfMeta.attachmentId));
+  }
 
   // User B cannot delete User A's attachment; User A can delete and unlink
   assert.equal(

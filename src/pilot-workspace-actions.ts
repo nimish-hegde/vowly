@@ -415,33 +415,24 @@ export function applyPilotWorkspaceAction(workspace: WeddingWorkspace, input: un
       return applyQuoteAction(workspace, args, false);
     case 'removeQuoteAttachment': {
       const vendor = find(workspace.vendors, first, 'Vendor');
-      if (vendor.archived) invalid('Restore this vendor before making changes.');
       const targetQuoteId = read<string>(id, second);
       const targetAttachmentId = read<string>(uuid, third);
+      const target = [...vendor.quotes, vendor.draftQuote].find((item) =>
+        item?.id === targetQuoteId && item.attachmentRef?.attachmentId === targetAttachmentId);
+      if (!target) invalid('Attachment reference not found on this quote.');
       const stripAttachment = (quote: Quote): Quote => {
+        if (quote.attachmentRef?.attachmentId !== targetAttachmentId) return quote;
         const { attachmentRef: _removed, ...rest } = quote;
         return rest;
       };
-      let matched = false;
-      const quotes = vendor.quotes.map((item) => {
-        if (item.id === targetQuoteId && item.attachmentRef?.attachmentId === targetAttachmentId) {
-          matched = true;
-          return stripAttachment(item);
-        }
-        return item;
+      // A manual revision can carry forward the same file. Storage removal
+      // deletes that one file, so unlink every reference without changing terms.
+      const vendors = workspace.vendors.map((item) => {
+        const quotes = item.quotes.map(stripAttachment);
+        const draftQuote = item.draftQuote && stripAttachment(item.draftQuote);
+        if (quotes.every((quote, index) => quote === item.quotes[index]) && draftQuote === item.draftQuote) return item;
+        return { ...item, quotes, draftQuote };
       });
-      const draftQuote =
-        vendor.draftQuote &&
-        vendor.draftQuote.id === targetQuoteId &&
-        vendor.draftQuote.attachmentRef?.attachmentId === targetAttachmentId
-          ? ((matched = true), stripAttachment(vendor.draftQuote))
-          : vendor.draftQuote;
-      if (!matched) invalid('Attachment reference not found on this quote.');
-      const vendors = update(workspace.vendors, vendor.id, (item) => ({
-        ...item,
-        quotes,
-        ...(draftQuote !== undefined ? { draftQuote } : {}),
-      }));
       return activity({ ...workspace, vendors }, `Removed attached source file from ${vendor.name}.`, 'quote');
     }
     case 'confirmBooking':

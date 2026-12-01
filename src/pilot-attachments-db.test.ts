@@ -6,6 +6,7 @@ import pg from 'pg';
 import type { PilotAttachmentMimeType } from './pilot-attachment-validation.ts';
 import { createSupabasePilotAttachments, type PilotAttachmentObjectStore } from './pilot-attachments.ts';
 import { createSupabasePilotWorkspaces, WorkspaceAccessDenied } from './pilot-workspaces.ts';
+import type { Vendor } from '../frontend/src/types/vowly.ts';
 
 const databaseUrl = process.env.VOWLY_DB_TEST_URL;
 
@@ -53,10 +54,18 @@ test('attachment metadata RLS and authorized lifecycle in local Postgres', {
   writerUrl.password = 'attachment-writer-test';
   const workspaces = createSupabasePilotWorkspaces('https://supabase.example.test', 'sb_publishable_synthetic', writerUrl.href);
   const objects = new Map<string, { bytes: Buffer; mimeType: PilotAttachmentMimeType }>();
+  let failPut = false;
+  let failRemove = false;
   const objectStore: PilotAttachmentObjectStore = {
-    async put(key, bytes, mimeType) { objects.set(key, { bytes, mimeType }); },
+    async put(key, bytes, mimeType) {
+      objects.set(key, { bytes, mimeType });
+      if (failPut) throw new Error('Synthetic lost upload response');
+    },
     async get(key) { return objects.get(key)?.bytes ?? null; },
-    async remove(key) { objects.delete(key); },
+    async remove(key) {
+      if (failRemove) throw new Error('Synthetic Storage failure');
+      objects.delete(key);
+    },
   };
   const attachments = createSupabasePilotAttachments(
     writerUrl.href,
@@ -64,7 +73,8 @@ test('attachment metadata RLS and authorized lifecycle in local Postgres', {
     { async scan() { return { clean: true }; } },
   );
 
-  const wsA = (await workspaces.create(ownerA, { name: 'Wedding A', currency: 'CAD', displayName: 'Owner A' })).workspace.id;
+  const first = await workspaces.create(ownerA, { name: 'Wedding A', currency: 'CAD', displayName: 'Owner A' });
+  const wsA = first.workspace.id;
   const wsB = (await workspaces.create(ownerB, { name: 'Wedding B', currency: 'CAD', displayName: 'Owner B' })).workspace.id;
   await admin.query("insert into public.pilot_workspace_memberships (workspace_id, user_id, role) values ($1, $2, 'partner')", [
     wsA, revoked.userId,
@@ -88,6 +98,14 @@ test('attachment metadata RLS and authorized lifecycle in local Postgres', {
   await assert.rejects(() => attachments.remove(ownerB, wsA, created.attachmentId), WorkspaceAccessDenied);
   await assert.rejects(() => attachments.get(ownerA, wsB, created.attachmentId), WorkspaceAccessDenied);
   assert.equal(await attachments.get(ownerA, wsA, randomUUID()), null);
+  await assert.rejects(() => attachments.listUnlinked(ownerB, wsA), WorkspaceAccessDenied);
+  assert.deepEqual((await attachments.listUnlinked(ownerA, wsA)).map((item) => item.attachmentId), [created.attachmentId]);
+
+  const linked = { ...first.workspace, vendors: [{ quotes: [], draftQuote: { attachmentRef: created } }] as Vendor[] };
+  const saved = await workspaces.save(ownerA, wsA, first.version, randomUUID(), linked);
+  assert.deepEqual(await attachments.listUnlinked(ownerA, wsA), []);
+  assert.equal(await attachments.remove(ownerA, wsA, created.attachmentId, true), 'linked');
+  assert.ok(await attachments.get(ownerA, wsA, created.attachmentId));
 
   await admin.query('delete from pilot_private.testers where email = $1', [revoked.email]);
   await assert.rejects(() => attachments.hasReady(revoked, wsA, created.attachmentId), WorkspaceAccessDenied);
@@ -101,7 +119,27 @@ test('attachment metadata RLS and authorized lifecycle in local Postgres', {
     caller.release();
   }
 
-  assert.equal(await attachments.remove(ownerA, wsA, created.attachmentId), true);
+  const discarded = await workspaces.save(ownerA, wsA, saved.version, randomUUID(), first.workspace);
+  failRemove = true;
+  await assert.rejects(() => attachments.remove(ownerA, wsA, created.attachmentId, true), /Synthetic Storage failure/);
+  assert.equal(await attachments.getMetadata(ownerA, wsA, created.attachmentId), null);
+  assert.deepEqual((await attachments.listUnlinked(ownerA, wsA)).map((item) => item.attachmentId), [created.attachmentId]);
+  await assert.rejects(() => workspaces.save(ownerA, wsA, discarded.version, randomUUID(), linked));
+  failRemove = false;
+  assert.equal(await attachments.remove(ownerA, wsA, created.attachmentId, true), true);
   assert.equal(objects.size, 0);
   assert.equal(await attachments.get(ownerA, wsA, created.attachmentId), null);
+
+  const metadata = { fileName: 'interrupted.pdf', mimeType: 'application/pdf' as const, sizeBytes: bytes.length, sha256: 'a'.repeat(64), pageCount: 2 };
+  failPut = true;
+  await assert.rejects(() => attachments.create(ownerA, wsA, metadata, bytes), /Synthetic lost upload response/);
+  assert.equal(objects.size, 1);
+  assert.deepEqual(await attachments.listUnlinked(ownerA, wsA), []);
+  await admin.query("update pilot_private.workspace_attachments set created_at = now() - interval '2 minutes'");
+  // A fresh client can recover the upload even though the browser never received a file ID.
+  const restarted = createSupabasePilotAttachments(writerUrl.href, objectStore, null);
+  const [unfinished] = await restarted.listUnlinked(ownerA, wsA);
+  assert.equal(unfinished?.fileName, 'interrupted.pdf');
+  assert.equal(await restarted.remove(ownerA, wsA, unfinished!.attachmentId, true), true);
+  assert.equal(objects.size, 0);
 });

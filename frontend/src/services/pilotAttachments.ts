@@ -1,4 +1,4 @@
-import type { PilotQuoteAttachmentRef } from '../types/vowly.ts';
+import type { PilotQuoteAttachmentRef, Vendor } from '../types/vowly.ts';
 
 const endpoint = '/api/pilot/attachments';
 
@@ -17,6 +17,23 @@ export interface PilotAttachmentStatus {
   maxImageMegapixels: number;
   allowedMimeTypes: string[];
   privacyNotice: string;
+  unlinkedAttachments?: PilotQuoteAttachmentRef[];
+}
+
+export function listVendorAttachmentSources(vendor: Vendor, activeQuoteId?: string) {
+  const quotes = [
+    vendor.quotes.find((quote) => quote.id === activeQuoteId),
+    vendor.draftQuote,
+    ...[...vendor.quotes].reverse(),
+  ];
+  const seen = new Set<string>();
+  return quotes.flatMap((quote) => {
+    const ref = quote?.attachmentRef;
+    if (!quote || !ref || seen.has(ref.attachmentId)) return [];
+    seen.add(ref.attachmentId);
+    const label = quote === vendor.draftQuote ? 'Draft' : quote.id === activeQuoteId ? 'Current quote' : 'Earlier quote';
+    return [{ quoteId: quote.id, label, date: quote.receivedDate, ref }];
+  });
 }
 
 export function validatePilotUploadFile(file: { name: string; type: string; size: number }): string | null {
@@ -101,9 +118,11 @@ const PENDING_UPLOAD_STORAGE_PREFIX = 'vowly_pilot_pending_upload:';
 export async function deletePilotAttachment(
   workspaceId: string,
   attachmentId: string,
+  unlinkedOnly = false,
 ): Promise<boolean> {
   try {
-    const response = await fetch(getPilotAttachmentUrl(workspaceId, attachmentId), {
+    const url = getPilotAttachmentUrl(workspaceId, attachmentId);
+    const response = await fetch(unlinkedOnly ? `${url}&unlinkedOnly=true` : url, {
       method: 'DELETE',
       cache: 'no-store',
       credentials: 'same-origin',
@@ -164,7 +183,7 @@ export async function removeSavedQuoteAttachment(params: {
   quoteId: string;
   attachmentId: string;
   isPilot: boolean;
-  deleteAttachment?: (workspaceId: string, attachmentId: string) => Promise<boolean>;
+  deleteAttachment?: typeof deletePilotAttachment;
   unlinkQuote: (vendorId: string, quoteId: string, attachmentId: string) => void | boolean | Promise<boolean>;
 }): Promise<{ ok: true } | { ok: false; stage: 'delete' | 'unlink'; error: string }> {
   const deleteFn = params.deleteAttachment ?? deletePilotAttachment;
@@ -192,14 +211,14 @@ export async function removeSavedQuoteAttachment(params: {
 export async function cleanupUnsavedPilotUpload(params: {
   workspaceId: string;
   attachment: PilotQuoteAttachmentRef | null;
-  deleteAttachment?: (workspaceId: string, attachmentId: string) => Promise<boolean>;
+  deleteAttachment?: typeof deletePilotAttachment;
 }): Promise<{ cleaned: true } | { cleaned: false; error: string }> {
   if (!params.attachment) {
     clearPendingPilotUpload(params.workspaceId);
     return { cleaned: true };
   }
   const deleteFn = params.deleteAttachment ?? deletePilotAttachment;
-  const deleted = await deleteFn(params.workspaceId, params.attachment.attachmentId);
+  const deleted = await deleteFn(params.workspaceId, params.attachment.attachmentId, true);
   if (!deleted) {
     savePendingPilotUpload(params.workspaceId, params.attachment);
     return {
@@ -214,14 +233,9 @@ export async function cleanupUnsavedPilotUpload(params: {
 export async function finalizePendingUploadAfterSave(params: {
   workspaceId: string;
   pendingAttachment: PilotQuoteAttachmentRef | null;
-  savedAttachmentId?: string;
-  deleteAttachment?: (workspaceId: string, attachmentId: string) => Promise<boolean>;
+  deleteAttachment?: typeof deletePilotAttachment;
 }): Promise<{ cleared: true } | { cleared: false; error: string }> {
   if (!params.pendingAttachment) {
-    return { cleared: true };
-  }
-  if (params.savedAttachmentId === params.pendingAttachment.attachmentId) {
-    clearPendingPilotUpload(params.workspaceId);
     return { cleared: true };
   }
   const cleanup = await cleanupUnsavedPilotUpload({

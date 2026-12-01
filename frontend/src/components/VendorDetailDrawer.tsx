@@ -4,17 +4,14 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  FileText,
   FileUp,
   Layers,
   Mail,
   MapPin,
   Pencil,
   Phone,
-  Trash2,
   Users,
   X,
-  ZoomIn,
 } from 'lucide-react';
 import {
   calculateQuoteFinancials,
@@ -28,8 +25,8 @@ import {
   getVendorBookingEligibility,
 } from '../engine/financialCalculator';
 import { useWorkspace } from '../store/workspaceStore';
-import { getPilotAttachmentUrl, removeSavedQuoteAttachment } from '../services/pilotAttachments';
 import { PilotGuestCountInput } from './PilotGuestCountInput';
+import { SavedQuoteAttachments } from './SavedQuoteAttachments';
 import { getVendorArchiveBlockReason } from '../store/workspaceTransitions';
 import { VendorStatus } from '../types/vowly';
 import { PASTEL_TONES } from '../utils/pastelStyles';
@@ -70,8 +67,6 @@ export function VendorDetailDrawer({
     setPreferredVendor,
     setVendorArchived,
     toggleVendorAddOn,
-    removeQuoteAttachment,
-    pushToast,
   } = useWorkspace();
 
   const vendor = activeWorkspace.vendors.find((v) => v.id === vendorId);
@@ -82,9 +77,6 @@ export function VendorDetailDrawer({
   const [showEvidence, setShowEvidence] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
-  const [confirmRemoveAttachment, setConfirmRemoveAttachment] = useState(false);
-  const [removingAttachment, setRemovingAttachment] = useState(false);
-  const [removeAttachmentError, setRemoveAttachmentError] = useState<string | null>(null);
   const [attachmentImageError, setAttachmentImageError] = useState(false);
 
   // Track last total for subtle change highlight and signed delta
@@ -107,9 +99,7 @@ export function VendorDetailDrawer({
     setNotesDraft(vendor?.notes ?? '');
     setShowInclusions(false);
     setShowEvidence(false);
-    setConfirmRemoveAttachment(false);
-    setRemovingAttachment(false);
-    setRemoveAttachmentError(null);
+    setLightboxOpen(false);
     setAttachmentImageError(false);
     setShowHistory(false);
     setLastDelta(0);
@@ -382,6 +372,8 @@ export function VendorDetailDrawer({
               </ul>
             </details>
           )}
+
+          {pilotAccount !== null && <SavedQuoteAttachments key={vendor.id} vendor={vendor} activeQuoteId={activeQuote?.id} />}
 
           {/* Always Visible: Draft / Unresolved Fees / Booking Blockers */}
           {vendor.draftQuote && (
@@ -788,161 +780,31 @@ export function VendorDetailDrawer({
                     <ChevronRight className="w-4 h-4 text-[#6B655C]" />
                   )}
                 </button>
-                {showEvidence && (() => {
-                  const activeAttachment = activeQuote.attachmentRef
-                    ? {
-                        url: getPilotAttachmentUrl(activeWorkspace.id, activeQuote.attachmentRef.attachmentId),
-                        fileName: activeQuote.attachmentRef.fileName,
-                        mimeType: activeQuote.attachmentRef.mimeType,
-                        sizeBytes: activeQuote.attachmentRef.sizeBytes,
-                        attachmentId: activeQuote.attachmentRef.attachmentId,
-                        isPilotRef: true as const,
-                      }
-                    : activeQuote.attachmentPreview
-                      ? {
-                          url: activeQuote.attachmentPreview.dataUrl,
-                          fileName: activeQuote.attachmentPreview.fileName,
-                          mimeType: activeQuote.attachmentPreview.mimeType,
-                          sizeBytes: activeQuote.attachmentPreview.sizeBytes,
-                          attachmentId: null,
-                          isPilotRef: false as const,
-                        }
-                      : null;
-
-                  const handleConfirmRemoveAttachment = async () => {
-                    if (!activeAttachment?.attachmentId || removingAttachment) return;
-                    setRemovingAttachment(true);
-                    setRemoveAttachmentError(null);
-                    try {
-                      const result = await removeSavedQuoteAttachment({
-                        workspaceId: activeWorkspace.id,
-                        vendorId: vendor.id,
-                        quoteId: activeQuote.id,
-                        attachmentId: activeAttachment.attachmentId,
-                        isPilot: pilotAccount !== null,
-                        unlinkQuote: removeQuoteAttachment,
-                      });
-                      if (!result.ok) {
-                        setRemoveAttachmentError(result.error);
-                        pushToast(result.error, 'amber');
-                        return;
-                      }
-                      setConfirmRemoveAttachment(false);
-                      setRemoveAttachmentError(null);
-                      pushToast('Original file removed — quote amounts and commitments unchanged.');
-                    } finally {
-                      setRemovingAttachment(false);
-                    }
-                  };
-
-                  return (
-                    <div className="px-4 pb-4 pt-2 border-t border-[#F0EAE0] space-y-2 text-xs">
-                      {activeAttachment && (
-                        <div className="rounded-lg bg-[#FAF8F4] border border-[#E5DED2] p-2.5 space-y-2">
-                          <div className="flex items-center justify-between gap-2 text-[11px] text-[#6B655C]">
-                            <span className="truncate font-medium text-[#22201D]">{activeAttachment.fileName}</span>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span>{Math.max(1, Math.round(activeAttachment.sizeBytes / 1024))} KB</span>
-                              {activeAttachment.mimeType.startsWith('image/') && !attachmentImageError && (
-                                <button
-                                  type="button"
-                                  onClick={() => setLightboxOpen(true)}
-                                  className="inline-flex items-center gap-1 font-medium text-[#486755] hover:underline cursor-pointer"
-                                >
-                                  <ZoomIn className="w-3.5 h-3.5" />
-                                  Enlarge image
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                          {activeAttachment.mimeType.startsWith('image/') ? (
-                            attachmentImageError ? (
-                              <div className="text-[11px] text-[#6B655C] py-2 px-2.5 bg-white rounded border border-[#E5DED2]">
-                                Original file unavailable; saved quote data is preserved.
-                              </div>
-                            ) : (
-                              <img
-                                src={activeAttachment.url}
-                                alt={activeAttachment.fileName}
-                                onClick={() => setLightboxOpen(true)}
-                                onError={() => setAttachmentImageError(true)}
-                                className="w-full max-h-56 object-contain rounded border border-[#E5DED2] bg-white cursor-zoom-in"
-                              />
-                            )
-                          ) : (
-                            <div className="flex items-center gap-2 text-xs text-[#6B655C] py-2.5 px-2.5 bg-white rounded border border-[#E5DED2]">
-                              <FileText className="w-4 h-4 text-[#486755]" />
-                              <a
-                                href={activeAttachment.url}
-                                download={activeAttachment.fileName}
-                                target={activeAttachment.isPilotRef ? '_blank' : undefined}
-                                rel={activeAttachment.isPilotRef ? 'noopener noreferrer' : undefined}
-                                className="underline hover:text-[#486755] font-medium"
-                              >
-                                Download original PDF
-                              </a>
-                            </div>
-                          )}
-                          {!vendor.archived && activeAttachment.attachmentId && (
-                            <div className="pt-1 border-t border-[#E5DED2]">
-                              {!confirmRemoveAttachment ? (
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmRemoveAttachment(true)}
-                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#6B655C] hover:text-[#991B1B] cursor-pointer"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                  Remove original file
-                                </button>
-                              ) : (
-                                <div className="space-y-2 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] p-2.5 text-[11px] text-[#991B1B]">
-                                  <p>
-                                    Removing the original file deletes it from private storage. Approved quote amounts, booked contracts, and payment history will stay unchanged.
-                                  </p>
-                                  {removeAttachmentError && (
-                                    <p role="alert" className="font-semibold">
-                                      {removeAttachmentError}
-                                    </p>
-                                  )}
-                                  <div className="flex items-center gap-2">
-                                    <button
-                                      type="button"
-                                      disabled={removingAttachment}
-                                      onClick={() => void handleConfirmRemoveAttachment()}
-                                      className="px-2.5 py-1 rounded bg-[#991B1B] text-white font-semibold hover:bg-[#7F1D1D] disabled:opacity-50 cursor-pointer"
-                                    >
-                                      {removingAttachment
-                                        ? 'Removing...'
-                                        : removeAttachmentError
-                                          ? 'Retry file removal'
-                                          : 'Confirm file removal'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={removingAttachment}
-                                      onClick={() => {
-                                        setConfirmRemoveAttachment(false);
-                                        setRemoveAttachmentError(null);
-                                      }}
-                                      className="px-2.5 py-1 rounded border border-[#E5DED2] bg-white text-[#22201D] font-medium cursor-pointer"
-                                    >
-                                      Cancel
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                      {activeQuote.sourceText && (
-                        <pre className="whitespace-pre-wrap font-sans bg-[#FAF8F4] border border-[#E5DED2] rounded-lg p-3 text-[#22201D] leading-relaxed">
-                          {activeQuote.sourceText}
-                        </pre>
-                      )}
-                    </div>
-                  );
-                })()}
+                {showEvidence && (
+                  <div className="px-4 pb-4 pt-2 border-t border-[#F0EAE0] space-y-2 text-xs">
+                    {activeQuote.attachmentPreview && (
+                      activeQuote.attachmentPreview.mimeType.startsWith('image/') ? (
+                        attachmentImageError ? <p>Original file unavailable; saved quote data is preserved.</p> : (
+                          <button type="button" className="w-full text-left" onClick={() => setLightboxOpen(true)}>
+                            <span className="underline">Enlarge image</span>
+                            <img src={activeQuote.attachmentPreview.dataUrl} alt={activeQuote.attachmentPreview.fileName}
+                              onError={() => setAttachmentImageError(true)}
+                              className="mt-1 w-full max-h-56 object-contain rounded border border-[#E5DED2] bg-white" />
+                          </button>
+                        )
+                      ) : (
+                        <a href={activeQuote.attachmentPreview.dataUrl} download={activeQuote.attachmentPreview.fileName} className="underline">
+                          Download original PDF
+                        </a>
+                      )
+                    )}
+                    {activeQuote.sourceText && (
+                      <pre className="whitespace-pre-wrap font-sans bg-[#FAF8F4] border border-[#E5DED2] rounded-lg p-3 text-[#22201D] leading-relaxed">
+                        {activeQuote.sourceText}
+                      </pre>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* COLLAPSED BY DEFAULT: Revision History */}
@@ -1069,33 +931,14 @@ export function VendorDetailDrawer({
         </div>
       </div>
 
-      {activeQuote &&
-        (() => {
-          const lightboxAttachment = activeQuote.attachmentRef
-            ? {
-                url: getPilotAttachmentUrl(activeWorkspace.id, activeQuote.attachmentRef.attachmentId),
-                fileName: activeQuote.attachmentRef.fileName,
-                mimeType: activeQuote.attachmentRef.mimeType,
-              }
-            : activeQuote.attachmentPreview
-              ? {
-                  url: activeQuote.attachmentPreview.dataUrl,
-                  fileName: activeQuote.attachmentPreview.fileName,
-                  mimeType: activeQuote.attachmentPreview.mimeType,
-                }
-              : null;
-          if (!lightboxAttachment || !lightboxAttachment.mimeType.startsWith('image/') || attachmentImageError) {
-            return null;
-          }
-          return (
-            <ImageLightboxModal
-              isOpen={lightboxOpen}
-              onClose={() => setLightboxOpen(false)}
-              imageUrl={lightboxAttachment.url}
-              fileName={lightboxAttachment.fileName}
-            />
-          );
-        })()}
+      {activeQuote?.attachmentPreview?.mimeType.startsWith('image/') && !attachmentImageError && (
+        <ImageLightboxModal
+          isOpen={lightboxOpen}
+          onClose={() => setLightboxOpen(false)}
+          imageUrl={activeQuote.attachmentPreview.dataUrl}
+          fileName={activeQuote.attachmentPreview.fileName}
+        />
+      )}
     </div>
   );
 }

@@ -222,3 +222,32 @@ test('removing attachment from a saved draft quote preserves entered details and
   const preferred = apply(approved, 'setPreferredVendor', 'vendor-draft');
   assert.equal(calculateWorkspaceFinancials(preferred).projectedSpend, 950);
 });
+
+test('older and shared attachment references can be removed on active and archived vendors', () => {
+  const oldId = randomUUID();
+  const currentId = randomUUID();
+  const attachment = (attachmentId: string) => ({
+    attachmentId, fileName: 'quote.pdf', mimeType: 'application/pdf' as const, sizeBytes: 2048,
+  });
+  const previous = { ...approvedQuote(), sourceType: 'pdf' as const, attachmentRef: attachment(oldId) };
+  const ws = apply(workspace(), 'approveQuote', null, details, previous, null, 'vendor-a');
+  const revision = {
+    ...previous, id: 'revised-quote', attachmentRef: attachment(currentId),
+    revisionDraft: { baselineQuoteId: previous.id, mode: 'manual' },
+    lineItems: previous.lineItems.map((item) => ({ ...item, unitPrice: 120 })),
+  };
+  const revised = apply(ws, 'approveQuote', 'vendor-a', details, revision);
+  const vendor = revised.vendors[0]!;
+  assert.equal(vendor.quotes.length, 2);
+  assert.equal(vendor.quotes[0]?.attachmentRef?.attachmentId, oldId);
+  for (const archived of [false, true]) {
+    const input = { ...revised, vendors: [{ ...vendor, archived, draftQuote: { ...previous, id: 'draft-shared', attachmentRef: attachment(oldId) } }] };
+    const output = apply(input, 'removeQuoteAttachment', 'vendor-a', previous.id, oldId);
+    assert.equal(output.vendors[0]?.quotes[0]?.attachmentRef, undefined);
+    assert.equal(output.vendors[0]?.quotes[1]?.attachmentRef?.attachmentId, currentId);
+    assert.equal(output.vendors[0]?.draftQuote?.attachmentRef, undefined);
+    assert.equal(output.vendors[0]?.archived, archived);
+    assert.deepEqual(calculateWorkspaceFinancials(output), calculateWorkspaceFinancials(input));
+    assert.deepEqual(output.payments, input.payments);
+  }
+});

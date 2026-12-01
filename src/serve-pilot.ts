@@ -36,7 +36,7 @@ const extraction = provider ? { provider, ledger: createExtractionLedger(databas
 // VOWLY_ATTACHMENT_SCANNER_VERIFIED=true is explicitly set.
 const scanner = createFailClosedAttachmentScanner(process.env);
 const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const attachments = scanner && serviceRoleKey
+const attachments = serviceRoleKey
   ? createSupabasePilotAttachments(
       database,
       createSupabasePilotAttachmentObjectStore(supabase, serviceRoleKey),
