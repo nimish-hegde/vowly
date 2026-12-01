@@ -101,6 +101,7 @@ export function createPilotServer(origin: string, supabaseOrigin: string, auth: 
           await handlePilotExtraction(
             req, res, url, origin, account, session.accessToken, pilot.workspaces, pilot.extraction,
             () => sessions.get(sessionId) === session && session.expiresAt > Date.now(),
+            pilot.attachments,
           );
         } else if (isAttachmentApi(url.pathname)) {
           await handlePilotAttachments(

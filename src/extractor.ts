@@ -1019,10 +1019,21 @@ export async function extractQuote(
 }
 
 /** Shared prompt and response schema for the separately authorized pilot transport. */
-export function buildPilotGeminiTextRequest(rawMessage: string, maxOutputTokens: number) {
+export function buildPilotGeminiTextRequest(
+  rawMessage: string,
+  maxOutputTokens: number,
+  attachment?: ExtractionAttachment,
+) {
+  const parts = attachment
+    ? [{
+        text: rawMessage.trim()
+          ? `Extract quote facts from the attached quote document(s) and accompanying text note. Never invent details not visible in the source:\n\n${rawMessage}`
+          : 'Extract quote facts from the attached wedding vendor quote document(s). Preserve exact visible text snippets in sourceExcerpt and include pageReference where available. Never invent details not visible in the document.',
+      }, { inlineData: { mimeType: attachment.mimeType, data: attachment.base64Data } }]
+    : [{ text: `Extract quote facts from this vendor message:\n\n${rawMessage}` }];
   return {
     systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-    contents: [{ role: 'user', parts: [{ text: `Extract quote facts from this vendor message:\n\n${rawMessage}` }] }],
+    contents: [{ role: 'user', parts }],
     generationConfig: {
       candidateCount: 1,
       maxOutputTokens,

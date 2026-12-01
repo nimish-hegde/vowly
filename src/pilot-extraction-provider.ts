@@ -1,6 +1,7 @@
 import { buildPilotGeminiTextRequest, normalizeProviderResponse } from './extractor.ts';
 import type { ExtractedQuote } from './types.ts';
 import { validateExtractedQuote } from './validator.ts';
+import type { PilotAttachmentMetadata } from './pilot-attachments.ts';
 
 export const PILOT_TEXT_MAX_BYTES = 8 * 1024;
 const MODEL = 'gemini-3.5-flash-lite';
@@ -13,12 +14,16 @@ export type PilotExtractionResult = {
   quote: ExtractedQuote | null;
   actualMicros: number | null;
   sourceWarnings?: string[];
+  notDispatched?: true;
 };
+
+export type PilotExtractionAttachment = { metadata: PilotAttachmentMetadata; bytes: Buffer };
 
 export type PilotExtractionProvider = {
   disclosure: string;
+  supportsAttachments?: boolean;
   reservationMicros: number;
-  extract(text: string, allowDispatch?: () => Promise<boolean>): Promise<PilotExtractionResult>;
+  extract(text: string, allowDispatch?: () => Promise<boolean>, attachment?: PilotExtractionAttachment): Promise<PilotExtractionResult>;
 };
 
 type Usage = {
@@ -82,23 +87,33 @@ export function createPilotExtractionProvider(
   if (!reservationMicros || reservationMicros > 5_000_000) return null;
   const endpoint = `https://${region}-aiplatform.googleapis.com/v1/projects/${project}/locations/${region}/publishers/google/models/${MODEL}:generateContent`;
 
+  const supportsAttachments = env.VOWLY_GEMINI_MULTIMODAL_VERIFIED === 'true';
   return {
     reservationMicros,
-    disclosure: `Vowly sends the pasted text to Google Cloud Gemini for processing in ${region}. ${retention}`,
-    async extract(text, allowDispatch) {
+    supportsAttachments,
+    disclosure: `Vowly sends ${supportsAttachments ? 'the text and/or private file you select' : 'the pasted text'} to Google Cloud Gemini for processing in ${region}. ${retention}`,
+    async extract(text, allowDispatch, attachment) {
       const failure = { quote: null, actualMicros: null };
-      if (!text.trim() || Buffer.byteLength(text, 'utf8') > PILOT_TEXT_MAX_BYTES) return failure;
+      if ((attachment && !supportsAttachments) || (!text.trim() && !attachment) ||
+          Buffer.byteLength(text, 'utf8') > PILOT_TEXT_MAX_BYTES) return failure;
+      const notDispatched = { ...failure, notDispatched: true as const };
       let charge: number | null = null;
+      let dispatched = false;
       try {
         const identity = await fetcher(METADATA_TOKEN_URL, {
           headers: { 'Metadata-Flavor': 'Google' },
           redirect: 'error',
           signal: AbortSignal.timeout(3000),
         });
-        if (!identity.ok || identity.headers.get('Metadata-Flavor') !== 'Google') return failure;
+        if (!identity.ok || identity.headers.get('Metadata-Flavor') !== 'Google') return notDispatched;
         const { access_token: token } = await identity.json() as { access_token?: unknown };
-        if (typeof token !== 'string' || !token || /\s/.test(token)) return failure;
-        if (allowDispatch && !await allowDispatch()) return failure;
+        if (typeof token !== 'string' || !token || /\s/.test(token)) return notDispatched;
+        const body = JSON.stringify(buildPilotGeminiTextRequest(text, REQUEST_OUTPUT_TOKENS, attachment && {
+          mimeType: attachment.metadata.mimeType,
+          base64Data: attachment.bytes.toString('base64'),
+        }));
+        if (allowDispatch && !await allowDispatch()) return notDispatched;
+        dispatched = true;
         const response = await fetcher(endpoint, {
           method: 'POST',
           headers: {
@@ -106,7 +121,7 @@ export function createPilotExtractionProvider(
             'Content-Type': 'application/json',
             'X-Vertex-AI-LLM-Request-Type': 'shared',
           },
-          body: JSON.stringify(buildPilotGeminiTextRequest(text, REQUEST_OUTPUT_TOKENS)),
+          body,
           redirect: 'error',
           signal: AbortSignal.timeout(20_000),
         });
@@ -123,12 +138,12 @@ export function createPilotExtractionProvider(
         if (candidate?.finishReason !== 'STOP') return { quote: null, actualMicros: charge };
         const output = candidate.content?.parts?.filter((part) => !part.thought).map((part) => part.text ?? '').join('');
         if (!output) return { quote: null, actualMicros: charge };
-        const validation = validateExtractedQuote(normalizeProviderResponse(JSON.parse(output)), text);
+        const validation = validateExtractedQuote(normalizeProviderResponse(JSON.parse(output)), text, { hasAttachments: Boolean(attachment) });
         return { quote: validation.quote ?? null, sourceWarnings: validation.sourceErrors, actualMicros: charge };
       } catch {
         // Never relay provider errors, request text, or credentials. An ambiguous
         // response leaves its full reservation in the ledger.
-        return { quote: null, actualMicros: charge };
+        return dispatched ? { quote: null, actualMicros: charge } : notDispatched;
       }
     },
   };
