@@ -1,3 +1,4 @@
+import { EXTRA_GUEST_LABEL_PATTERN, EXTRA_GUEST_TREATMENTS, GUEST_PRICING_GROUP_PATTERN } from '../shared/finance/calculator.ts';
 import type {
   ChargeRequirement,
   CurrencyCode,
@@ -98,7 +99,7 @@ function checkOptionalNumber(
 export function validateExtractedQuote(
   raw: unknown,
   rawMessage?: string,
-  options?: { hasAttachments?: boolean },
+  options?: { hasAttachments?: boolean; requireGuestPricing?: boolean },
 ): ValidationResult {
   const schemaErrors: string[] = [];
   const sourceErrors: string[] = [];
@@ -175,6 +176,14 @@ export function validateExtractedQuote(
       }
       checkOptionalNumber(entry, 'minGuests', path, schemaErrors);
       checkOptionalNumber(entry, 'guestThreshold', path, schemaErrors);
+      if (entry.guestPricingGroup !== undefined &&
+          (typeof entry.guestPricingGroup !== 'string' || !GUEST_PRICING_GROUP_PATTERN.test(entry.guestPricingGroup))) {
+        schemaErrors.push(`${path}.guestPricingGroup must be a lowercase pricing group ID`);
+      }
+      if (entry.extraGuestTreatment !== undefined &&
+          !EXTRA_GUEST_TREATMENTS.some((treatment) => treatment === entry.extraGuestTreatment)) {
+        schemaErrors.push(`${path}.extraGuestTreatment is invalid`);
+      }
       checkOptionalNumber(entry, 'ratioGuests', path, schemaErrors);
       checkOptionalNumber(entry, 'hours', path, schemaErrors);
       checkOptionalNumber(entry, 'percentageRate', path, schemaErrors);
@@ -395,12 +404,28 @@ export function validateExtractedQuote(
     }
   }
 
+  const parsed = schemaErrors.length === 0 ? raw as unknown as ExtractedQuote : undefined;
+  // Keep a newly extracted draft editable when semantic facts are missing. The
+  // calculator must not fall back to legacy label matching for these charges.
+  const quote = options?.requireGuestPricing && parsed ? {
+    ...parsed,
+    lineItems: parsed.lineItems.map((line): LineItem => {
+      if ((line.pricingType === 'per_extra_guest' && !line.extraGuestTreatment) ||
+          ((line.pricingType === 'per_person' || line.pricingType === 'flat') &&
+            line.guestThreshold != null && !line.guestPricingGroup) ||
+          (line.pricingType === 'per_person' && line.guestThreshold === undefined &&
+            !line.guestPricingGroup && EXTRA_GUEST_LABEL_PATTERN.test(line.label))) {
+        return { ...line, extraGuestTreatment: 'unresolved' };
+      }
+      return line;
+    }),
+  } : parsed;
   const valid = schemaErrors.length === 0 && sourceErrors.length === 0;
   return {
     valid,
     schemaErrors,
     sourceErrors,
-    quote: schemaErrors.length === 0 ? (raw as unknown as ExtractedQuote) : undefined,
+    quote,
   };
 }
 

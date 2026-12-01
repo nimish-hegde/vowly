@@ -86,6 +86,34 @@ test('pilot applies mixed-currency revision guards and retains the approved quot
   assert.equal(ws.vendors[0]?.quotes[0]?.currency, 'CAD');
 });
 
+test('pilot round-trips structured tiers and blocks uncovered approvals, bookings and add-on edits', () => {
+  const draft = {
+    ...approvedQuote(),
+    lineItems: [{ id: 'base', label: 'Dinner', pricingModel: 'per_person', unitPrice: 75,
+      guestThreshold: 120, guestPricingGroup: 'dinner' }],
+    addOns: [{ id: 'extra', label: 'Added guests', description: '', pricingModel: 'per_extra_guest', pricePreTax: 85,
+      guestThreshold: 120, guestPricingGroup: 'dinner', extraGuestTreatment: 'replacement', selected: true }],
+  };
+  const event = { id: 'event-a', name: 'Reception', guestCount: 150, includedInFinancials: true };
+  const testWorkspace = { ...workspace(), events: [event] };
+  const scopedDetails = { ...details, eventIds: [event.id] };
+  const saved = apply(testWorkspace, 'saveDraftQuote', null, scopedDetails, draft, 'vendor-a');
+  const persisted = JSON.parse(JSON.stringify(saved)) as WeddingWorkspace;
+  const restored = persisted.vendors[0]!.draftQuote!;
+  assert.equal(restored.lineItems[0]?.guestPricingGroup, 'dinner');
+  assert.equal(restored.addOns[0]?.extraGuestTreatment, 'replacement');
+  const declined = { ...restored, addOns: restored.addOns.map((item) => ({ ...item, selected: false })) };
+  assert.throws(() => apply(persisted, 'approveQuote', 'vendor-a', scopedDetails, declined), /guest-tier pricing/);
+  const approved = apply(persisted, 'approveQuote', 'vendor-a', scopedDetails, restored);
+  assert.throws(() => apply(approved, 'toggleVendorAddOn', 'vendor-a', restored.id, 'extra'), /guest-tier pricing/);
+  const increasedGuests = { ...approved, events: [{ ...event, guestCount: 150 }],
+    vendors: approved.vendors.map((vendor) => ({ ...vendor,
+      quotes: vendor.quotes.map((quote) => ({ ...quote, addOns: declined.addOns })),
+    })) };
+  const booking = { vendorId: 'vendor-a', contractTotal: 9000, milestones: [] };
+  assert.throws(() => apply(increasedGuests, 'confirmBooking', booking), /guest-tier pricing/);
+});
+
 test('pilot requires separate paid action and preserves booked commitments', () => {
   const price = approvedQuote();
   let ws = apply(workspace(), 'approveQuote', null, details, { ...price, revisions: [{}] }, null, 'vendor-a');

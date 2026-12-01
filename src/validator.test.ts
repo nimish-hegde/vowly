@@ -50,6 +50,22 @@ test('accepts a valid quote with verbatim source excerpts', () => {
   assert.equal(res.sourceErrors.length, 0);
 });
 
+test('new extraction leaves missing guest pricing intent unresolved without dropping the draft', () => {
+  const source = 'Dinner $75 per guest, plus $10 for each guest above 120.';
+  const payload = { ...validPayload, lineItems: [
+    { label: 'Dinner', pricingType: 'per_person', amount: 75, guestPricingGroup: 'dinner', sourceExcerpt: source },
+    { label: 'Extra guests', pricingType: 'per_extra_guest', amount: 10, guestPricingGroup: 'dinner',
+      guestThreshold: 120, sourceExcerpt: source },
+  ] };
+  const incomplete = validateExtractedQuote(payload, source, { requireGuestPricing: true });
+  assert.equal(incomplete.quote?.lineItems[1]?.extraGuestTreatment, 'unresolved');
+  assert.equal(incomplete.quote?.lineItems[1]?.sourceExcerpt, source);
+  const explicit = structuredClone(payload);
+  Object.assign(explicit.lineItems[1]!, { extraGuestTreatment: 'additive' });
+  const confirmed = validateExtractedQuote(explicit, source, { requireGuestPricing: true });
+  assert.equal(confirmed.quote?.lineItems[1]?.extraGuestTreatment, 'additive');
+});
+
 test('flags missing required openQuestions array as a schema error', () => {
   const { openQuestions: _dropped, ...missingQuestions } = validPayload;
   const res = validateExtractedQuote(missingQuestions, sampleMessage);

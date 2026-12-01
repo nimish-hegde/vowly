@@ -758,6 +758,8 @@ interface BackendLineItem {
   amount: number | null;
   minGuests?: number;
   guestThreshold?: number;
+  guestPricingGroup?: Quote['lineItems'][number]['guestPricingGroup'];
+  extraGuestTreatment?: Quote['lineItems'][number]['extraGuestTreatment'];
   packageId?: string;
   ratioGuests?: number;
   unitLabel?: string;
@@ -1105,6 +1107,7 @@ export function mapBackendExtractionToFrontendResult(
       return;
     }
 
+    const inheritedMinimum = item.guestPricingGroup === undefined && item.extraGuestTreatment === undefined;
     if (isOptional) {
       const addOnModel = mapPricingTypeToModel(item.pricingType);
       addOns.push({
@@ -1116,8 +1119,10 @@ export function mapBackendExtractionToFrontendResult(
         quantity: addOnModel === 'hourly' ? item.hours : undefined,
         ratioDivisor: item.ratioGuests,
         unitLabel: item.unitLabel,
-        minGuests: item.minGuests ?? options?.pkgContext?.minGuests,
+        minGuests: item.minGuests ?? (inheritedMinimum ? options?.pkgContext?.minGuests : undefined),
         guestThreshold: item.guestThreshold,
+        guestPricingGroup: item.guestPricingGroup,
+        extraGuestTreatment: item.extraGuestTreatment,
         eventId: input.targetEventIds?.[0],
         packageId: scopedPackageId,
         percentageBasis: item.percentageBasis,
@@ -1148,8 +1153,10 @@ export function mapBackendExtractionToFrontendResult(
       isThirdParty: item.isThirdParty,
       thirdPartyProvider: item.thirdPartyProvider,
       isFoodItem: item.isFoodItem,
-      minGuests: item.minGuests ?? options?.pkgContext?.minGuests ?? bq.venueDetails?.minGuests,
+      minGuests: item.minGuests ?? (inheritedMinimum ? options?.pkgContext?.minGuests ?? bq.venueDetails?.minGuests : undefined),
       guestThreshold: item.guestThreshold,
+      guestPricingGroup: item.guestPricingGroup,
+      extraGuestTreatment: item.extraGuestTreatment,
       packageId: scopedPackageId,
       eventId: input.targetEventIds?.[0],
       evidenceId: evId,

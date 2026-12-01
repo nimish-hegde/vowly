@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { EXTRA_GUEST_TREATMENTS, GUEST_PRICING_GROUP_PATTERN } from '../shared/finance/calculator.ts';
 import { getVendorActiveQuote } from '../frontend/src/engine/financialCalculator.ts';
 import {
   applyApproveQuote,
   applyConfirmBooking,
   applySaveDraftQuote,
   applySetVendorArchived,
+  applyToggleVendorAddOn,
   getActivePlanningTasks,
 } from '../frontend/src/store/workspaceTransitions.ts';
 import type {
@@ -74,6 +76,10 @@ const percentage: Shape = {
   percentageBasis: optional(basis), percentageTargetLabels: optional(list(text())),
   customBasisAmount: optional(amount),
 };
+const guestPricing = {
+  guestPricingGroup: optional((value) => typeof value === 'string' && GUEST_PRICING_GROUP_PATTERN.test(value)),
+  extraGuestTreatment: optional(oneOf(...EXTRA_GUEST_TREATMENTS)),
+};
 const line = object({
   ...scope, ...percentage, id, label: text(), pricingModel: pricing, unitPrice: signedAmount,
   manualAmountPending: optional(oneOf(true)), quantity: optional(amount), extractedHours: optional(amount),
@@ -81,7 +87,7 @@ const line = object({
   isConditionalOvertime: optional(flag), includedPackageHours: optional(amount),
   ratioDivisor: optional(number(0.0001)), unitLabel: optional(text()), originalUnitPrice: optional(amount),
   isThirdParty: optional(flag), thirdPartyProvider: optional(text()), isFoodItem: optional(flag),
-  minGuests: optional(amount), guestThreshold: optional(amount), pageReference: optional(text()), note: optional(text()),
+  minGuests: optional(amount), guestThreshold: optional(amount), ...guestPricing, pageReference: optional(text()), note: optional(text()),
 });
 const inclusion = object({
   category: optional(text()), name: text(), quantity: optional(amount), unit: optional(text()),
@@ -132,7 +138,7 @@ const quoteShape = object({
   addOns: list(object({
     ...scope, ...percentage, id, label: text(), description: text(), pricePreTax: signedAmount,
     pricingModel: optional(pricing), quantity: optional(amount), ratioDivisor: optional(number(0.0001)),
-    unitLabel: optional(text()), minGuests: optional(amount), guestThreshold: optional(amount),
+    unitLabel: optional(text()), minGuests: optional(amount), guestThreshold: optional(amount), ...guestPricing,
     selected: flag, selectionConfirmed: optional(flag),
   })),
   unconfirmedFees: list(object({
@@ -398,17 +404,9 @@ export function applyPilotWorkspaceAction(workspace: WeddingWorkspace, input: un
       return result.workspace;
     }
     case 'toggleVendorAddOn': {
-      const vendor = find(workspace.vendors, first, 'Vendor');
-      if (vendor.archived) invalid('Restore this vendor before making changes.');
-      const quote = find(vendor.quotes, second, 'Quote');
-      if (quote.approvalState !== 'approved' || getVendorActiveQuote(vendor)?.id !== quote.id) {
-        invalid('Select add-ons on the active approved quote.');
-      }
-      const addOn = find(quote.addOns, third, 'Add-on');
-      const quotes = update(vendor.quotes, quote.id, (item) => ({
-        ...item, addOns: update(item.addOns, addOn.id, (option) => ({ ...option, selected: !option.selected })),
-      }));
-      return { ...workspace, vendors: update(workspace.vendors, vendor.id, (item) => ({ ...item, quotes })) };
+      const result = applyToggleVendorAddOn(workspace, read<string>(id, first), read<string>(id, second), read<string>(id, third));
+      if (result.blockingReason) invalid(result.blockingReason);
+      return result.workspace;
     }
     case 'saveDraftQuote':
       return applyQuoteAction(workspace, args, true);

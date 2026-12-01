@@ -38,6 +38,7 @@ export interface QuoteCalculation {
   knownSubtotal: number;
   itemTotals: LineItemTotal[];
   unknownItems: string[];
+  unresolvedPricingRuleCount: number;
   optionalAddons: string[];
   priceConflicts: PriceConflict[];
   capacityExceeded: boolean;
@@ -93,6 +94,7 @@ export function calculateQuoteTotal(quote: ExtractedQuote, ctx: CalcContext = {}
     knownSubtotal: result.knownSubtotal,
     itemTotals: result.lines.map(({ item, total, note }) => ({ label: item.label, amount: total, note })),
     unknownItems: result.unknownItems,
+    unresolvedPricingRuleCount: result.unresolvedPricingRuleCount,
     optionalAddons: result.optionalAddons,
     priceConflicts: result.priceConflicts,
     capacityExceeded: result.capacityExceeded,

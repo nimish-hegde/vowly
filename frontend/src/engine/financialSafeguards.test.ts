@@ -2020,14 +2020,17 @@ test('optional imported tiers preserve caps independently of minimums and block 
         currency: 'CAD', taxStatus: 'included', gratuityStatus: 'included', openQuestions: [],
         lineItems: [
           { label: 'Optional dinner', pricingType: 'per_person', amount: 75, minGuests: 50,
-            guestThreshold: 120, chargeType: 'optional', sourceExcerpt: '$75/person up to 120' },
+            guestThreshold: 120, guestPricingGroup: 'dinner', chargeType: 'optional', sourceExcerpt: '$75/person up to 120' },
           { label: 'Optional dinner extra guest', pricingType: 'per_extra_guest', amount: 85,
-            guestThreshold: 120, chargeType: 'optional', sourceExcerpt: '$85/person above 120' },
+            guestThreshold: 120, guestPricingGroup: 'dinner', extraGuestTreatment: 'replacement',
+            chargeType: 'optional', sourceExcerpt: '$85/person above 120' },
         ],
       },
     },
   }, { sourceType: 'pasted_message', sourceChannel: 'Regression fixture', rawText: '' });
   assert.deepEqual(quote.addOns.map((item) => item.guestThreshold), [120, 120]);
+  assert.deepEqual(quote.addOns.map((item) => item.guestPricingGroup), ['dinner', 'dinner']);
+  assert.equal(quote.addOns[1]?.extraGuestTreatment, 'replacement');
   assert.equal(calculateQuoteFinancials(quote, [], [], 150).preTaxTotal, 0);
   const selected = { ...quote, addOns: quote.addOns.map((item) => ({ ...item, selected: true })) };
   for (const [guests, subtotal] of [[30, 3750], [120, 9000], [150, 11550]]) {
@@ -2037,7 +2040,10 @@ test('optional imported tiers preserve caps independently of minimums and block 
   }
   const mismatched = { ...selected, addOns: selected.addOns.map((item) =>
     item.pricingModel === 'per_extra_guest' ? { ...item, guestThreshold: 100 } : item) };
-  assert.ok(calculateQuoteFinancials(mismatched, [], [], 150).blockingReasons.some((reason) => /guest-tier pricing/i.test(reason)));
+  const invalid = calculateQuoteFinancials(mismatched, [], [], 150);
+  assert.ok(invalid.blockingReasons.some((reason) => /guest-tier pricing/i.test(reason)));
+  assert.equal(invalid.canApprove, false);
+  assert.equal(invalid.isEstimateComplete, false);
 });
 
 test('guest tiers classify selected services, surcharges and restatements consistently', () => {

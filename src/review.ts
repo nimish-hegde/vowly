@@ -89,6 +89,9 @@ export interface LineItemPatch {
   pricingType?: PricingType;
   amount?: number | null;
   minGuests?: number;
+  guestThreshold?: LineItem['guestThreshold'];
+  guestPricingGroup?: LineItem['guestPricingGroup'];
+  extraGuestTreatment?: LineItem['extraGuestTreatment'];
   ratioGuests?: number;
   chargeType?: ChargeRequirement;
   optionalAddon?: boolean;
@@ -112,6 +115,9 @@ export function correctLineItem(
     'pricingType',
     'amount',
     'minGuests',
+    'guestThreshold',
+    'guestPricingGroup',
+    'extraGuestTreatment',
     'ratioGuests',
     'chargeType',
     'optionalAddon',
@@ -289,6 +295,9 @@ export function getApprovalBlockers(session: QuoteReviewSession): string[] {
     blockers.push(
       `Resolve mandatory TBD costs (${session.calculation.unknownItems.join(', ')}) before adding this quote to the budget.`,
     );
+  }
+  if (session.calculation.unresolvedPricingRuleCount > 0) {
+    blockers.push('Resolve the guest-tier pricing before adding this quote to the budget.');
   }
   if (session.calculation.gratuityUnresolved) {
     blockers.push(

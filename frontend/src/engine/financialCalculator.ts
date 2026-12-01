@@ -79,6 +79,7 @@ export interface QuoteCalculationResult {
   unresolvedMandatoryFeesCount: number;
   unresolvedConflictsCount: number;
   unresolvedPercentageCount: number;
+  unresolvedPricingRuleCount: number;
   negotiatedSavings: number;
   isEstimateComplete: boolean;
   lineItemBreakdowns: LineItemBreakdown[];
@@ -324,6 +325,8 @@ function normalizeLine(item: QuoteLineItem): LineItem {
     eventId: item.eventId,
     minGuests: item.minGuests,
     guestThreshold: item.guestThreshold,
+    guestPricingGroup: item.guestPricingGroup,
+    extraGuestTreatment: item.extraGuestTreatment,
     packageId: item.packageId,
     sourceExcerpt: item.sourceExcerpt ?? '',
     pageReference: item.pageReference,
@@ -479,6 +482,8 @@ export function calculateQuoteFinancials(
         unitLabel: addOn.unitLabel,
         minGuests: addOn.pricingModel === 'per_extra_guest' ? addOn.minGuests : addOn.minGuests ?? 0,
         guestThreshold: addOn.guestThreshold,
+        guestPricingGroup: addOn.guestPricingGroup,
+        extraGuestTreatment: addOn.extraGuestTreatment,
         eventId: addOn.eventId,
         packageId: addOn.packageId,
         percentageBasis: addOn.percentageBasis,
@@ -661,6 +666,7 @@ export function calculateQuoteFinancials(
     unresolvedMandatoryFeesCount,
     unresolvedConflictsCount,
     unresolvedPercentageCount,
+    unresolvedPricingRuleCount,
     negotiatedSavings: result.negotiatedSavings,
     isEstimateComplete: result.isEstimateComplete && blockingReasons.length === 0,
     lineItemBreakdowns,
@@ -710,6 +716,9 @@ export function getVendorBookingEligibility(
 
   if (activeQuote) {
     const calc = calculateQuoteFinancials(activeQuote, events, vendor.eventIds);
+    if (calc.unresolvedPricingRuleCount > 0) {
+      blockingReasons.push('Resolve the guest-tier pricing before booking.');
+    }
     if (activeQuote.sourceWarnings?.length && !activeQuote.sourceWarningsAcknowledged) {
       blockingReasons.push('Review flagged source evidence warnings against the original document before booking.');
     }

@@ -56,6 +56,7 @@ export async function handleExtractRequest(
   const hasAttachments = Boolean(req.options.attachments && req.options.attachments.length > 0);
   const validation = validateExtractedQuote(result.rawResponse, req.rawMessage, {
     hasAttachments,
+    requireGuestPricing: result.provider !== 'mock',
   });
   if (!validation.quote) {
     telemetry.recordExtraction({

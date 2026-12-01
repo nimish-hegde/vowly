@@ -1,3 +1,5 @@
+import type { GuestPricingFacts } from '../../../shared/finance/calculator.ts';
+
 export type NavSection = 'overview' | 'events' | 'budget' | 'vendors' | 'payments';
 
 export type PastelTone = 'sage' | 'lavender' | 'blush' | 'peach' | 'blue';
@@ -153,7 +155,7 @@ export interface PilotQuoteAttachmentRef {
   sizeBytes: number;
 }
 
-export interface QuoteLineItem {
+export interface QuoteLineItem extends GuestPricingFacts {
   id: string;
   label: string;
   pricingModel: LineItemPricingModel;
@@ -176,14 +178,14 @@ export interface QuoteLineItem {
   isFoodItem?: boolean;
   eventId?: string; // binds per_person or guest_ratio to a specific event
   minGuests?: number; // minimum guest floor if per_person
-  guestThreshold?: number; // included guest threshold for per_extra_guest
+  guestThreshold?: number; // base cap or threshold for extra-guest pricing
   packageId?: string; // optional package option scope
   evidenceId?: string;
   pageReference?: string;
   note?: string;
 }
 
-export interface QuoteAddOn {
+export interface QuoteAddOn extends GuestPricingFacts {
   id: string;
   label: string;
   description: string;
