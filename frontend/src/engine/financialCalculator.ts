@@ -478,7 +478,8 @@ export function calculateQuoteFinancials(
         ratioGuests: addOn.ratioDivisor,
         unitLabel: addOn.unitLabel,
         minGuests: addOn.minGuests ?? 0,
-        guestThreshold: addOn.pricingModel === 'per_extra_guest' ? (addOn.minGuests ?? 0) : undefined,
+        guestThreshold: addOn.guestThreshold ??
+          (addOn.pricingModel === 'per_extra_guest' ? (addOn.minGuests ?? 0) : undefined),
         eventId: addOn.eventId,
         packageId: addOn.packageId,
         percentageBasis: addOn.percentageBasis,

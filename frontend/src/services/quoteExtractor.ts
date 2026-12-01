@@ -1117,6 +1117,7 @@ export function mapBackendExtractionToFrontendResult(
         ratioDivisor: item.ratioGuests,
         unitLabel: item.unitLabel,
         minGuests: item.minGuests ?? options?.pkgContext?.minGuests,
+        guestThreshold: item.guestThreshold,
         eventId: input.targetEventIds?.[0],
         packageId: scopedPackageId,
         percentageBasis: item.percentageBasis,

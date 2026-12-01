@@ -132,7 +132,8 @@ const quoteShape = object({
   addOns: list(object({
     ...scope, ...percentage, id, label: text(), description: text(), pricePreTax: signedAmount,
     pricingModel: optional(pricing), quantity: optional(amount), ratioDivisor: optional(number(0.0001)),
-    unitLabel: optional(text()), minGuests: optional(amount), selected: flag, selectionConfirmed: optional(flag),
+    unitLabel: optional(text()), minGuests: optional(amount), guestThreshold: optional(amount),
+    selected: flag, selectionConfirmed: optional(flag),
   })),
   unconfirmedFees: list(object({
     id, label: text(), description: text(), mandatory: flag, packageId: optional(id), evidenceId: optional(id),

@@ -366,6 +366,19 @@ export function findSelectedPackage(
   return { hasMultiplePackages: true, selectedPackage: matched };
 }
 
+function getScopedGuestCaps(item: LineItem, siblings: LineItem[]): number[] {
+  return siblings.flatMap((sibling) =>
+    sibling !== item &&
+    !isOptionalItem(sibling) &&
+    sibling.pricingType === 'per_person' &&
+    sibling.guestThreshold !== undefined &&
+    sibling.packageId === item.packageId &&
+    sibling.eventId === item.eventId
+      ? [sibling.guestThreshold]
+      : [],
+  );
+}
+
 function isRedundantExtraGuestItem(
   item: LineItem,
   activeItems: LineItem[],
@@ -379,6 +392,9 @@ function isRedundantExtraGuestItem(
     item.pricingType === 'per_extra_guest' ||
     (item.pricingType === 'per_person' && EXTRA_GUEST_LABEL_PATTERN.test(item.label));
   if (!isExtraGuestCandidate) return false;
+  // Explicit tiered charges must reach the pricing rule check, even when
+  // another service in the quote happens to have the same per-person rate.
+  if (getScopedGuestCaps(item, activeItems).length > 0) return false;
 
   // When a quote has per_person package tiers, any un-scoped extra-guest line matching
   // the selected package's rate OR any package tier's per_person rate is redundant
@@ -590,21 +606,13 @@ function calculateLineItem(
       if (threshold === undefined) {
         return { total: null, pricingRuleError: true, note: 'Included guest threshold missing' };
       }
-      const cappedSibling = activeItems.find(
-        (sibling) =>
-          sibling !== item &&
-          !isOptionalItem(sibling) &&
-          sibling.pricingType === 'per_person' &&
-          sibling.guestThreshold !== undefined &&
-          sibling.packageId === item.packageId &&
-          sibling.eventId === item.eventId,
-      );
-      if (cappedSibling && cappedSibling.guestThreshold !== threshold) {
+      const caps = getScopedGuestCaps(item, activeItems);
+      if (caps.length > 0 && !caps.includes(threshold)) {
         return {
           total: null,
           threshold,
           pricingRuleError: true,
-          note: `Extra-guest threshold (${threshold}) does not match base tier cap (${cappedSibling.guestThreshold})`,
+          note: `Extra-guest threshold (${threshold}) does not match a base tier cap (${caps.join(', ')})`,
         };
       }
       if (requested === undefined) {
@@ -801,6 +809,8 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
   }
 
   const addOns = ctx.addOns?.filter(({ item }) => appliesToSelection(item)) ?? [];
+  const addOnItems = addOns.map(({ item }) => item);
+  let unresolvedAddOnPricingRuleCount = 0;
   let selectedAddOnsPreTax = 0;
   const addOnAmounts = new Map<string, number>();
   function recordAddOn(item: LineItem & { id: string }, selected: boolean, amount: number | null) {
@@ -813,7 +823,8 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
     const billableItem = item.pricingType === 'per_hour'
       ? { ...item, conditionalOvertime: false, quantity: item.quantity ?? 1 }
       : item;
-    const result = price(billableItem);
+    const result = calculateLineItem(billableItem, quote, ctx, addOnItems, selectedPackage);
+    if (selected && result.pricingRuleError) unresolvedAddOnPricingRuleCount += 1;
     const amount = item.pricingType === 'flat' ? item.amount : roundMoney(result.total ?? 0);
     recordAddOn(item, selected, amount);
     if (selected) bases.push({ item, total: amount });
@@ -872,7 +883,7 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
   const knownAllInTotal = roundMoney(taxableBase + (taxAmount ?? 0));
 
   const unknownItems = lines.filter((line) => line.total === null).map(({ item }) => item.label);
-  const unresolvedPricingRuleCount = lines.filter((line) => line.pricingRuleError).length;
+  const unresolvedPricingRuleCount = lines.filter((line) => line.pricingRuleError).length + unresolvedAddOnPricingRuleCount;
   const unresolvedConflictsCount = ctx.unresolvedConflicts ?? priceConflicts.length;
   const maxCapacity = selectedPackage?.maxCapacity ?? quote.venueDetails?.maxCapacity;
   const capacityExceeded = maxCapacity !== undefined && ctx.guestCount !== undefined && ctx.guestCount > maxCapacity;

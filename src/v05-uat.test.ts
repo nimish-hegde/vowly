@@ -806,3 +806,22 @@ test('Harbourview Catering tiered replacement pricing, additive surcharges, same
     assert.ok(shared.blockers.includes('pricing_rule'));
   }
 });
+
+test('extra-guest charges find their matching base cap when services share an event', () => {
+  const quote: ExtractedQuote = {
+    vendorName: 'Synthetic Caterer', category: 'catering', events: ['Reception'],
+    quoteKind: 'initial', currency: 'CAD', taxStatus: 'included', gratuityStatus: 'included',
+    openQuestions: [],
+    lineItems: [
+      { label: 'Dinner', pricingType: 'per_person', amount: 75, guestThreshold: 120, sourceExcerpt: 'Dinner up to 120' },
+      { label: 'Dinner extra guest', pricingType: 'per_extra_guest', amount: 85, guestThreshold: 120, sourceExcerpt: 'Dinner above 120' },
+      { label: 'Drinks', pricingType: 'per_person', amount: 20, guestThreshold: 100, sourceExcerpt: 'Drinks up to 100' },
+      { label: 'Drinks extra guest', pricingType: 'per_extra_guest', amount: 25, guestThreshold: 100, sourceExcerpt: 'Drinks above 100' },
+    ],
+  };
+  for (const lineItems of [quote.lineItems, [...quote.lineItems].reverse()]) {
+    const result = calculateQuote({ ...quote, lineItems }, { guestCount: 150 });
+    assert.equal(result.knownSubtotal, 14800);
+    assert.ok(!result.blockers.includes('pricing_rule'));
+  }
+});

@@ -193,6 +193,7 @@ export interface QuoteAddOn {
   ratioDivisor?: number;
   unitLabel?: string;
   minGuests?: number;
+  guestThreshold?: number;
   eventId?: string;
   packageId?: string;
   percentageBasis?: PercentageBasis;
