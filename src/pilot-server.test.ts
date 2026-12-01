@@ -470,6 +470,19 @@ test('pilot attachment uploads default to disabled and enforce workspace isolati
   assert.equal(pdfGet.status, 200);
   assert.match(pdfGet.headers.get('content-disposition') ?? '', /^attachment;/);
 
+  // Unicode filenames (non-Latin-1) must encode safely via RFC 5987 without ERR_INVALID_CHAR / 503
+  const unicodePdfRes = await uploadFile(cookieA, wsA, validPdf, '报价.pdf', 'application/pdf');
+  assert.equal(unicodePdfRes.status, 201);
+  const { attachment: unicodePdfMeta } = await unicodePdfRes.json() as { attachment: { attachmentId: string; fileName: string } };
+  assert.equal(unicodePdfMeta.fileName, '报价.pdf');
+  const unicodePdfGet = await enabledSetup.request(`/api/pilot/attachments/${unicodePdfMeta.attachmentId}?workspaceId=${wsA}`, {
+    headers: { Cookie: cookieA },
+  });
+  assert.equal(unicodePdfGet.status, 200);
+  const unicodeDisposition = unicodePdfGet.headers.get('content-disposition') ?? '';
+  assert.match(unicodeDisposition, /^attachment; filename="quote\.pdf"; filename\*=UTF-8''%E6%8A%A5%E4%BB%B7\.pdf$/);
+  assert.deepEqual(Buffer.from(await unicodePdfGet.arrayBuffer()), validPdf);
+
   assert.equal(
     (await enabledSetup.request(`/api/pilot/attachments/${pngMeta.attachmentId}?workspaceId=${wsA}`, { headers: { Cookie: cookieB } })).status,
     403,

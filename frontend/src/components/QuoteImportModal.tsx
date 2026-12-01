@@ -33,10 +33,13 @@ import { createManualQuoteDraft, hasIncompleteManualPricing } from '../engine/ma
 import { buildQuoteRevisionPreview, getApprovedRevisionBaseline } from '../engine/revisionPreview';
 import { extractPilotText, getPilotExtractionDisclosure, isPilotExtractionTextValid, PilotExtractionUnavailable } from '../services/pilotTextExtraction';
 import {
-  deletePilotAttachment,
+  cleanupUnsavedPilotUpload,
+  clearPendingPilotUpload,
   getPilotAttachmentStatus,
   getPilotAttachmentUrl,
+  loadPendingPilotUpload,
   type PilotAttachmentStatus,
+  savePendingPilotUpload,
   uploadPilotAttachment,
   validatePilotUploadFile,
 } from '../services/pilotAttachments';
@@ -171,6 +174,8 @@ export function QuoteImportModal({
   const [pilotAttachmentStatus, setPilotAttachmentStatus] = useState<PilotAttachmentStatus | null>(null);
   const [pilotUploadedAttachment, setPilotUploadedAttachment] = useState<PilotQuoteAttachmentRef | null>(null);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
+  const [removingPilotUpload, setRemovingPilotUpload] = useState(false);
+  const [dismissCleanupError, setDismissCleanupError] = useState<string | null>(null);
   const [sourceImageError, setSourceImageError] = useState(false);
   const pilotRequestIds = useRef(new Map<string, string>());
   const completedPilotRequests = useRef(new Set<string>());
@@ -338,9 +343,37 @@ export function QuoteImportModal({
     setLinkedVendorId(initialVendorId ?? null);
     setSelectedEventIds(activeWorkspace.vendors.find((vendor) => vendor.id === initialVendorId)?.eventIds ?? []);
     setUploadedAttachment(null);
-    setPilotUploadedAttachment(null);
     setUploadingAttachment(false);
+    setRemovingPilotUpload(false);
+    setDismissCleanupError(null);
     setSourceImageError(false);
+
+    if (isPilot) {
+      const pending = loadPendingPilotUpload(activeWorkspace.id);
+      const alreadyLinked = Boolean(
+        pending &&
+          activeWorkspace.vendors.some(
+            (v) =>
+              v.draftQuote?.attachmentRef?.attachmentId === pending.attachmentId ||
+              v.quotes.some((q) => q.attachmentRef?.attachmentId === pending.attachmentId),
+          ),
+      );
+      if (pending && alreadyLinked) {
+        clearPendingPilotUpload(activeWorkspace.id);
+        setPilotUploadedAttachment(null);
+      } else if (pending) {
+        setPilotUploadedAttachment(pending);
+        setSelectedPresetId(undefined);
+        setSourceType(pending.mimeType === 'application/pdf' ? 'pdf' : 'screenshot');
+        setSourceChannel(pending.mimeType === 'application/pdf' ? 'Uploaded PDF Quote' : 'Uploaded Screenshot / Image');
+        setRawText('');
+        return;
+      } else {
+        setPilotUploadedAttachment(null);
+      }
+    } else {
+      setPilotUploadedAttachment(null);
+    }
 
     if (!isPilot && initialPresetId) {
       const preset = SAMPLE_QUOTE_PRESETS.find((p) => p.id === initialPresetId);
@@ -486,11 +519,21 @@ export function QuoteImportModal({
         return;
       }
       setUploadingAttachment(true);
+      setDismissCleanupError(null);
       try {
         if (pilotUploadedAttachment) {
-          void deletePilotAttachment(activeWorkspace.id, pilotUploadedAttachment.attachmentId).catch(() => {});
+          const cleanup = await cleanupUnsavedPilotUpload({
+            workspaceId: activeWorkspace.id,
+            attachment: pilotUploadedAttachment,
+          });
+          if (!cleanup.cleaned) {
+            setUploadError(cleanup.error);
+            return;
+          }
+          setPilotUploadedAttachment(null);
         }
         const uploaded = await uploadPilotAttachment(activeWorkspace.id, file);
+        savePendingPilotUpload(activeWorkspace.id, uploaded);
         setPilotUploadedAttachment(uploaded);
         setSourceImageError(false);
         setSourceType(uploaded.mimeType === 'application/pdf' ? 'pdf' : 'screenshot');
@@ -526,11 +569,58 @@ export function QuoteImportModal({
   };
 
   const handleRemovePilotUpload = async () => {
-    if (!pilotUploadedAttachment) return;
-    const currentId = pilotUploadedAttachment.attachmentId;
-    setPilotUploadedAttachment(null);
+    if (!pilotUploadedAttachment || removingPilotUpload) return;
+    setRemovingPilotUpload(true);
     setUploadError(null);
-    await deletePilotAttachment(activeWorkspace.id, currentId).catch(() => {});
+    setDismissCleanupError(null);
+    try {
+      const cleanup = await cleanupUnsavedPilotUpload({
+        workspaceId: activeWorkspace.id,
+        attachment: pilotUploadedAttachment,
+      });
+      if (cleanup.cleaned) {
+        setPilotUploadedAttachment(null);
+      } else {
+        setUploadError(cleanup.error);
+      }
+    } finally {
+      setRemovingPilotUpload(false);
+    }
+  };
+
+  const handleDismissModal = async () => {
+    if (uploadingAttachment || removingPilotUpload) return;
+    if (!isPilot || !pilotUploadedAttachment) {
+      onClose();
+      return;
+    }
+    const alreadySaved = activeWorkspace.vendors.some(
+      (v) =>
+        v.draftQuote?.attachmentRef?.attachmentId === pilotUploadedAttachment.attachmentId ||
+        v.quotes.some((q) => q.attachmentRef?.attachmentId === pilotUploadedAttachment.attachmentId),
+    );
+    if (alreadySaved) {
+      clearPendingPilotUpload(activeWorkspace.id);
+      setPilotUploadedAttachment(null);
+      onClose();
+      return;
+    }
+    setRemovingPilotUpload(true);
+    setDismissCleanupError(null);
+    try {
+      const cleanup = await cleanupUnsavedPilotUpload({
+        workspaceId: activeWorkspace.id,
+        attachment: pilotUploadedAttachment,
+      });
+      if (cleanup.cleaned) {
+        setPilotUploadedAttachment(null);
+        onClose();
+      } else {
+        setDismissCleanupError(cleanup.error);
+      }
+    } finally {
+      setRemovingPilotUpload(false);
+    }
   };
 
   const handleRunExtraction = async () => {
@@ -892,6 +982,10 @@ export function QuoteImportModal({
       );
       if (!approvedVendorId) return;
     }
+    if (isPilot && pilotUploadedAttachment) {
+      clearPendingPilotUpload(activeWorkspace.id);
+      setPilotUploadedAttachment(null);
+    }
     onClose();
   };
 
@@ -998,13 +1092,44 @@ export function QuoteImportModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
-            className="p-2 rounded-lg text-[#6B655C] hover:text-[#22201D] hover:bg-[#F3EFE8] cursor-pointer"
+            disabled={uploadingAttachment || removingPilotUpload}
+            onClick={() => void handleDismissModal()}
+            className="p-2 rounded-lg text-[#6B655C] hover:text-[#22201D] hover:bg-[#F3EFE8] cursor-pointer disabled:opacity-50"
             aria-label="Close modal"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {dismissCleanupError && (
+          <div role="alert" className="px-5 py-3 bg-[#FEE2E2] border-b border-[#FCA5A5] flex flex-wrap items-center justify-between gap-3 text-xs text-[#991B1B]">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{dismissCleanupError}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={removingPilotUpload}
+                onClick={() => void handleDismissModal()}
+                className="px-2.5 py-1 rounded-lg bg-[#991B1B] text-white font-semibold hover:bg-[#7F1D1D] disabled:opacity-50 cursor-pointer"
+              >
+                {removingPilotUpload ? 'Removing...' : 'Retry delete & close'}
+              </button>
+              <button
+                type="button"
+                disabled={removingPilotUpload}
+                onClick={() => {
+                  setDismissCleanupError(null);
+                  onClose();
+                }}
+                className="px-2.5 py-1 rounded-lg border border-[#FCA5A5] bg-white text-[#991B1B] font-medium cursor-pointer"
+              >
+                Close and keep for retry
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* STEP 1: INPUT */}
         {step === 'input' && (
@@ -1137,47 +1262,6 @@ export function QuoteImportModal({
                       className="hidden"
                     />
                   </label>
-                  {isPilot && pilotUploadedAttachment && (
-                    <div className="flex items-center gap-3 rounded-xl border border-[#E5DED2] bg-[#FAF8F4] p-2.5">
-                      {pilotUploadedAttachment.mimeType.startsWith('image/') ? (
-                        <img
-                          src={getPilotAttachmentUrl(activeWorkspace.id, pilotUploadedAttachment.attachmentId)}
-                          alt={pilotUploadedAttachment.fileName}
-                          className="w-16 h-16 object-cover rounded-lg border border-[#E5DED2]"
-                        />
-                      ) : (
-                        <div className="w-12 h-12 rounded-lg border border-[#E5DED2] bg-white flex items-center justify-center shrink-0">
-                          <FileText className="w-5 h-5 text-[#486755]" />
-                        </div>
-                      )}
-                      <div className="text-xs text-[#22201D] flex-1 min-w-0">
-                        <div className="font-medium truncate">
-                          {pilotUploadedAttachment.fileName}
-                        </div>
-                        <div className="text-[11px] text-[#6B655C]">
-                          Stored privately for manual review · {Math.max(1, Math.round(pilotUploadedAttachment.sizeBytes / 1024))} KB
-                        </div>
-                        {pilotUploadedAttachment.mimeType === 'application/pdf' && (
-                          <a
-                            href={getPilotAttachmentUrl(activeWorkspace.id, pilotUploadedAttachment.attachmentId)}
-                            download={pilotUploadedAttachment.fileName}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-block mt-1 text-[11px] font-medium text-[#486755] underline"
-                          >
-                            Download original PDF
-                          </a>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleRemovePilotUpload()}
-                        className="text-xs text-[#6B655C] hover:text-[#991B1B] px-2 py-1 cursor-pointer"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  )}
                   {!isPilot && uploadedAttachment &&
                     uploadedAttachment.mimeType.startsWith('image/') &&
                     uploadedAttachment.dataUrl && (
@@ -1204,11 +1288,60 @@ export function QuoteImportModal({
                         </button>
                       </div>
                     )}
-                  {uploadError && (
+                  {!isPilot && uploadError && (
                     <div role="alert" className="text-xs text-[#991B1B] font-medium">
                       {uploadError}
                     </div>
                   )}
+                </div>
+              )}
+
+              {isPilot && pilotUploadedAttachment && (
+                <div className="flex items-center gap-3 rounded-xl border border-[#E5DED2] bg-[#FAF8F4] p-2.5">
+                  {pilotUploadedAttachment.mimeType.startsWith('image/') ? (
+                    <img
+                      src={getPilotAttachmentUrl(activeWorkspace.id, pilotUploadedAttachment.attachmentId)}
+                      alt={pilotUploadedAttachment.fileName}
+                      className="w-16 h-16 object-cover rounded-lg border border-[#E5DED2]"
+                    />
+                  ) : (
+                    <div className="w-12 h-12 rounded-lg border border-[#E5DED2] bg-white flex items-center justify-center shrink-0">
+                      <FileText className="w-5 h-5 text-[#486755]" />
+                    </div>
+                  )}
+                  <div className="text-xs text-[#22201D] flex-1 min-w-0">
+                    <div className="font-medium truncate">
+                      {pilotUploadedAttachment.fileName}
+                    </div>
+                    <div className="text-[11px] text-[#6B655C]">
+                      Stored privately for manual review · {Math.max(1, Math.round(pilotUploadedAttachment.sizeBytes / 1024))} KB
+                    </div>
+                    {pilotUploadedAttachment.mimeType === 'application/pdf' && (
+                      <a
+                        href={getPilotAttachmentUrl(activeWorkspace.id, pilotUploadedAttachment.attachmentId)}
+                        download={pilotUploadedAttachment.fileName}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-block mt-1 text-[11px] font-medium text-[#486755] underline"
+                      >
+                        Download original PDF
+                      </a>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={removingPilotUpload}
+                    onClick={() => void handleRemovePilotUpload()}
+                    className="text-xs text-[#6B655C] hover:text-[#991B1B] px-2 py-1 cursor-pointer disabled:opacity-50"
+                  >
+                    {removingPilotUpload ? 'Removing...' : 'Remove'}
+                  </button>
+                </div>
+              )}
+
+              {isPilot && uploadError && (
+                <div role="alert" className="text-xs text-[#991B1B] font-medium">
+                  {uploadError}
                 </div>
               )}
 

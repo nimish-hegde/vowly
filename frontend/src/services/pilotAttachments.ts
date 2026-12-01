@@ -96,14 +96,117 @@ export async function uploadPilotAttachment(
   return body.attachment as PilotQuoteAttachmentRef;
 }
 
+const PENDING_UPLOAD_STORAGE_PREFIX = 'vowly_pilot_pending_upload:';
+
 export async function deletePilotAttachment(
   workspaceId: string,
   attachmentId: string,
 ): Promise<boolean> {
-  const response = await fetch(getPilotAttachmentUrl(workspaceId, attachmentId), {
-    method: 'DELETE',
-    cache: 'no-store',
-    credentials: 'same-origin',
-  });
-  return response.ok || response.status === 404;
+  try {
+    const response = await fetch(getPilotAttachmentUrl(workspaceId, attachmentId), {
+      method: 'DELETE',
+      cache: 'no-store',
+      credentials: 'same-origin',
+    });
+    return response.ok || response.status === 404;
+  } catch {
+    return false;
+  }
+}
+
+export function savePendingPilotUpload(
+  workspaceId: string,
+  attachment: PilotQuoteAttachmentRef,
+): void {
+  try {
+    globalThis.sessionStorage?.setItem(
+      `${PENDING_UPLOAD_STORAGE_PREFIX}${workspaceId}`,
+      JSON.stringify(attachment),
+    );
+  } catch {
+    // Ignore storage unavailability; in-memory state still tracks the upload.
+  }
+}
+
+export function loadPendingPilotUpload(workspaceId: string): PilotQuoteAttachmentRef | null {
+  try {
+    const raw = globalThis.sessionStorage?.getItem(`${PENDING_UPLOAD_STORAGE_PREFIX}${workspaceId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PilotQuoteAttachmentRef> | null;
+    if (
+      parsed &&
+      typeof parsed.attachmentId === 'string' &&
+      typeof parsed.fileName === 'string' &&
+      typeof parsed.mimeType === 'string' &&
+      PILOT_ALLOWED_ATTACHMENT_MIME_TYPES.has(parsed.mimeType) &&
+      typeof parsed.sizeBytes === 'number' &&
+      parsed.sizeBytes > 0
+    ) {
+      return parsed as PilotQuoteAttachmentRef;
+    }
+  } catch {
+    // Ignore corrupt or unavailable sessionStorage.
+  }
+  return null;
+}
+
+export function clearPendingPilotUpload(workspaceId: string): void {
+  try {
+    globalThis.sessionStorage?.removeItem(`${PENDING_UPLOAD_STORAGE_PREFIX}${workspaceId}`);
+  } catch {
+    // Ignore storage unavailability.
+  }
+}
+
+export async function removeSavedQuoteAttachment(params: {
+  workspaceId: string;
+  vendorId: string;
+  quoteId: string;
+  attachmentId: string;
+  isPilot: boolean;
+  deleteAttachment?: (workspaceId: string, attachmentId: string) => Promise<boolean>;
+  unlinkQuote: (vendorId: string, quoteId: string, attachmentId: string) => void | boolean | Promise<boolean>;
+}): Promise<{ ok: true } | { ok: false; stage: 'delete' | 'unlink'; error: string }> {
+  const deleteFn = params.deleteAttachment ?? deletePilotAttachment;
+  if (params.isPilot) {
+    const deleted = await deleteFn(params.workspaceId, params.attachmentId);
+    if (!deleted) {
+      return {
+        ok: false,
+        stage: 'delete',
+        error: 'Could not delete the file from private storage. Your quote amounts are unchanged — try removing the file again.',
+      };
+    }
+  }
+  const unlinked = await params.unlinkQuote(params.vendorId, params.quoteId, params.attachmentId);
+  if (unlinked === false) {
+    return {
+      ok: false,
+      stage: 'unlink',
+      error: 'The file was removed from storage, but the saved quote reference could not be updated. Retry removal to finish unlinking.',
+    };
+  }
+  return { ok: true };
+}
+
+export async function cleanupUnsavedPilotUpload(params: {
+  workspaceId: string;
+  attachment: PilotQuoteAttachmentRef | null;
+  deleteAttachment?: (workspaceId: string, attachmentId: string) => Promise<boolean>;
+}): Promise<{ cleaned: true } | { cleaned: false; error: string }> {
+  if (!params.attachment) {
+    clearPendingPilotUpload(params.workspaceId);
+    return { cleaned: true };
+  }
+  const deleteFn = params.deleteAttachment ?? deletePilotAttachment;
+  const deleted = await deleteFn(params.workspaceId, params.attachment.attachmentId);
+  if (!deleted) {
+    savePendingPilotUpload(params.workspaceId, params.attachment);
+    return {
+      cleaned: false,
+      error: 'Could not delete the unsaved uploaded file. Retry removal so it is not left in private storage.',
+    };
+  }
+  clearPendingPilotUpload(params.workspaceId);
+  return { cleaned: true };
 }

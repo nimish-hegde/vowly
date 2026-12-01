@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  cleanupUnsavedPilotUpload,
+  clearPendingPilotUpload,
   deletePilotAttachment,
   getPilotAttachmentStatus,
   getPilotAttachmentUrl,
+  loadPendingPilotUpload,
   PILOT_MAX_ATTACHMENT_BYTES,
+  removeSavedQuoteAttachment,
+  savePendingPilotUpload,
   uploadPilotAttachment,
   validatePilotUploadFile,
 } from './pilotAttachments.ts';
@@ -71,4 +76,116 @@ test('pilot attachment status, upload, URL construction, and delete use workspac
   );
   assert.equal(await deletePilotAttachment('ws-1', ref.attachmentId), true);
   assert.equal(seen.length, 3);
+});
+
+test('deletePilotAttachment returns false on network errors so callers keep a retry handle', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('Network unavailable');
+  });
+  assert.equal(await deletePilotAttachment('ws-1', '00000000-0000-4000-8000-000000000099'), false);
+});
+
+test('removeSavedQuoteAttachment preserves retry handle on storage delete failure and retries unlink idempotently', async () => {
+  let unlinkCalls = 0;
+  const failedDelete = await removeSavedQuoteAttachment({
+    workspaceId: 'ws-1',
+    vendorId: 'ven-1',
+    quoteId: 'q-1',
+    attachmentId: '00000000-0000-4000-8000-000000000099',
+    isPilot: true,
+    deleteAttachment: async () => false,
+    unlinkQuote: async () => {
+      unlinkCalls++;
+      return true;
+    },
+  });
+  assert.equal(failedDelete.ok, false);
+  if (!failedDelete.ok) assert.equal(failedDelete.stage, 'delete');
+  assert.equal(unlinkCalls, 0);
+
+  let deleteCalls = 0;
+  const failedUnlink = await removeSavedQuoteAttachment({
+    workspaceId: 'ws-1',
+    vendorId: 'ven-1',
+    quoteId: 'q-1',
+    attachmentId: '00000000-0000-4000-8000-000000000099',
+    isPilot: true,
+    deleteAttachment: async () => {
+      deleteCalls++;
+      return true;
+    },
+    unlinkQuote: async () => {
+      unlinkCalls++;
+      return false;
+    },
+  });
+  assert.equal(failedUnlink.ok, false);
+  if (!failedUnlink.ok) assert.equal(failedUnlink.stage, 'unlink');
+  assert.equal(deleteCalls, 1);
+  assert.equal(unlinkCalls, 1);
+
+  const retrySuccess = await removeSavedQuoteAttachment({
+    workspaceId: 'ws-1',
+    vendorId: 'ven-1',
+    quoteId: 'q-1',
+    attachmentId: '00000000-0000-4000-8000-000000000099',
+    isPilot: true,
+    deleteAttachment: async () => {
+      deleteCalls++;
+      return true; // 404 already removed in Storage
+    },
+    unlinkQuote: async () => {
+      unlinkCalls++;
+      return true;
+    },
+  });
+  assert.deepEqual(retrySuccess, { ok: true });
+  assert.equal(deleteCalls, 2);
+  assert.equal(unlinkCalls, 2);
+});
+
+test('unsaved pilot uploads clean up on dismissal and retain a recoverable pending handle when delete fails', async (t) => {
+  const storage = new Map<string, string>();
+  const mockSessionStorage = {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => { storage.set(key, value); },
+    removeItem: (key: string) => { storage.delete(key); },
+  };
+  const originalSessionStorage = globalThis.sessionStorage;
+  Object.defineProperty(globalThis, 'sessionStorage', { value: mockSessionStorage, configurable: true });
+  t.after(() => {
+    Object.defineProperty(globalThis, 'sessionStorage', { value: originalSessionStorage, configurable: true });
+  });
+
+  const pending = {
+    attachmentId: '00000000-0000-4000-8000-000000000055',
+    fileName: 'unsaved.pdf',
+    mimeType: 'application/pdf' as const,
+    sizeBytes: 1024,
+  };
+  savePendingPilotUpload('ws-1', pending);
+  assert.deepEqual(loadPendingPilotUpload('ws-1'), pending);
+
+  // Failed dismissal delete retains pending handle for recovery
+  const failed = await cleanupUnsavedPilotUpload({
+    workspaceId: 'ws-1',
+    attachment: pending,
+    deleteAttachment: async () => false,
+  });
+  assert.equal(failed.cleaned, false);
+  assert.deepEqual(loadPendingPilotUpload('ws-1'), pending);
+
+  // Successful dismissal delete clears pending handle
+  const succeeded = await cleanupUnsavedPilotUpload({
+    workspaceId: 'ws-1',
+    attachment: pending,
+    deleteAttachment: async () => true,
+  });
+  assert.deepEqual(succeeded, { cleaned: true });
+  assert.equal(loadPendingPilotUpload('ws-1'), null);
+
+  // Saving a quote clears pending handle without deleting the saved attachment
+  savePendingPilotUpload('ws-1', pending);
+  clearPendingPilotUpload('ws-1');
+  assert.equal(loadPendingPilotUpload('ws-1'), null);
 });

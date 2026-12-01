@@ -28,7 +28,7 @@ import {
   getVendorBookingEligibility,
 } from '../engine/financialCalculator';
 import { useWorkspace } from '../store/workspaceStore';
-import { deletePilotAttachment, getPilotAttachmentUrl } from '../services/pilotAttachments';
+import { getPilotAttachmentUrl, removeSavedQuoteAttachment } from '../services/pilotAttachments';
 import { PilotGuestCountInput } from './PilotGuestCountInput';
 import { getVendorArchiveBlockReason } from '../store/workspaceTransitions';
 import { VendorStatus } from '../types/vowly';
@@ -84,6 +84,7 @@ export function VendorDetailDrawer({
   const [showHistory, setShowHistory] = useState(false);
   const [confirmRemoveAttachment, setConfirmRemoveAttachment] = useState(false);
   const [removingAttachment, setRemovingAttachment] = useState(false);
+  const [removeAttachmentError, setRemoveAttachmentError] = useState<string | null>(null);
   const [attachmentImageError, setAttachmentImageError] = useState(false);
 
   // Track last total for subtle change highlight and signed delta
@@ -108,6 +109,7 @@ export function VendorDetailDrawer({
     setShowEvidence(false);
     setConfirmRemoveAttachment(false);
     setRemovingAttachment(false);
+    setRemoveAttachmentError(null);
     setAttachmentImageError(false);
     setShowHistory(false);
     setLastDelta(0);
@@ -810,20 +812,23 @@ export function VendorDetailDrawer({
                   const handleConfirmRemoveAttachment = async () => {
                     if (!activeAttachment?.attachmentId || removingAttachment) return;
                     setRemovingAttachment(true);
+                    setRemoveAttachmentError(null);
                     try {
-                      const updated = await removeQuoteAttachment(vendor.id, activeQuote.id, activeAttachment.attachmentId);
-                      if (updated === false) {
-                        pushToast('Could not update the saved quote reference.', 'amber');
+                      const result = await removeSavedQuoteAttachment({
+                        workspaceId: activeWorkspace.id,
+                        vendorId: vendor.id,
+                        quoteId: activeQuote.id,
+                        attachmentId: activeAttachment.attachmentId,
+                        isPilot: pilotAccount !== null,
+                        unlinkQuote: removeQuoteAttachment,
+                      });
+                      if (!result.ok) {
+                        setRemoveAttachmentError(result.error);
+                        pushToast(result.error, 'amber');
                         return;
                       }
-                      if (pilotAccount !== null) {
-                        const deleted = await deletePilotAttachment(activeWorkspace.id, activeAttachment.attachmentId);
-                        if (!deleted) {
-                          pushToast('Quote unlinked, but file removal could not be confirmed.', 'amber');
-                          return;
-                        }
-                      }
                       setConfirmRemoveAttachment(false);
+                      setRemoveAttachmentError(null);
                       pushToast('Original file removed — quote amounts and commitments unchanged.');
                     } finally {
                       setRemovingAttachment(false);
@@ -894,6 +899,11 @@ export function VendorDetailDrawer({
                                   <p>
                                     Removing the original file deletes it from private storage. Approved quote amounts, booked contracts, and payment history will stay unchanged.
                                   </p>
+                                  {removeAttachmentError && (
+                                    <p role="alert" className="font-semibold">
+                                      {removeAttachmentError}
+                                    </p>
+                                  )}
                                   <div className="flex items-center gap-2">
                                     <button
                                       type="button"
@@ -901,12 +911,19 @@ export function VendorDetailDrawer({
                                       onClick={() => void handleConfirmRemoveAttachment()}
                                       className="px-2.5 py-1 rounded bg-[#991B1B] text-white font-semibold hover:bg-[#7F1D1D] disabled:opacity-50 cursor-pointer"
                                     >
-                                      {removingAttachment ? 'Removing...' : 'Confirm file removal'}
+                                      {removingAttachment
+                                        ? 'Removing...'
+                                        : removeAttachmentError
+                                          ? 'Retry file removal'
+                                          : 'Confirm file removal'}
                                     </button>
                                     <button
                                       type="button"
                                       disabled={removingAttachment}
-                                      onClick={() => setConfirmRemoveAttachment(false)}
+                                      onClick={() => {
+                                        setConfirmRemoveAttachment(false);
+                                        setRemoveAttachmentError(null);
+                                      }}
                                       className="px-2.5 py-1 rounded border border-[#E5DED2] bg-white text-[#22201D] font-medium cursor-pointer"
                                     >
                                       Cancel

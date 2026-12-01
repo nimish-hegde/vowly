@@ -23,10 +23,33 @@ export function isAttachmentApi(path: string): boolean {
   return path === PILOT_ATTACHMENTS_API || path.startsWith(`${PILOT_ATTACHMENTS_API}/`);
 }
 
-function contentDispositionValue(fileName: string, mimeType: string): string {
-  const safeName = fileName.replace(/["\\\r\n;]/g, '_');
+function asciiFallbackFileName(fileName: string, mimeType: string): string {
+  const defaultExtension = mimeType === 'application/pdf'
+    ? 'pdf'
+    : mimeType === 'image/png'
+      ? 'png'
+      : 'jpg';
+  const ascii = fileName
+    .replace(/[^\x20-\x7e]/g, '_')
+    .replace(/["\\\r\n;]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const stem = ascii.replace(/\.[^.]+$/, '').replace(/[_\s.]+/g, '');
+  return stem ? ascii : `quote.${defaultExtension}`;
+}
+
+function encodeRfc5987ValueChars(value: string): string {
+  return encodeURIComponent(value).replace(
+    /['()*]/g,
+    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+}
+
+export function contentDispositionValue(fileName: string, mimeType: string): string {
   const mode = mimeType === 'application/pdf' ? 'attachment' : 'inline';
-  return `${mode}; filename="${safeName}"`;
+  const fallback = asciiFallbackFileName(fileName, mimeType);
+  const encoded = encodeRfc5987ValueChars(fileName);
+  return `${mode}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
 }
 
 async function readMultipartForm(req: IncomingMessage): Promise<FormData> {
