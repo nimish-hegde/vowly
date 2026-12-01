@@ -5,6 +5,7 @@ import type { PilotAttachmentMetadata } from './pilot-attachments.ts';
 
 export const PILOT_TEXT_MAX_BYTES = 8 * 1024;
 const MODEL = 'gemini-3.5-flash-lite';
+const MULTI_REGIONAL_ENDPOINTS = new Set(['us', 'eu']);
 const MODEL_CONTEXT_TOKENS = 1_048_576;
 const MODEL_OUTPUT_TOKENS = 65_536;
 const REQUEST_OUTPUT_TOKENS = 4096;
@@ -74,9 +75,11 @@ export function createPilotExtractionProvider(
   const retention = env.VOWLY_GEMINI_DISCLOSURE?.trim() ?? '';
   const inputRate = rate(env.VOWLY_GEMINI_INPUT_NANODOLLARS, 330);
   const outputRate = rate(env.VOWLY_GEMINI_OUTPUT_NANODOLLARS, 2750);
+  const isMultiRegion = MULTI_REGIONAL_ENDPOINTS.has(region);
+  const isSingleRegion = /^[a-z]{2,16}-[a-z]{2,20}[1-9]\d?$/.test(region);
   if (env.VOWLY_GEMINI_CONFIGURATION_VERIFIED !== 'true' || !env.K_SERVICE ||
       !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project) ||
-      !/^[a-z]{2,16}-[a-z]{2,20}[1-9]\d?$/.test(region) ||
+      (!isMultiRegion && !isSingleRegion) ||
       !retention || retention.length > 500 || !inputRate || !outputRate) {
     return null;
   }
@@ -85,7 +88,8 @@ export function createPilotExtractionProvider(
   // less output. This avoids underestimating schema, prompt, or reasoning tokens.
   const reservationMicros = costMicros(MODEL_CONTEXT_TOKENS, MODEL_OUTPUT_TOKENS, inputRate, outputRate);
   if (!reservationMicros || reservationMicros > 5_000_000) return null;
-  const endpoint = `https://${region}-aiplatform.googleapis.com/v1/projects/${project}/locations/${region}/publishers/google/models/${MODEL}:generateContent`;
+  const host = isMultiRegion ? `aiplatform.${region}.rep.googleapis.com` : `${region}-aiplatform.googleapis.com`;
+  const endpoint = `https://${host}/v1/projects/${project}/locations/${region}/publishers/google/models/${MODEL}:generateContent`;
 
   const supportsAttachments = env.VOWLY_GEMINI_MULTIMODAL_VERIFIED === 'true';
   return {
