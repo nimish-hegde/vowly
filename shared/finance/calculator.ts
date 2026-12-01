@@ -809,7 +809,7 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
   }
 
   const addOns = ctx.addOns?.filter(({ item }) => appliesToSelection(item)) ?? [];
-  const addOnItems = addOns.map(({ item }) => item);
+  const selectedAddOnItems = addOns.filter(({ selected }) => selected).map(({ item }) => item);
   let unresolvedAddOnPricingRuleCount = 0;
   let selectedAddOnsPreTax = 0;
   const addOnAmounts = new Map<string, number>();
@@ -823,7 +823,7 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
     const billableItem = item.pricingType === 'per_hour'
       ? { ...item, conditionalOvertime: false, quantity: item.quantity ?? 1 }
       : item;
-    const result = calculateLineItem(billableItem, quote, ctx, addOnItems, selectedPackage);
+    const result = calculateLineItem(billableItem, quote, ctx, selectedAddOnItems, selectedPackage);
     if (selected && result.pricingRuleError) unresolvedAddOnPricingRuleCount += 1;
     const amount = item.pricingType === 'flat' ? item.amount : roundMoney(result.total ?? 0);
     recordAddOn(item, selected, amount);

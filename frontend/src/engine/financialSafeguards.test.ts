@@ -2040,6 +2040,28 @@ test('optional imported tiers preserve caps independently of minimums and block 
   assert.ok(calculateQuoteFinancials(mismatched, [], [], 150).blockingReasons.some((reason) => /guest-tier pricing/i.test(reason)));
 });
 
+test('declined add-on caps cannot change the subtotal or block a selected surcharge', () => {
+  const quote = createManualQuoteDraft({ sourceType: 'pasted_message', sourceChannel: 'Test', sourceText: '' });
+  const surcharge = {
+    id: 'surcharge', label: 'Optional surcharge', description: '', pricePreTax: 10,
+    pricingModel: 'per_extra_guest' as const, guestThreshold: 100, selected: true,
+  };
+  for (const [selected, guestThreshold, expectedSubtotal, expectedBlocker] of [
+    [false, 120, 500, false],
+    [false, 100, 500, false],
+    [true, 100, 1500, false],
+    [true, 120, 1200, true],
+  ] as const) {
+    const dinner = {
+      id: 'dinner', label: 'Optional dinner', description: '', pricePreTax: 10,
+      pricingModel: 'per_person' as const, guestThreshold, selected,
+    };
+    const result = calculateQuoteFinancials({ ...quote, addOns: [surcharge, dinner] }, [], [], 150);
+    assert.equal(result.preTaxTotal, expectedSubtotal);
+    assert.equal(result.blockingReasons.some((reason) => /guest-tier pricing/i.test(reason)), expectedBlocker);
+  }
+});
+
 test('Harbourview Catering tiered per-person parity, additive surcharges, per_person add-ons, and approval blockers', () => {
   const { quote: tieredQuote } = mapBackendExtractionToFrontendResult(
     {
