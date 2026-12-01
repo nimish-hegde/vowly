@@ -924,6 +924,28 @@ test('a standalone flat package retains its included count and extra rate throug
   assert.equal(calculateQuote(validated.quote, { guestCount: 175 }).knownSubtotal, 9625);
 });
 
+test('legacy overage rows can extend the selected flat package without duplicate coverage', () => {
+  const hall = { id: 'hall', name: 'Hall', pricingType: 'flat', amount: 8250, includedGuests: 150,
+    sourceExcerpt: 'Hall covers 150 guests' } as const;
+  const overage = { label: 'Hall extra guests', pricingType: 'per_extra_guest', amount: 55, guestThreshold: 150,
+    sourceExcerpt: 'Hall extra guests: $55 each' } as const;
+  const quote = { currency: 'CAD', taxStatus: 'included', gratuityStatus: 'included' } as const;
+  for (const [name, item, packageOption, subtotal, blocked] of [
+    ['unscoped legacy row', overage, hall, 9625, false],
+    ['package-scoped row', { ...overage, packageId: 'hall' }, hall, 9625, false],
+    ['event-scoped row for the selected event', { ...overage, eventId: 'reception' }, hall, 9625, false],
+    ['unrelated event does not cover the package', { ...overage, eventId: 'ceremony' }, hall, 9625, true],
+    ['a mismatched threshold does not cover the package', { ...overage, guestThreshold: 160 }, hall, 8250, true],
+    ['a built-in overage plus a separate row is ambiguous', overage, { ...hall, extraGuestRate: 55 }, 8250, true],
+  ] as const) {
+    const result = calculateQuote({ ...quote, packages: [packageOption], lineItems: [item] },
+      { guestCount: 175, primaryEventId: 'reception' });
+    assert.equal(result.knownSubtotal, subtotal, name);
+    assert.equal(result.blockers.includes('pricing_rule'), blocked, name);
+    assert.equal(result.isEstimateComplete, !blocked, name);
+  }
+});
+
 test('editing one row of a legacy service cannot turn a restatement into a charge', () => {
   type Item = ExtractedQuote['lineItems'][number];
   const base: Item = { label: 'Dinner', pricingType: 'per_person', amount: 75, sourceExcerpt: 'Dinner $75/person' };

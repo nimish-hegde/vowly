@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   acknowledgeSourceWarnings,
   approveQuote,
@@ -15,6 +21,7 @@ import {
 } from './review.ts';
 import { TelemetryTracker } from './telemetry.ts';
 import type { ExtractedQuote } from './types.ts';
+import { validateExtractedQuote } from './validator.ts';
 
 const sampleQuote: ExtractedQuote = {
   vendorName: 'Summit Banquet Hall',
@@ -65,6 +72,133 @@ const resolvedSampleQuote: ExtractedQuote = {
   currency: 'CAD',
   lineItems: sampleQuote.lineItems.slice(0, 2),
 };
+
+test('the correction HTTP API restores a capped base after its pricing group is confirmed', { timeout: 15_000 }, async (t) => {
+  const temp = await mkdtemp(join(tmpdir(), 'vowly-review-api-'));
+  t.after(async () => {
+    assert.equal(dirname(resolve(temp)), resolve(tmpdir()));
+    assert.ok(basename(temp).startsWith('vowly-review-api-'));
+    await rm(temp, { recursive: true, force: true });
+  });
+  const cases = [
+    { id: 'per-person', pricingType: 'per_person', amount: 75, subtotal: 11550 },
+    { id: 'flat', pricingType: 'flat', amount: 8250, subtotal: 9625 },
+  ] as const;
+  const samples = cases.map(({ id, pricingType, amount }) => {
+    const rate = pricingType === 'flat' ? 55 : 85;
+    const rawMessage = `Hall: CAD ${amount} up to 120 guests. Hall extra: CAD ${rate} per extra guest.`;
+    const quote = validateExtractedQuote({
+      vendorName: 'Synthetic hall', category: 'venue', quoteKind: 'initial', events: [],
+      currency: 'CAD', taxStatus: 'included', gratuityStatus: 'included', openQuestions: [],
+      lineItems: [
+        { label: 'Hall', pricingType, amount, guestThreshold: 120, sourceExcerpt: rawMessage },
+        { label: 'Hall extra', pricingType: 'per_extra_guest', amount: rate, guestThreshold: 120,
+          guestPricingGroup: 'hall', extraGuestTreatment: 'replacement', sourceExcerpt: rawMessage },
+      ],
+    }, rawMessage, { requireGuestPricing: true }).quote;
+    assert.equal(quote?.lineItems[0]?.extraGuestTreatment, 'unresolved');
+    return { id, rawMessage, mockExtraction: quote };
+  });
+  for (const directory of ['ui', 'eval-data/dev', 'eval-data/regression']) {
+    await mkdir(join(temp, directory), { recursive: true });
+  }
+  await Promise.all([
+    writeFile(join(temp, 'ui/index.html'), ''),
+    writeFile(join(temp, 'eval-data/dev/cases.json'), JSON.stringify(samples)),
+    writeFile(join(temp, 'eval-data/regression/cases.json'), '[]'),
+  ]);
+  const server = spawn(process.execPath, [fileURLToPath(new URL('./server.ts', import.meta.url))], {
+    cwd: temp, env: { ...process.env, PORT: '0', EXTRACTOR_PROVIDER: 'mock', GEMINI_API_KEY: '' },
+    stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+  });
+  try {
+    const origin = await new Promise<string>((accept, reject) => {
+      let output = '';
+      server.stdout.setEncoding('utf8').on('data', (data) => {
+        output += data;
+        const port = output.match(/http:\/\/localhost:(\d+)/)?.[1];
+        if (port) accept(`http://127.0.0.1:${port}`);
+      });
+      server.stderr.setEncoding('utf8').on('data', (data) => { output += data; });
+      server.once('error', reject);
+      server.once('exit', (code) => reject(new Error(`Review server exited with ${code}: ${output}`)));
+      const startup = AbortSignal.timeout(5000);
+      startup.addEventListener('abort', () => reject(new Error(`Review server did not start: ${output}`)), { once: true });
+    });
+    const post = (path: string, body: object) => fetch(origin + path, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      signal: AbortSignal.timeout(5000),
+    });
+    let committed = 0;
+    for (const { id, pricingType, subtotal } of cases) {
+      const sample = samples.find((item) => item.id === id)!;
+      const guestCount = pricingType === 'flat' ? 145 : 150;
+      const extraction = await post('/api/extract', { sampleId: id, rawMessage: sample.rawMessage, guestCount });
+      assert.equal(extraction.status, 200);
+      const { session } = await extraction.json();
+      const sessionId = session.id;
+      assert.equal(session.calculation.isEstimateComplete, false);
+      assert.equal((await post('/api/review/approve', { sessionId })).status, 409);
+      const patchBase = (patch: object) => post('/api/review/correct', { sessionId, lineItemIndex: 0, patch });
+      const incompletePatch = pricingType === 'flat'
+        ? { guestPricingGroup: 'hall', guestThreshold: 0 }
+        : { label: 'Reception hall' };
+      const incomplete = await (await patchBase(incompletePatch)).json();
+      assert.equal(incomplete.session.draftQuote.lineItems[0].extraGuestTreatment, 'unresolved');
+      const corrected = await patchBase(pricingType === 'flat' ? { guestThreshold: 120 } : { guestPricingGroup: 'hall' });
+      assert.equal(corrected.status, 200);
+      const { session: draft, budget } = await corrected.json();
+      assert.equal(draft.draftQuote.lineItems[0].extraGuestTreatment, undefined);
+      assert.equal(draft.originalQuote.lineItems[0].extraGuestTreatment, 'unresolved');
+      assert.equal(draft.calculation.unresolvedPricingRuleCount, 0);
+      assert.equal(draft.calculation.isEstimateComplete, true);
+      assert.equal(draft.calculation.knownSubtotal, subtotal);
+      assert.equal(budget.committedTotals.CAD ?? 0, committed);
+      if (pricingType === 'per_person') {
+        const patchOverage = (patch: object) => post('/api/review/correct', { sessionId, lineItemIndex: 1, patch });
+        await patchOverage({ extraGuestTreatment: 'unresolved' });
+        const stillUnresolved = await (await patchOverage({ guestPricingGroup: 'hall' })).json();
+        assert.equal(stillUnresolved.session.draftQuote.lineItems[1].extraGuestTreatment, 'unresolved');
+        assert.equal(stillUnresolved.session.calculation.isEstimateComplete, false);
+        assert.equal((await post('/api/review/approve', { sessionId })).status, 409);
+        const fixedOverage = await (await patchOverage({ extraGuestTreatment: 'replacement' })).json();
+        assert.equal(fixedOverage.session.calculation.knownSubtotal, subtotal);
+      }
+      const approved = await post('/api/review/approve', { sessionId });
+      assert.equal(approved.status, 200);
+      committed += subtotal;
+      assert.equal((await approved.json()).budget.committedTotals.CAD, committed);
+    }
+  } finally {
+    if (server.pid && server.exitCode === null && server.signalCode === null) {
+      const stopped = once(server, 'exit');
+      server.kill();
+      await stopped;
+    }
+  }
+});
+
+test('resolving a base price conflict can complete a partially corrected capped base', () => {
+  const session = createReviewSession('capped-price', {
+    ...resolvedSampleQuote, taxStatus: 'included', gratuityStatus: 'included', openQuestions: [],
+    lineItems: [
+      { label: 'Hall', pricingType: 'unknown', amount: null, guestThreshold: 150,
+        guestPricingGroup: 'hall', extraGuestTreatment: 'unresolved', sourceExcerpt: 'Conflicting hall rates',
+        conflictingOptions: [
+          { sourceLabel: 'Friday quote', pricingType: 'flat', amount: 8250, sourceExcerpt: 'CAD 8,250' },
+          { sourceLabel: 'Saturday quote', pricingType: 'flat', amount: 9000, sourceExcerpt: 'CAD 9,000' },
+        ] },
+      { label: 'Hall extra', pricingType: 'per_extra_guest', amount: 55, guestThreshold: 150,
+        guestPricingGroup: 'hall', extraGuestTreatment: 'replacement', sourceExcerpt: 'CAD 55 per extra guest' },
+    ],
+  }, { guestCount: 175 });
+  assert.equal(session.calculation.isEstimateComplete, false);
+  resolvePriceConflict(session, 0, 0);
+  assert.equal(session.draftQuote.lineItems[0]?.extraGuestTreatment, undefined);
+  assert.equal(session.calculation.knownSubtotal, 9625);
+  assert.equal(session.calculation.isEstimateComplete, true);
+  assert.deepEqual(getApprovalBlockers(session), []);
+});
 
 test('pending edits and resolved questions do not change budget until explicit approval', () => {
   const telemetry = new TelemetryTracker();

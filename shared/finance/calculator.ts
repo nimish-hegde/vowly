@@ -415,8 +415,13 @@ function legacyGuestRule(
   const bases = selectedItems.flatMap((base) => {
     // A legacy extra row can still refer to a base whose pricing group has
     // already been edited. Only the extra row opts into explicit matching.
-    if (base === item || base.extraGuestTreatment !== undefined || base.eventId !== item.eventId ||
-        (base.packageId !== item.packageId && !(isPackageBase(base) && item.packageId === selectedPackage?.id))) return [];
+    // A selected flat package has generated scope that older overage rows can omit.
+    const selectedFlatBase = isPackageBase(base) && base.pricingType === 'flat';
+    const sameEvent = base.eventId === item.eventId || (selectedFlatBase && item.eventId === undefined);
+    const samePackage = base.packageId === item.packageId ||
+      (isPackageBase(base) && item.packageId === selectedPackage?.id) ||
+      (selectedFlatBase && item.packageId === undefined);
+    if (base === item || base.extraGuestTreatment !== undefined || !sameEvent || !samePackage) return [];
     if (base.pricingType === 'per_person' &&
         (base.guestPricingGroup !== undefined || base.guestThreshold !== undefined ||
           !EXTRA_GUEST_LABEL_PATTERN.test(base.label) || isPackageBase(base))) {

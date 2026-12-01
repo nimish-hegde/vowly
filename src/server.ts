@@ -262,5 +262,6 @@ const server = createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`Vowly Quote Review UI running at http://localhost:${PORT}`);
+  const address = server.address();
+  console.log(`Vowly Quote Review UI running at http://localhost:${address && typeof address !== 'string' ? address.port : PORT}`);
 });
