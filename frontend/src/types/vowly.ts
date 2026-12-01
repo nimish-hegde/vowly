@@ -146,6 +146,13 @@ export interface QuoteAttachmentPreview {
   sizeBytes: number;
 }
 
+export interface PilotQuoteAttachmentRef {
+  attachmentId: string;
+  fileName: string;
+  mimeType: 'application/pdf' | 'image/png' | 'image/jpeg';
+  sizeBytes: number;
+}
+
 export interface QuoteLineItem {
   id: string;
   label: string;
@@ -355,6 +362,7 @@ export interface Quote {
   sourceWarnings?: string[];
   sourceWarningsAcknowledged?: boolean;
   attachmentPreview?: QuoteAttachmentPreview;
+  attachmentRef?: PilotQuoteAttachmentRef;
   vendorContact?: {
     name?: string;
     email?: string;

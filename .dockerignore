@@ -9,6 +9,9 @@ src/**
 !src/pilot-workspace-http.ts
 !src/pilot-workspace-actions.ts
 !src/pilot-workspaces.ts
+!src/pilot-attachments.ts
+!src/pilot-attachments-http.ts
+!src/pilot-attachment-validation.ts
 !src/pilot-database.ts
 !src/pilot-extraction-http.ts
 !src/pilot-extraction-ledger.ts

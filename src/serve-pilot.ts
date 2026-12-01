@@ -1,4 +1,6 @@
 import { createSupabasePilotAuth } from './pilot-auth.ts';
+import { createFailClosedAttachmentScanner } from './pilot-attachment-validation.ts';
+import { createSupabasePilotAttachmentObjectStore, createSupabasePilotAttachments } from './pilot-attachments.ts';
 import { createPilotServer } from './pilot-server.ts';
 import { createExtractionLedger } from './pilot-extraction-ledger.ts';
 import { createPilotExtractionProvider } from './pilot-extraction-provider.ts';
@@ -30,6 +32,19 @@ const workspaces = createSupabasePilotWorkspaces(supabase, key, database);
 const assets = loadPilotAssets(process.env.VOWLY_PILOT_ASSETS ?? 'frontend/dist');
 const provider = createPilotExtractionProvider();
 const extraction = provider ? { provider, ledger: createExtractionLedger(database) } : undefined;
-createPilotServer(origin, supabase, createSupabasePilotAuth(supabase, key), { workspaces, assets, extraction }).listen(port, host, () => {
+// Production uploads stay disabled until a real malware scanner is wired and
+// VOWLY_ATTACHMENT_SCANNER_VERIFIED=true is explicitly set.
+const scanner = createFailClosedAttachmentScanner(process.env);
+const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const attachments = serviceRoleKey
+  ? createSupabasePilotAttachments(
+      database,
+      createSupabasePilotAttachmentObjectStore(supabase, serviceRoleKey),
+      scanner,
+    )
+  : undefined;
+createPilotServer(origin, supabase, createSupabasePilotAuth(supabase, key), {
+  workspaces, assets, extraction, attachments,
+}).listen(port, host, () => {
   console.log('Vowly private pilot listening behind HTTPS ingress.');
 });

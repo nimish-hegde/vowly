@@ -12,7 +12,6 @@ import {
   Phone,
   Users,
   X,
-  ZoomIn,
 } from 'lucide-react';
 import {
   calculateQuoteFinancials,
@@ -27,6 +26,7 @@ import {
 } from '../engine/financialCalculator';
 import { useWorkspace } from '../store/workspaceStore';
 import { PilotGuestCountInput } from './PilotGuestCountInput';
+import { SavedQuoteAttachments } from './SavedQuoteAttachments';
 import { getVendorArchiveBlockReason } from '../store/workspaceTransitions';
 import { VendorStatus } from '../types/vowly';
 import { PASTEL_TONES } from '../utils/pastelStyles';
@@ -77,6 +77,7 @@ export function VendorDetailDrawer({
   const [showEvidence, setShowEvidence] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [attachmentImageError, setAttachmentImageError] = useState(false);
 
   // Track last total for subtle change highlight and signed delta
   const prevTotalRef = useRef<number | null>(null);
@@ -98,6 +99,8 @@ export function VendorDetailDrawer({
     setNotesDraft(vendor?.notes ?? '');
     setShowInclusions(false);
     setShowEvidence(false);
+    setLightboxOpen(false);
+    setAttachmentImageError(false);
     setShowHistory(false);
     setLastDelta(0);
     prevTotalRef.current = null;
@@ -369,6 +372,8 @@ export function VendorDetailDrawer({
               </ul>
             </details>
           )}
+
+          {pilotAccount !== null && <SavedQuoteAttachments key={vendor.id} vendor={vendor} activeQuoteId={activeQuote?.id} />}
 
           {/* Always Visible: Draft / Unresolved Fees / Booking Blockers */}
           {vendor.draftQuote && (
@@ -777,31 +782,27 @@ export function VendorDetailDrawer({
                 </button>
                 {showEvidence && (
                   <div className="px-4 pb-4 pt-2 border-t border-[#F0EAE0] space-y-2 text-xs">
-                    {activeQuote.attachmentPreview &&
-                      activeQuote.attachmentPreview.mimeType.startsWith('image/') && (
-                        <div className="rounded-lg bg-[#FAF8F4] border border-[#E5DED2] p-2 space-y-1.5">
-                          <div className="flex items-center justify-between text-[11px] text-[#6B655C]">
-                            <span className="truncate">{activeQuote.attachmentPreview.fileName}</span>
-                            <button
-                              type="button"
-                              onClick={() => setLightboxOpen(true)}
-                              className="inline-flex items-center gap-1 font-medium text-[#486755] hover:underline cursor-pointer shrink-0"
-                            >
-                              <ZoomIn className="w-3.5 h-3.5" />
-                              Enlarge image
-                            </button>
-                          </div>
-                          <img
-                            src={activeQuote.attachmentPreview.dataUrl}
-                            alt={activeQuote.attachmentPreview.fileName}
-                            onClick={() => setLightboxOpen(true)}
-                            className="w-full max-h-56 object-contain rounded border border-[#E5DED2] bg-white cursor-zoom-in"
-                          />
-                        </div>
-                      )}
-                    <pre className="whitespace-pre-wrap font-sans bg-[#FAF8F4] border border-[#E5DED2] rounded-lg p-3 text-[#22201D] leading-relaxed">
-                      {activeQuote.sourceText}
-                    </pre>
+                    {activeQuote.attachmentPreview && (
+                      activeQuote.attachmentPreview.mimeType.startsWith('image/') ? (
+                        attachmentImageError ? <p>Original file unavailable; saved quote data is preserved.</p> : (
+                          <button type="button" className="w-full text-left" onClick={() => setLightboxOpen(true)}>
+                            <span className="underline">Enlarge image</span>
+                            <img src={activeQuote.attachmentPreview.dataUrl} alt={activeQuote.attachmentPreview.fileName}
+                              onError={() => setAttachmentImageError(true)}
+                              className="mt-1 w-full max-h-56 object-contain rounded border border-[#E5DED2] bg-white" />
+                          </button>
+                        )
+                      ) : (
+                        <a href={activeQuote.attachmentPreview.dataUrl} download={activeQuote.attachmentPreview.fileName} className="underline">
+                          Download original PDF
+                        </a>
+                      )
+                    )}
+                    {activeQuote.sourceText && (
+                      <pre className="whitespace-pre-wrap font-sans bg-[#FAF8F4] border border-[#E5DED2] rounded-lg p-3 text-[#22201D] leading-relaxed">
+                        {activeQuote.sourceText}
+                      </pre>
+                    )}
                   </div>
                 )}
               </div>
@@ -930,15 +931,14 @@ export function VendorDetailDrawer({
         </div>
       </div>
 
-      {activeQuote?.attachmentPreview &&
-        activeQuote.attachmentPreview.mimeType.startsWith('image/') && (
-          <ImageLightboxModal
-            isOpen={lightboxOpen}
-            onClose={() => setLightboxOpen(false)}
-            imageUrl={activeQuote.attachmentPreview.dataUrl}
-            fileName={activeQuote.attachmentPreview.fileName}
-          />
-        )}
+      {activeQuote?.attachmentPreview?.mimeType.startsWith('image/') && !attachmentImageError && (
+        <ImageLightboxModal
+          isOpen={lightboxOpen}
+          onClose={() => setLightboxOpen(false)}
+          imageUrl={activeQuote.attachmentPreview.dataUrl}
+          fileName={activeQuote.attachmentPreview.fileName}
+        />
+      )}
     </div>
   );
 }

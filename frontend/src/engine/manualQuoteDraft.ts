@@ -1,4 +1,4 @@
-import type { Quote, QuoteAttachmentPreview } from '../types/vowly';
+import type { PilotQuoteAttachmentRef, Quote, QuoteAttachmentPreview } from '../types/vowly';
 
 export function hasIncompleteManualPricing(quote: Quote): boolean {
   return Boolean(quote.manualEntry && (
@@ -12,6 +12,7 @@ export function createManualQuoteDraft(source: {
   sourceChannel: string;
   sourceText: string;
   attachmentPreview?: QuoteAttachmentPreview;
+  attachmentRef?: PilotQuoteAttachmentRef;
 }): Quote {
   const now = new Date();
   return {

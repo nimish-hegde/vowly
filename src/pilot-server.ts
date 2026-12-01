@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createServer, type ServerResponse } from 'node:http';
 import type { PilotAuth } from './pilot-auth.ts';
+import { handlePilotAttachments, isAttachmentApi } from './pilot-attachments-http.ts';
 import { handlePilotExtraction, PILOT_EXTRACTION_API } from './pilot-extraction-http.ts';
 import { handleWorkspaceApi, isWorkspaceApi, workspaceJson, type PilotWorkspaceOptions } from './pilot-workspace-http.ts';
 
@@ -41,7 +42,7 @@ function redirect(res: ServerResponse, location: string) {
 }
 
 function isPilotApi(path: string) {
-  return isWorkspaceApi(path) || path === PILOT_EXTRACTION_API;
+  return isWorkspaceApi(path) || path === PILOT_EXTRACTION_API || isAttachmentApi(path);
 }
 
 export function createPilotServer(origin: string, supabaseOrigin: string, auth: PilotAuth, pilot?: PilotWorkspaceOptions) {
@@ -101,8 +102,15 @@ export function createPilotServer(origin: string, supabaseOrigin: string, auth: 
             req, res, url, origin, account, session.accessToken, pilot.workspaces, pilot.extraction,
             () => sessions.get(sessionId) === session && session.expiresAt > Date.now(),
           );
+        } else if (isAttachmentApi(url.pathname)) {
+          await handlePilotAttachments(
+            req, res, url, origin, account, session.accessToken, pilot.workspaces, pilot.attachments,
+            () => sessions.get(sessionId) === session && session.expiresAt > Date.now(),
+          );
         } else {
-          await handleWorkspaceApi(req, res, url.pathname, origin, account, session.accessToken, pilot.workspaces);
+          await handleWorkspaceApi(
+            req, res, url.pathname, origin, account, session.accessToken, pilot.workspaces, pilot.attachments,
+          );
         }
         return;
       }

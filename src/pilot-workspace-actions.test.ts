@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { calculateWorkspaceFinancials } from '../frontend/src/engine/financialCalculator.ts';
 import { createManualQuoteDraft } from '../frontend/src/engine/manualQuoteDraft.ts';
 import type { WeddingWorkspace } from '../frontend/src/types/vowly.ts';
 import { applyPilotWorkspaceAction, WorkspaceActionError } from './pilot-workspace-actions.ts';
@@ -39,7 +41,10 @@ test('pilot blocks arbitrary snapshots, vendor state injection, and embedded att
   }), WorkspaceActionError);
   assert.throws(() => apply(ws, 'saveDraftQuote', null, details, {
     ...approvedQuote(), attachmentPreview: { dataUrl: 'data:application/pdf;base64,AAAA' },
-  }), /Attachments are unavailable/);
+  }), /Embedded file previews/);
+  assert.throws(() => apply(ws, 'saveDraftQuote', null, details, {
+    ...approvedQuote(), sourceType: 'pdf',
+  }), /Upload a PDF, PNG, or JPEG/);
   assert.throws(() => apply(ws, 'invitePartner', 'Synthetic partner', 'synthetic@example.test'), WorkspaceActionError);
 });
 
@@ -132,4 +137,117 @@ test('pilot event deletion keeps unrelated expenses and blocks linked record los
   const linked = apply(ws, 'upsertManualExpense', { ...expense, eventIds: [event.id] });
   assert.throws(() => apply(linked, 'deleteEvent', event.id), /linked records/);
   assert.throws(() => apply(ws, 'upsertManualExpense', { ...expense, paidAmount: 30 }), /cannot establish/);
+});
+
+test('pilot attachment linking and deletion preserve approved amounts, bookings, and payment history', () => {
+  const attachmentId = randomUUID();
+  const attachmentRef = {
+    attachmentId,
+    fileName: 'venue-quote.pdf',
+    mimeType: 'application/pdf' as const,
+    sizeBytes: 2048,
+  };
+  const quote = {
+    ...approvedQuote(),
+    sourceType: 'pdf' as const,
+    sourceChannel: 'Uploaded PDF Quote',
+    sourceText: '',
+    attachmentRef,
+  };
+  let ws = apply(workspace(), 'approveQuote', null, details, quote, null, 'vendor-a');
+  assert.deepEqual(ws.vendors[0]?.quotes[0]?.attachmentRef, attachmentRef);
+  ws = apply(ws, 'confirmBooking', {
+    vendorId: 'vendor-a',
+    contractTotal: 100,
+    milestones: [
+      { label: 'Deposit', dueDate: '2027-02-03', amount: 40, payer: 'Couple', reminderEnabled: false, status: 'Upcoming' },
+      { label: 'Balance', dueDate: '2027-06-03', amount: 60, payer: 'Couple', reminderEnabled: false, status: 'Upcoming' },
+    ],
+  });
+  ws = apply(ws, 'markPaymentPaid', ws.payments[0]!.id, 'Partner A');
+  const beforeFinance = calculateWorkspaceFinancials(ws);
+
+  const afterRemove = apply(ws, 'removeQuoteAttachment', 'vendor-a', quote.id, attachmentId);
+  const afterFinance = calculateWorkspaceFinancials(afterRemove);
+  assert.equal(afterRemove.vendors[0]?.quotes[0]?.attachmentRef, undefined);
+  assert.equal(afterRemove.vendors[0]?.quotes[0]?.approvalState, 'approved');
+  assert.equal(afterRemove.vendors[0]?.bookedContractTotal, 100);
+  assert.equal(afterRemove.payments[0]?.status, 'Paid');
+  assert.equal(afterRemove.payments[1]?.status, 'Upcoming');
+  assert.equal(afterFinance.projectedSpend, beforeFinance.projectedSpend);
+  assert.equal(afterFinance.projectedSpend, 100);
+  assert.equal(afterFinance.committedSpend, beforeFinance.committedSpend);
+  assert.equal(afterFinance.committedSpend, 100);
+  assert.equal(afterFinance.paidToDate, beforeFinance.paidToDate);
+  assert.equal(afterFinance.paidToDate, 40);
+  assert.throws(() => apply(afterRemove, 'removeQuoteAttachment', 'vendor-a', quote.id, attachmentId), /not found/);
+});
+
+test('removing attachment from a saved draft quote preserves entered details and allows saving and approving', () => {
+  const attachmentId = randomUUID();
+  const attachmentRef = {
+    attachmentId,
+    fileName: 'draft-quote.pdf',
+    mimeType: 'application/pdf' as const,
+    sizeBytes: 1500,
+  };
+  const incompleteDraft = {
+    ...createManualQuoteDraft({
+      sourceType: 'pdf',
+      sourceChannel: 'Uploaded PDF Quote',
+      sourceText: '',
+      attachmentRef,
+    }),
+    currency: 'CAD' as const,
+    currencySource: 'user_confirmed' as const,
+    taxHandling: 'included' as const,
+    lineItems: [{ id: 'line-draft', label: 'Band', pricingModel: 'flat' as const, unitPrice: 950 }],
+  };
+  const draftDetails = { ...details, status: 'Revision pending' as const, isPreferred: false };
+  let ws = apply(workspace(), 'saveDraftQuote', null, draftDetails, incompleteDraft, 'vendor-draft');
+  assert.deepEqual(ws.vendors[0]?.draftQuote?.attachmentRef, attachmentRef);
+
+  ws = apply(ws, 'removeQuoteAttachment', 'vendor-draft', incompleteDraft.id, attachmentId);
+  const updatedDraft = ws.vendors[0]?.draftQuote;
+  assert.ok(updatedDraft);
+  assert.equal(updatedDraft.attachmentRef, undefined);
+  assert.equal(updatedDraft.lineItems[0]?.unitPrice, 950);
+
+  // Subsequent re-save and approval of the unlinked draft succeed cleanly with intact pricing
+  const reSaved = apply(ws, 'saveDraftQuote', 'vendor-draft', draftDetails, updatedDraft);
+  assert.equal(reSaved.vendors[0]?.draftQuote?.attachmentRef, undefined);
+  const approved = apply(reSaved, 'approveQuote', 'vendor-draft', { ...draftDetails, status: 'Quoted', isPreferred: true }, updatedDraft);
+  assert.equal(approved.vendors[0]?.quotes[0]?.approvalState, 'approved');
+  assert.equal(approved.vendors[0]?.quotes[0]?.lineItems[0]?.unitPrice, 950);
+  const preferred = apply(approved, 'setPreferredVendor', 'vendor-draft');
+  assert.equal(calculateWorkspaceFinancials(preferred).projectedSpend, 950);
+});
+
+test('older and shared attachment references can be removed on active and archived vendors', () => {
+  const oldId = randomUUID();
+  const currentId = randomUUID();
+  const attachment = (attachmentId: string) => ({
+    attachmentId, fileName: 'quote.pdf', mimeType: 'application/pdf' as const, sizeBytes: 2048,
+  });
+  const previous = { ...approvedQuote(), sourceType: 'pdf' as const, attachmentRef: attachment(oldId) };
+  const ws = apply(workspace(), 'approveQuote', null, details, previous, null, 'vendor-a');
+  const revision = {
+    ...previous, id: 'revised-quote', attachmentRef: attachment(currentId),
+    revisionDraft: { baselineQuoteId: previous.id, mode: 'manual' },
+    lineItems: previous.lineItems.map((item) => ({ ...item, unitPrice: 120 })),
+  };
+  const revised = apply(ws, 'approveQuote', 'vendor-a', details, revision);
+  const vendor = revised.vendors[0]!;
+  assert.equal(vendor.quotes.length, 2);
+  assert.equal(vendor.quotes[0]?.attachmentRef?.attachmentId, oldId);
+  for (const archived of [false, true]) {
+    const input = { ...revised, vendors: [{ ...vendor, archived, draftQuote: { ...previous, id: 'draft-shared', attachmentRef: attachment(oldId) } }] };
+    const output = apply(input, 'removeQuoteAttachment', 'vendor-a', previous.id, oldId);
+    assert.equal(output.vendors[0]?.quotes[0]?.attachmentRef, undefined);
+    assert.equal(output.vendors[0]?.quotes[1]?.attachmentRef?.attachmentId, currentId);
+    assert.equal(output.vendors[0]?.draftQuote?.attachmentRef, undefined);
+    assert.equal(output.vendors[0]?.archived, archived);
+    assert.deepEqual(calculateWorkspaceFinancials(output), calculateWorkspaceFinancials(input));
+    assert.deepEqual(output.payments, input.payments);
+  }
 });
