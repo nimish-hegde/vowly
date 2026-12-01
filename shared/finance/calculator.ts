@@ -422,7 +422,7 @@ function legacyGuestRule(
     if (base.pricingType !== 'flat') return [];
     const statedCap = `${base.label} ${base.sourceExcerpt}`.match(INCLUDED_GUESTS_PATTERN)?.[1];
     const packageCap = isPackageBase(base) ? selectedPackage?.includedGuests ?? selectedPackage?.minGuests : undefined;
-    const cap = packageCap ?? (statedCap ? Number(statedCap.replaceAll(',', '')) : undefined);
+    const cap = base.guestThreshold ?? packageCap ?? (statedCap ? Number(statedCap.replaceAll(',', '')) : undefined);
     return cap === undefined ? [] : [{ item: base, cap }];
   });
   const service = guestServiceName(item.label);
@@ -668,12 +668,11 @@ function calculateLineItem(
   switch (item.pricingType) {
     case 'flat': {
       const units = item.quantity ?? 1;
-      const hasCap = hasGuestPricingFacts(item) && cap !== undefined;
-      if (hasCap && (!validGuestCount(cap) || cap === 0 || (item.minGuests ?? 0) > cap)) {
+      if (cap !== undefined && (!validGuestCount(cap) || cap === 0 || (item.minGuests ?? 0) > cap)) {
         return { total: null, pricingRuleError: true, note: 'Invalid included guest threshold' };
       }
       return { total: workspace ? total(units) : item.amount, units,
-        ...(hasCap && uncovered ? { pricingRuleError: true, note: coverageNote } : {}) };
+        ...(uncovered ? { pricingRuleError: true, note: coverageNote } : {}) };
     }
     case 'per_person': {
       const floor = item.minGuests ??

@@ -2046,6 +2046,38 @@ test('optional imported tiers preserve caps independently of minimums and block 
   assert.equal(invalid.isEstimateComplete, false);
 });
 
+test('a manually entered flat-service cap requires coverage even without a pricing group', () => {
+  const quote: Quote = {
+    ...createManualQuoteDraft({ sourceType: 'pasted_message', sourceChannel: 'Test', sourceText: 'Hall for 150 guests' }),
+    currency: 'CAD', currencySource: 'user_confirmed', taxHandling: 'included',
+    lineItems: [],
+  };
+  const hall: Quote['lineItems'][number] = {
+    id: 'hall', label: 'Hall', pricingModel: 'flat', unitPrice: 8250, guestThreshold: 150,
+  };
+  const overage: Quote['addOns'][number] = {
+    id: 'hall-overage', label: 'Hall extra guests', description: '', pricingModel: 'per_extra_guest',
+    pricePreTax: 55, guestThreshold: 150, selected: true,
+  };
+  for (const [guests, cap, addOn, subtotal, blocked] of [
+    [175, 150, undefined, 8250, true],
+    [150, 150, undefined, 8250, false],
+    [undefined, 150, undefined, 8250, true],
+    [175, 0, undefined, 0, true],
+    [175, 150, { ...overage, selected: false }, 8250, true],
+    [175, 150, { ...overage, guestThreshold: 160 }, 8250, true],
+    [175, 150, overage, 9625, false],
+  ] as const) {
+    const result = calculateQuoteFinancials({
+      ...quote, lineItems: [{ ...hall, guestThreshold: cap }], addOns: addOn ? [addOn] : [],
+    }, [], [], guests);
+    assert.equal(result.preTaxTotal, subtotal);
+    assert.equal(result.unresolvedPricingRuleCount > 0, blocked);
+    assert.equal(result.canApprove, !blocked);
+    assert.equal(result.isEstimateComplete, !blocked);
+  }
+});
+
 test('guest tiers classify selected services, surcharges and restatements consistently', () => {
   type Line = Quote['lineItems'][number];
   type AddOn = Quote['addOns'][number];
