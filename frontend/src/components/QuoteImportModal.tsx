@@ -153,6 +153,61 @@ function newRevisionDraft(vendor: Vendor | undefined, mode: 'partial' | 'manual'
   return approved?.approvalState === 'approved' ? { baselineQuoteId: approved.id, mode } : undefined;
 }
 
+type GuestPricingFields = Pick<QuoteLineItem, 'guestPricingGroup' | 'extraGuestTreatment' | 'guestThreshold'>;
+
+function GuestTierFields({ item, onChange }: {
+  item: GuestPricingFields & { pricingModel?: LineItemPricingModel };
+  onChange: (patch: GuestPricingFields) => void;
+}) {
+  const extra = item.pricingModel === 'per_extra_guest';
+  if (!extra && item.pricingModel !== 'per_person' && item.pricingModel !== 'flat' && item.guestPricingGroup === undefined &&
+      item.extraGuestTreatment === undefined) return null;
+  const inputClass = 'rounded border border-[#E5DED2] bg-white px-2 py-1 text-xs';
+  return (
+    <details className="text-xs" open={extra || item.guestThreshold !== undefined || Boolean(item.extraGuestTreatment)}>
+      <summary className="cursor-pointer">Guest-tier pricing</summary>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <label className="flex items-center gap-1">
+          Pricing group
+          <input className={inputClass} maxLength={60} value={item.guestPricingGroup ?? ''} placeholder="e.g. dinner"
+            onChange={(event) => {
+              const group = event.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '').replace(/^[-_]+/, '');
+              onChange({
+                guestPricingGroup: group || undefined,
+                ...(!extra ? { extraGuestTreatment: !group && item.guestThreshold !== undefined ? 'unresolved' : undefined } : {}),
+              });
+            }} />
+        </label>
+        {extra && (
+          <label className="flex items-center gap-1">
+            Extra guests
+            <select className={inputClass} value={item.extraGuestTreatment ?? ''} onChange={(event) =>
+              onChange({ extraGuestTreatment: event.target.value as GuestPricingFields['extraGuestTreatment'] })}>
+              {!item.extraGuestTreatment && <option value="" disabled>Choose how to charge</option>}
+              <option value="unresolved">Needs clarification</option>
+              <option value="replacement">Replace base rate</option>
+              <option value="additive">Add to base price</option>
+              <option value="restatement">Already included in base rate</option>
+            </select>
+          </label>
+        )}
+        {(extra || item.pricingModel === 'per_person' || item.pricingModel === 'flat') && (
+          <label className="flex items-center gap-1">
+            {extra ? 'Guests above' : 'Up to guests'}
+            <input className={`w-20 ${inputClass}`} type="number" min={extra ? 0 : 1} step={1}
+              value={!extra && item.guestThreshold === 0 ? '' : item.guestThreshold ?? ''}
+              onChange={(event) => {
+                const value = event.target.valueAsNumber;
+                onChange({ guestThreshold: Number.isSafeInteger(value) && value >= 0 ? value
+                  : extra ? undefined : item.guestThreshold === undefined ? undefined : 0 });
+              }} />
+          </label>
+        )}
+      </div>
+    </details>
+  );
+}
+
 export function QuoteImportModal({
   isOpen,
   onClose,
@@ -2866,29 +2921,9 @@ export function QuoteImportModal({
                                   />
                                 </label>
                               )}
-                              {item.pricingModel === 'per_extra_guest' && (
-                                <label className="inline-flex items-center gap-1.5">
-                                  <span>Guests above:</span>
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    value={item.guestThreshold ?? ''}
-                                    placeholder="e.g. 150"
-                                    onChange={(e) => {
-                                      const val = parseInt(e.target.value, 10);
-                                      updateQuote((q) => ({
-                                        ...q,
-                                        lineItems: q.lineItems.map((li) =>
-                                          li.id === item.id
-                                            ? { ...li, guestThreshold: Number.isNaN(val) ? 0 : val }
-                                            : li
-                                        ),
-                                      }));
-                                    }}
-                                    className="w-20 rounded border border-[#E5DED2] bg-white px-2 py-1 font-num text-xs text-[#22201D]"
-                                  />
-                                </label>
-                              )}
+                              <GuestTierFields item={item} onChange={(patch) => updateQuote((q) => ({
+                                ...q, lineItems: q.lineItems.map((line) => line.id === item.id ? { ...line, ...patch } : line),
+                              }))} />
                               {item.pricingModel === 'hourly' && (
                                 <div className="flex flex-wrap items-center gap-3">
                                   <label className="inline-flex items-center gap-1.5">
@@ -3007,8 +3042,8 @@ export function QuoteImportModal({
                             })?.selected ?? addon.selected)
                           : addon.selected;
                       return (
+                      <div key={addon.id}>
                       <label
-                        key={addon.id}
                         className="flex items-start justify-between gap-3 rounded-lg border border-[#F0EAE0] p-2.5 cursor-pointer hover:bg-[#FAF8F4]"
                       >
                         <div className="flex items-start gap-2">
@@ -3040,6 +3075,10 @@ export function QuoteImportModal({
                           +{formatShortCad(addon.impactWithTax)}
                         </span>
                       </label>
+                      {rawAddOn && <GuestTierFields item={rawAddOn} onChange={(patch) => updateQuote((q) => ({
+                        ...q, addOns: q.addOns.map((a) => a.id === addon.id ? { ...a, ...patch } : a),
+                      }))} />}
+                      </div>
                       );
                     })}
                   </div>

@@ -1,3 +1,5 @@
+import type { GuestPricingFacts } from '../shared/finance/calculator.ts';
+
 export type VendorCategory =
   | 'venue'
   | 'photographer'
@@ -52,14 +54,14 @@ export interface PriceOption {
   sourceExcerpt: string;
 }
 
-export interface LineItem {
+export interface LineItem extends GuestPricingFacts {
   label: string;
   pricingType: PricingType;
   /** Numeric price in the quote's currency, percentage value for 'percentage', or null when included or unknown/TBD. */
   amount: number | null;
   /** Minimum guest count that applies to this item (e.g., 150-person minimum). */
   minGuests?: number;
-  /** Guest threshold above which per_extra_guest pricing applies (e.g., 150 for "$55/extra guest above 150"). */
+  /** Base cap or included guest count, and the starting threshold for extra-guest charges. */
   guestThreshold?: number;
   /** Optional package ID if this line item applies only when a specific package option is selected. */
   packageId?: string;

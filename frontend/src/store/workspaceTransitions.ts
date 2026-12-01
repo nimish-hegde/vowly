@@ -18,6 +18,24 @@ import { buildQuoteRevisionPreview, hasCompetingSelectedVendor } from '../engine
 
 export { hasCompetingSelectedVendor } from '../engine/revisionPreview.ts';
 
+export function applyToggleVendorAddOn(ws: WeddingWorkspace, vendorId: string, quoteId: string, addOnId: string) {
+  const vendor = ws.vendors.find((item) => item.id === vendorId);
+  if (!vendor || vendor.archived) return { workspace: ws, blockingReason: 'Restore this vendor before making changes.' };
+  const quote = getVendorActiveQuote(vendor);
+  if (quote?.id !== quoteId || quote.approvalState !== 'approved') {
+    return { workspace: ws, blockingReason: 'Select add-ons on the active approved quote.' };
+  }
+  if (!quote.addOns.some((item) => item.id === addOnId)) return { workspace: ws, blockingReason: 'Add-on not found.' };
+  const updated = { ...quote, addOns: quote.addOns.map((item) => item.id === addOnId ? { ...item, selected: !item.selected } : item) };
+  if (calculateQuoteFinancials(updated, ws.events, vendor.eventIds).unresolvedPricingRuleCount > 0) {
+    return { workspace: ws, blockingReason: 'Review and approve the guest-tier pricing before changing these add-ons.' };
+  }
+  return {
+    workspace: { ...ws, vendors: ws.vendors.map((item) => item === vendor
+      ? { ...vendor, quotes: vendor.quotes.map((candidate) => candidate.id === quoteId ? updated : candidate) } : item) },
+  };
+}
+
 export function getVendorArchiveBlockReason(ws: WeddingWorkspace, vendor: Vendor): string | undefined {
   if (vendor.status === 'Booked' || vendor.bookedContractTotal != null || vendor.bookedDate ||
       ws.payments.some((payment) => payment.vendorId === vendor.id)) {

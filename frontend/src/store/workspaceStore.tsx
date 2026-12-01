@@ -10,6 +10,7 @@ import {
   applyConfirmBooking,
   applySaveDraftQuote,
   applySetVendorArchived,
+  applyToggleVendorAddOn,
   getActivePlanningTasks,
 } from './workspaceTransitions';
 import {
@@ -511,24 +512,12 @@ export function WorkspaceProvider({ children, pilot }: { children: React.ReactNo
   };
 
   const toggleVendorAddOn = (vendorId: string, quoteId: string, addOnId: string) => {
-    mutateActive((ws) => ({
-      ...ws,
-      vendors: ws.vendors.map((v) => {
-        if (v.id !== vendorId || v.archived) return v;
-        return {
-          ...v,
-          quotes: v.quotes.map((q) => {
-            if (q.id !== quoteId) return q;
-            return {
-              ...q,
-              addOns: q.addOns.map((a) =>
-                a.id === addOnId ? { ...a, selected: !a.selected } : a
-              ),
-            };
-          }),
-        };
-      }),
-    }));
+    const result = applyToggleVendorAddOn(activeWorkspace, vendorId, quoteId, addOnId);
+    if (result.blockingReason) {
+      pushToast(result.blockingReason, 'amber');
+      return;
+    }
+    mutateActive((ws) => applyToggleVendorAddOn(ws, vendorId, quoteId, addOnId).workspace);
   };
 
   const saveDraftQuote = (

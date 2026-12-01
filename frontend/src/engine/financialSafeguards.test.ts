@@ -2010,3 +2010,202 @@ test('optional hourly add-ons retain billable units alongside unrequested overti
   const explicitUnits = { ...selected, addOns: selected.addOns.map((item) => ({ ...item, quantity: 2 })) };
   assert.equal(calculateQuoteFinancials(explicitUnits, [], [], undefined, 8).preTaxTotal, 1500);
 });
+
+test('optional imported tiers preserve caps independently of minimums and block mismatches when selected', () => {
+  const { quote } = mapBackendExtractionToFrontendResult({
+    session: {
+      id: 'optional-tiers',
+      draftQuote: {
+        vendorName: 'Synthetic Caterer', category: 'catering', events: [], quoteKind: 'initial',
+        currency: 'CAD', taxStatus: 'included', gratuityStatus: 'included', openQuestions: [],
+        lineItems: [
+          { label: 'Optional dinner', pricingType: 'per_person', amount: 75, minGuests: 50,
+            guestThreshold: 120, guestPricingGroup: 'dinner', chargeType: 'optional', sourceExcerpt: '$75/person up to 120' },
+          { label: 'Optional dinner extra guest', pricingType: 'per_extra_guest', amount: 85,
+            guestThreshold: 120, guestPricingGroup: 'dinner', extraGuestTreatment: 'replacement',
+            chargeType: 'optional', sourceExcerpt: '$85/person above 120' },
+        ],
+      },
+    },
+  }, { sourceType: 'pasted_message', sourceChannel: 'Regression fixture', rawText: '' });
+  assert.deepEqual(quote.addOns.map((item) => item.guestThreshold), [120, 120]);
+  assert.deepEqual(quote.addOns.map((item) => item.guestPricingGroup), ['dinner', 'dinner']);
+  assert.equal(quote.addOns[1]?.extraGuestTreatment, 'replacement');
+  assert.equal(calculateQuoteFinancials(quote, [], [], 150).preTaxTotal, 0);
+  const selected = { ...quote, addOns: quote.addOns.map((item) => ({ ...item, selected: true })) };
+  for (const [guests, subtotal] of [[30, 3750], [120, 9000], [150, 11550]]) {
+    const result = calculateQuoteFinancials(selected, [], [], guests);
+    assert.equal(result.preTaxTotal, subtotal);
+    assert.ok(!result.blockingReasons.some((reason) => /guest-tier pricing/i.test(reason)));
+  }
+  const mismatched = { ...selected, addOns: selected.addOns.map((item) =>
+    item.pricingModel === 'per_extra_guest' ? { ...item, guestThreshold: 100 } : item) };
+  const invalid = calculateQuoteFinancials(mismatched, [], [], 150);
+  assert.ok(invalid.blockingReasons.some((reason) => /guest-tier pricing/i.test(reason)));
+  assert.equal(invalid.canApprove, false);
+  assert.equal(invalid.isEstimateComplete, false);
+});
+
+test('a manually entered flat-service cap requires coverage even without a pricing group', () => {
+  const quote: Quote = {
+    ...createManualQuoteDraft({ sourceType: 'pasted_message', sourceChannel: 'Test', sourceText: 'Hall for 150 guests' }),
+    currency: 'CAD', currencySource: 'user_confirmed', taxHandling: 'included',
+    lineItems: [],
+  };
+  const hall: Quote['lineItems'][number] = {
+    id: 'hall', label: 'Hall', pricingModel: 'flat', unitPrice: 8250, guestThreshold: 150,
+  };
+  const overage: Quote['addOns'][number] = {
+    id: 'hall-overage', label: 'Hall extra guests', description: '', pricingModel: 'per_extra_guest',
+    pricePreTax: 55, guestThreshold: 150, selected: true,
+  };
+  for (const [guests, cap, addOn, subtotal, blocked] of [
+    [175, 150, undefined, 8250, true],
+    [150, 150, undefined, 8250, false],
+    [undefined, 150, undefined, 8250, true],
+    [175, 0, undefined, 0, true],
+    [175, 150, { ...overage, selected: false }, 8250, true],
+    [175, 150, { ...overage, guestThreshold: 160 }, 8250, true],
+    [175, 150, overage, 9625, false],
+  ] as const) {
+    const result = calculateQuoteFinancials({
+      ...quote, lineItems: [{ ...hall, guestThreshold: cap }], addOns: addOn ? [addOn] : [],
+    }, [], [], guests);
+    assert.equal(result.preTaxTotal, subtotal);
+    assert.equal(result.unresolvedPricingRuleCount > 0, blocked);
+    assert.equal(result.canApprove, !blocked);
+    assert.equal(result.isEstimateComplete, !blocked);
+  }
+});
+
+test('guest tiers classify selected services, surcharges and restatements consistently', () => {
+  type Line = Quote['lineItems'][number];
+  type AddOn = Quote['addOns'][number];
+  const quote = createManualQuoteDraft({ sourceType: 'pasted_message', sourceChannel: 'Test', sourceText: '' });
+  const dinner: Line = { id: 'dinner', label: 'Dinner', pricingModel: 'per_person', unitPrice: 75, guestThreshold: 120 };
+  const dinnerExtra: Line = {
+    id: 'dinner-extra', label: 'Dinner extra guest', pricingModel: 'per_extra_guest', unitPrice: 85, guestThreshold: 120,
+  };
+  const drinks = { ...dinner, id: 'drinks', label: 'Drinks', unitPrice: 20, guestThreshold: 100 };
+  const drinksExtra = { ...dinnerExtra, id: 'drinks-extra', label: 'Drinks extra guest', unitPrice: 25, guestThreshold: 100 };
+  const surcharge = { ...dinnerExtra, id: 'surcharge', label: 'Independent guest surcharge', unitPrice: 10, guestThreshold: 100 };
+  const uncappedDinner = { ...dinner, guestThreshold: undefined };
+  const restatement = { ...dinnerExtra, unitPrice: 75 };
+  const asAddOn = ({ id, label, pricingModel, unitPrice, guestThreshold }: Line, selected = true): AddOn =>
+    ({ id, label, pricingModel, pricePreTax: unitPrice, guestThreshold, description: '', selected });
+  const caseTable: Array<[string, number, Line[], AddOn[], number, boolean?]> = [
+    ['below a replacement threshold', 80, [dinner], [asAddOn(dinnerExtra)], 6000],
+    ['at a replacement threshold', 120, [dinnerExtra], [asAddOn(dinner)], 9000],
+    ['above a replacement threshold', 150, [dinner], [asAddOn(dinnerExtra)], 11550],
+    ['mismatched optional replacement', 150, [dinner], [asAddOn({ ...dinnerExtra, guestThreshold: 150 })], 9000, true],
+    ['mismatched mandatory replacement', 150, [{ ...dinnerExtra, guestThreshold: 150 }], [asAddOn(dinner)], 9000, true],
+    ['declined cap has no effect', 150, [], [asAddOn({ ...surcharge, label: 'Guest fee' }), asAddOn(dinner, false)], 500],
+    ['same-rate capped replacement still bills', 150, [dinner], [asAddOn(restatement)], 11250],
+    ['two services use independent thresholds', 150, [drinksExtra, dinner, dinnerExtra, drinks], [], 14800],
+    ['a named extension cannot use another service cap', 150, [dinner, drinks, drinksExtra, { ...dinnerExtra, guestThreshold: 100 }], [], 12250, true],
+    ['a generic extension with two plausible services blocks', 150, [dinner, { ...drinks, guestThreshold: 120 }, { ...dinnerExtra, label: 'Extra guests' }], [], 11400, true],
+    ['independent surcharge is additive', 150, [dinner, dinnerExtra, surcharge], [], 12050],
+    ['same-rate restatement ignores the unrelated drinks cap', 150,
+      [uncappedDinner, restatement, { ...drinks, guestThreshold: 120 }, { ...drinksExtra, guestThreshold: 120 }], [], 14400],
+    ['selected restatement uses the same deduplication rule', 150, [uncappedDinner, drinks, drinksExtra], [asAddOn(restatement)], 14500],
+    ['same-rate explicit surcharge still bills', 150, [uncappedDinner], [asAddOn({ ...restatement, label: 'Dinner guest surcharge' })], 13500],
+    ['a cleared cap remains invalid', 150, [{ ...dinner, guestThreshold: 0 }, dinnerExtra], [], 0, true],
+    ['an optional extension with no threshold remains unresolved', 150, [], [asAddOn({ ...surcharge, guestThreshold: undefined })], 0, true],
+  ];
+  for (const [name, guests, lineItems, addOns, subtotal, blocked = false] of caseTable) {
+    const result = calculateQuoteFinancials({ ...quote, lineItems, addOns }, [], [], guests);
+    assert.equal(result.preTaxTotal, subtotal, name);
+    assert.equal(result.blockingReasons.some((reason) => /guest-tier pricing/i.test(reason)), blocked, name);
+    if (blocked) assert.equal(result.canApprove, false, name);
+  }
+});
+
+test('Harbourview Catering tiered per-person parity, additive surcharges, per_person add-ons, and approval blockers', () => {
+  const { quote: tieredQuote } = mapBackendExtractionToFrontendResult(
+    {
+      session: {
+        id: 's-harbourview-tiered',
+        draftQuote: {
+          vendorName: 'Harbourview Catering',
+          category: 'catering',
+          events: ['Reception'],
+          quoteKind: 'initial',
+          currency: 'CAD',
+          taxStatus: 'included',
+          gratuityStatus: 'included',
+          lineItems: [
+            {
+              label: 'Buffet package (up to 120 guests)',
+              pricingType: 'per_person',
+              amount: 75,
+              guestThreshold: 120,
+              chargeType: 'mandatory',
+              sourceExcerpt: '$75/person for up to 120 guests',
+            },
+            {
+              label: 'Extra guest fee above 120',
+              pricingType: 'per_extra_guest',
+              amount: 85,
+              guestThreshold: 120,
+              chargeType: 'mandatory',
+              sourceExcerpt: '$85/person for each extra guest',
+            },
+            {
+              label: 'Late-night dessert station',
+              pricingType: 'per_person',
+              amount: 10,
+              minGuests: 50,
+              chargeType: 'optional',
+              optionalAddon: true,
+              sourceExcerpt: 'Optional late-night dessert station: $10/person (min 50 guests)',
+            },
+          ],
+          openQuestions: [],
+        },
+        sourceWarnings: [],
+      },
+    },
+    { sourceType: 'pasted_message', sourceChannel: 'Regression fixture', rawText: '', guestCount: 150 },
+  );
+
+  assert.equal(calculateQuoteFinancials(tieredQuote, [], [], 100).preTaxTotal, 7500);
+  assert.equal(calculateQuoteFinancials(tieredQuote, [], [], 120).preTaxTotal, 9000);
+  assert.equal(calculateQuoteFinancials(tieredQuote, [], [], 150).preTaxTotal, 11550);
+  assert.equal(calculateQuoteFinancials(tieredQuote, [], [], 200).preTaxTotal, 15800);
+
+  // Optional per_person add-on with minGuests must NOT be capped at minGuests (50) when guestCount is 150
+  const withAddOn = { ...tieredQuote, addOns: tieredQuote.addOns.map((a) => ({ ...a, selected: true })) };
+  assert.equal(calculateQuoteFinancials(withAddOn, [], [], 150).preTaxTotal, 11550 + 1500);
+
+  // Ambiguous / mismatched tier threshold blocks approval in calculateQuoteFinancials & applyApproveQuote
+  const mismatched = {
+    ...tieredQuote,
+    lineItems: tieredQuote.lineItems.map((li) =>
+      li.pricingModel === 'per_extra_guest' ? { ...li, guestThreshold: 150 } : li
+    ),
+  };
+  const mismatchedCalc = calculateQuoteFinancials(mismatched, [], [], 150);
+  assert.ok(mismatchedCalc.blockingReasons.some((r) => /guest-tier pricing/i.test(r)));
+
+  const ws = createDemoWorkspace();
+  const approval = applyApproveQuote(
+    ws,
+    null,
+    {
+      name: 'Harbourview Catering',
+      category: 'catering',
+      eventIds: [ws.events[0]!.id],
+      location: 'Montréal',
+      contactName: '',
+      contactEmail: '',
+      contactPhone: '',
+      status: 'Quoted',
+      isPreferred: false,
+      notes: '',
+    },
+    mismatched,
+    'ven-harbourview-ambiguous',
+  );
+  assert.equal(approval.approved, false);
+  assert.ok(approval.blockingReasons.some((r) => /guest-tier pricing/i.test(r)));
+});

@@ -691,11 +691,12 @@ function reviseCosts(
 
     const incomingLine = incomingRow?.type === 'line' ? incomingRow.item : undefined;
     let nextItem = cost.item;
-    if (incomingLine?.minGuests === undefined && oldMin !== undefined && newMin !== undefined && oldMin !== newMin && nextItem.minGuests === oldMin) {
+    const legacyGuestPricing = !nextItem.guestPricingGroup && !nextItem.extraGuestTreatment;
+    if (legacyGuestPricing && incomingLine?.minGuests === undefined && oldMin !== undefined && newMin !== undefined && oldMin !== newMin && nextItem.minGuests === oldMin) {
       nextItem = { ...nextItem, minGuests: newMin };
     }
     if (
-      nextItem.pricingModel === 'per_extra_guest' &&
+      legacyGuestPricing && nextItem.pricingModel === 'per_extra_guest' &&
       incomingLine?.guestThreshold === undefined &&
       oldThreshold !== undefined &&
       newThreshold !== undefined &&

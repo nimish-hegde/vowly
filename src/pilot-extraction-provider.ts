@@ -142,7 +142,9 @@ export function createPilotExtractionProvider(
         if (candidate?.finishReason !== 'STOP') return { quote: null, actualMicros: charge };
         const output = candidate.content?.parts?.filter((part) => !part.thought).map((part) => part.text ?? '').join('');
         if (!output) return { quote: null, actualMicros: charge };
-        const validation = validateExtractedQuote(normalizeProviderResponse(JSON.parse(output)), text, { hasAttachments: Boolean(attachment) });
+        const validation = validateExtractedQuote(normalizeProviderResponse(JSON.parse(output)), text, {
+          hasAttachments: Boolean(attachment), requireGuestPricing: true,
+        });
         return { quote: validation.quote ?? null, sourceWarnings: validation.sourceErrors, actualMicros: charge };
       } catch {
         // Never relay provider errors, request text, or credentials. An ambiguous

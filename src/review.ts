@@ -3,6 +3,7 @@ import {
   normalizeConflictingOptions,
   type QuoteCalculation,
 } from './calculator.ts';
+import { GUEST_PRICING_GROUP_PATTERN } from '../shared/finance/calculator.ts';
 import type { TelemetryTracker } from './telemetry.ts';
 import type {
   ChargeRequirement,
@@ -89,9 +90,27 @@ export interface LineItemPatch {
   pricingType?: PricingType;
   amount?: number | null;
   minGuests?: number;
+  guestThreshold?: LineItem['guestThreshold'];
+  guestPricingGroup?: LineItem['guestPricingGroup'];
+  extraGuestTreatment?: LineItem['extraGuestTreatment'];
   ratioGuests?: number;
   chargeType?: ChargeRequirement;
   optionalAddon?: boolean;
+}
+
+function hasCompleteCappedBase(item: LineItem): boolean {
+  return (item.pricingType === 'flat' || item.pricingType === 'per_person') &&
+    typeof item.guestPricingGroup === 'string' && GUEST_PRICING_GROUP_PATTERN.test(item.guestPricingGroup) &&
+    typeof item.guestThreshold === 'number' && Number.isSafeInteger(item.guestThreshold) &&
+    item.guestThreshold > 0 && (item.minGuests ?? 0) <= item.guestThreshold &&
+    typeof item.amount === 'number' && Number.isFinite(item.amount) && item.amount >= 0;
+}
+
+function clearObsoleteBaseTreatment(session: QuoteReviewSession, item: LineItem) {
+  if (item.extraGuestTreatment === 'unresolved' && hasCompleteCappedBase(item)) {
+    delete item.extraGuestTreatment;
+    session.correctionsByField.extraGuestTreatment = (session.correctionsByField.extraGuestTreatment ?? 0) + 1;
+  }
 }
 
 export function correctLineItem(
@@ -106,12 +125,16 @@ export function correctLineItem(
   if (!item) {
     throw new Error(`Line item index ${index} out of range.`);
   }
+  const hadCompleteBase = hasCompleteCappedBase(item);
 
   const fields: Array<keyof LineItemPatch> = [
     'label',
     'pricingType',
     'amount',
     'minGuests',
+    'guestThreshold',
+    'guestPricingGroup',
+    'extraGuestTreatment',
     'ratioGuests',
     'chargeType',
     'optionalAddon',
@@ -122,6 +145,9 @@ export function correctLineItem(
       (item as unknown as Record<string, unknown>)[field] = patch[field];
       session.correctionsByField[field] = (session.correctionsByField[field] ?? 0) + 1;
     }
+  }
+  if (patch.extraGuestTreatment === undefined && (patch.guestPricingGroup !== undefined || !hadCompleteBase)) {
+    clearObsoleteBaseTreatment(session, item);
   }
 
   // Keep optionalAddon and chargeType consistent when toggled from the UI
@@ -164,10 +190,12 @@ export function resolvePriceConflict(
   }
 
   const prevAmount = item.amount;
+  const hadCompleteBase = hasCompleteCappedBase(item);
   item.amount = chosen.amount;
   item.pricingType = chosen.pricingType;
   item.sourceExcerpt = chosen.sourceExcerpt;
   delete item.conflictingOptions;
+  if (!hadCompleteBase) clearObsoleteBaseTreatment(session, item);
 
   session.correctionsByField.priceConflict = (session.correctionsByField.priceConflict ?? 0) + 1;
   if (prevAmount !== chosen.amount) {
@@ -289,6 +317,9 @@ export function getApprovalBlockers(session: QuoteReviewSession): string[] {
     blockers.push(
       `Resolve mandatory TBD costs (${session.calculation.unknownItems.join(', ')}) before adding this quote to the budget.`,
     );
+  }
+  if (session.calculation.unresolvedPricingRuleCount > 0) {
+    blockers.push('Resolve the guest-tier pricing before adding this quote to the budget.');
   }
   if (session.calculation.gratuityUnresolved) {
     blockers.push(

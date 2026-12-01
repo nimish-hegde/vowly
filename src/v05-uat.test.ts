@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { calculateQuote } from '../shared/finance/calculator.ts';
 import test from 'node:test';
 import { calculateQuoteTotal, resolveRelativeDeadlineDate } from './calculator.ts';
 import { extractQuote, normalizeProviderResponse, validateAttachments } from './extractor.ts';
@@ -683,4 +684,296 @@ test('Codex parity: whole-subtotal gratuity includes mandatory percentage fees a
   assert.equal(pkgCalc.gratuityUnresolved, true);
   assert.equal(pkgCalc.gratuityAmount, null);
   assert.equal(pkgCalc.isEstimateComplete, false);
+});
+
+test('Harbourview Catering tiered replacement pricing, additive surcharges, same-rate tiers, and ambiguous blockers', () => {
+  const baseQuote: ExtractedQuote = {
+    vendorName: 'Harbourview Catering',
+    category: 'catering',
+    events: ['Reception'],
+    quoteKind: 'initial',
+    currency: 'CAD',
+    taxStatus: 'included',
+    gratuityStatus: 'included',
+    lineItems: [
+      {
+        label: 'Buffet package (up to 120 guests)',
+        pricingType: 'per_person',
+        amount: 75,
+        guestThreshold: 120,
+        chargeType: 'mandatory',
+        sourceExcerpt: '$75/person for up to 120 guests',
+      },
+      {
+        label: 'Extra guest fee above 120',
+        pricingType: 'per_extra_guest',
+        amount: 85,
+        guestThreshold: 120,
+        chargeType: 'mandatory',
+        sourceExcerpt: '$85/person for each extra guest',
+      },
+    ],
+    openQuestions: [],
+  };
+
+  assert.equal(calculateQuoteTotal(baseQuote, { guestCount: 100 }).knownSubtotal, 7500);
+  assert.equal(calculateQuoteTotal(baseQuote, { guestCount: 120 }).knownSubtotal, 9000);
+  assert.equal(calculateQuoteTotal(baseQuote, { guestCount: 150 }).knownSubtotal, 11550);
+  assert.equal(calculateQuoteTotal(baseQuote, { guestCount: 200 }).knownSubtotal, 15800);
+
+  // Legitimate minimum guest floor preserved alongside tier cap
+  const withMin: ExtractedQuote = {
+    ...baseQuote,
+    lineItems: [
+      { ...baseQuote.lineItems[0]!, minGuests: 100 },
+      baseQuote.lineItems[1]!,
+    ],
+  };
+  assert.equal(calculateQuoteTotal(withMin, { guestCount: 80 }).knownSubtotal, 7500);
+  assert.equal(calculateQuoteTotal(withMin, { guestCount: 150 }).knownSubtotal, 11550);
+
+  // Additive surcharge: uncapped base per_person + $10/extra guest above 120
+  const additive: ExtractedQuote = {
+    ...baseQuote,
+    lineItems: [
+      {
+        label: 'Buffet package',
+        pricingType: 'per_person',
+        amount: 75,
+        chargeType: 'mandatory',
+        sourceExcerpt: '$75/person for all guests',
+      },
+      {
+        label: 'Late-addition surcharge above 120',
+        pricingType: 'per_extra_guest',
+        amount: 10,
+        guestThreshold: 120,
+        chargeType: 'mandatory',
+        sourceExcerpt: '$10/extra guest above 120',
+      },
+    ],
+  };
+  assert.equal(calculateQuoteTotal(additive, { guestCount: 100 }).knownSubtotal, 7500);
+  assert.equal(calculateQuoteTotal(additive, { guestCount: 150 }).knownSubtotal, 11550);
+  assert.equal(calculateQuoteTotal(additive, { guestCount: 200 }).knownSubtotal, 15800);
+
+  // Same-rate tiers: both uncapped+deduped and capped+non-deduped yield $11,250 at 150 guests
+  const sameRateUncapped: ExtractedQuote = {
+    ...baseQuote,
+    lineItems: [
+      { ...additive.lineItems[0]! },
+      { ...baseQuote.lineItems[1]!, amount: 75 },
+    ],
+  };
+  const sameRateCapped: ExtractedQuote = {
+    ...baseQuote,
+    lineItems: [
+      { ...baseQuote.lineItems[0]! },
+      { ...baseQuote.lineItems[1]!, amount: 75 },
+    ],
+  };
+  assert.equal(calculateQuoteTotal(sameRateUncapped, { guestCount: 150 }).knownSubtotal, 11250);
+  assert.equal(calculateQuoteTotal(sameRateCapped, { guestCount: 150 }).knownSubtotal, 11250);
+
+  // Ambiguous / unresolvable tier rules block approval
+  const missingThreshold: ExtractedQuote = {
+    ...baseQuote,
+    lineItems: [
+      additive.lineItems[0]!,
+      { ...baseQuote.lineItems[1]!, guestThreshold: undefined },
+    ],
+  };
+  const mismatchedThresholds: ExtractedQuote = {
+    ...baseQuote,
+    lineItems: [
+      baseQuote.lineItems[0]!,
+      { ...baseQuote.lineItems[1]!, guestThreshold: 150 },
+    ],
+  };
+  const contradictoryMinAndCap: ExtractedQuote = {
+    ...baseQuote,
+    lineItems: [
+      { ...baseQuote.lineItems[0]!, minGuests: 150, guestThreshold: 120 },
+      baseQuote.lineItems[1]!,
+    ],
+  };
+
+  for (const invalidQuote of [missingThreshold, mismatchedThresholds, contradictoryMinAndCap]) {
+    const res = calculateQuoteTotal(invalidQuote, { guestCount: 150 });
+    assert.ok(res.unknownItems.length > 0);
+    assert.equal(res.isEstimateComplete, false);
+    const shared = calculateQuote(invalidQuote, { guestCount: 150 });
+    assert.ok(shared.blockers.includes('pricing_rule'));
+  }
+});
+
+test('extra-guest charges find their matching base cap when services share an event', () => {
+  const quote: ExtractedQuote = {
+    vendorName: 'Synthetic Caterer', category: 'catering', events: ['Reception'],
+    quoteKind: 'initial', currency: 'CAD', taxStatus: 'included', gratuityStatus: 'included',
+    openQuestions: [],
+    lineItems: [
+      { label: 'Dinner', pricingType: 'per_person', amount: 75, guestThreshold: 120, sourceExcerpt: 'Dinner up to 120' },
+      { label: 'Dinner extra guest', pricingType: 'per_extra_guest', amount: 85, guestThreshold: 120, sourceExcerpt: 'Dinner above 120' },
+      { label: 'Drinks', pricingType: 'per_person', amount: 20, guestThreshold: 100, sourceExcerpt: 'Drinks up to 100' },
+      { label: 'Drinks extra guest', pricingType: 'per_extra_guest', amount: 25, guestThreshold: 100, sourceExcerpt: 'Drinks above 100' },
+    ],
+  };
+  for (const lineItems of [quote.lineItems, [...quote.lineItems].reverse()]) {
+    const result = calculateQuote({ ...quote, lineItems }, { guestCount: 150 });
+    assert.equal(result.knownSubtotal, 14800);
+    assert.ok(!result.blockers.includes('pricing_rule'));
+  }
+  const dinnerExtra = quote.lineItems[1]!;
+  const crossed = calculateQuote({
+    ...quote, lineItems: quote.lineItems.map((item) => item === dinnerExtra ? { ...item, guestThreshold: 100 } : item),
+  }, { guestCount: 150 });
+  assert.ok(crossed.blockers.includes('pricing_rule'));
+  const withSurcharge = calculateQuote({
+    ...quote, lineItems: [...quote.lineItems.slice(0, 2), {
+      label: 'Independent guest surcharge', pricingType: 'per_extra_guest',
+      amount: 10, guestThreshold: 100, sourceExcerpt: '$10 surcharge for each guest above 100',
+    }],
+  }, { guestCount: 150 });
+  assert.equal(withSurcharge.knownSubtotal, 12050);
+  assert.ok(!withSurcharge.blockers.includes('pricing_rule'));
+});
+
+test('structured guest pricing uses selected service relationships rather than line order or names', () => {
+  type Item = ExtractedQuote['lineItems'][number];
+  const base = (id: string, amount: number, guestThreshold?: number, minGuests?: number): Item =>
+    ({ label: id, guestPricingGroup: id, pricingType: 'per_person', amount, guestThreshold, minGuests, sourceExcerpt: 'Synthetic rate' });
+  const extra = (group: string | undefined, amount: number, guestThreshold: number | undefined,
+    extraGuestTreatment: Item['extraGuestTreatment'] = 'replacement'): Item =>
+    ({ label: 'Additional guests', guestPricingGroup: group, pricingType: 'per_extra_guest',
+      amount, guestThreshold, extraGuestTreatment, sourceExcerpt: 'Synthetic extra-guest terms' });
+  const option = (item: Item, selected = true) => ({
+    item: { ...item, id: `${item.guestPricingGroup ?? 'fee'}-${item.pricingType}` }, selected,
+  });
+  const dinner = base('dinner', 75, 120);
+  const dinnerExtra = extra('dinner', 85, 120);
+  const uncapped = base('dinner', 75);
+  const flat = { ...base('hall', 8250, 150), pricingType: 'flat' as const };
+  const drinks = base('drinks', 20, 100);
+  const drinksExtra = extra('drinks', 25, 100);
+  const additive = extra(undefined, 10, 100, 'additive');
+  const restatement = extra('dinner', 75, 120, 'restatement');
+  const scenarios: Array<[string, number, Item[], ReturnType<typeof option>[], number, boolean?]> = [
+    ['replacement below cap', 100, [dinner, dinnerExtra], [], 7500],
+    ['replacement at cap', 120, [dinner, dinnerExtra], [], 9000],
+    ['replacement above cap', 150, [dinner, dinnerExtra], [], 11550],
+    ['replacement at 200', 200, [dinner, dinnerExtra], [], 15800],
+    ['linked additive without a label keyword', 150, [uncapped, extra('dinner', 10, 120, 'additive')], [], 11550],
+    ['same-rate replacement', 150, [dinner, extra('dinner', 75, 120)], [], 11250],
+    ['same-rate additive', 150, [uncapped, extra('dinner', 75, 120, 'additive')], [], 13500],
+    ['same-rate restatement', 150, [uncapped, restatement], [], 11250],
+    ['restatement beside unrelated same cap', 150, [uncapped, restatement, base('drinks', 20, 120), extra('drinks', 25, 120)], [], 14400],
+    ['independent thresholds', 150, [dinner, drinks, drinksExtra, dinnerExtra], [], 14800],
+    ['independent additive service', 150, [dinner, dinnerExtra, additive], [], 12050],
+    ['flat overage', 175, [flat, extra('hall', 55, 150)], [], 9625],
+    ['cap with headcount within coverage', 120, [dinner], [], 9000],
+    ['uncovered guests', 150, [dinner], [], 9000, true],
+    ['declined continuation', 150, [dinner], [option(dinnerExtra, false)], 9000, true],
+    ['mismatched cap', 150, [dinner, extra('dinner', 85, 100)], [], 9000, true],
+    ['missing threshold', 150, [dinner, extra('dinner', 85, undefined)], [], 9000, true],
+    ['duplicate continuation', 150, [dinner, dinnerExtra, { ...dinnerExtra }], [], 9000, true],
+    ['duplicate bases in same group', 150, [dinner, { ...dinner }, dinnerExtra], [], 0, true],
+    ['ambiguous intent', 150, [dinner, extra('dinner', 85, 120, 'unresolved')], [], 9000, true],
+    ['mandatory base and selected optional continuation', 150, [dinner], [option(dinnerExtra)], 11550],
+    ['selected optional base and mandatory continuation', 150, [dinnerExtra], [option(dinner)], 11550],
+    ['both optional and selected', 150, [], [option(dinner), option(dinnerExtra)], 11550],
+    ['both optional and declined', 150, [], [option(dinner, false), option(dinnerExtra, false)], 0],
+    ['unrelated declined add-on', 150, [additive], [option(dinner, false)], 500],
+    ['selected replacement with no base', 150, [], [option(dinnerExtra)], 0, true],
+    ['explicit minimum', 80, [base('dinner', 75, 120, 100), dinnerExtra], [], 7500],
+    ['no inherited minimum for a structured service', 80, [dinner, dinnerExtra], [], 6000],
+    ['minimum exceeds cap', 80, [base('dinner', 75, 120, 130), dinnerExtra], [], 0, true],
+    ['cleared cap stays invalid', 150, [base('dinner', 75, 0), dinnerExtra], [], 0, true],
+    ['same cap and similar labels stay separate', 150,
+      [dinner, base('dinner-deluxe', 20, 120), dinnerExtra, extra('dinner-deluxe', 25, 120)], [], 14700],
+  ];
+  for (const [name, guestCount, lineItems, addOns, subtotal, blocked = false] of scenarios) {
+    const quote: ExtractedQuote = {
+      vendorName: 'Synthetic vendor', category: 'catering', events: [], currency: 'CAD', quoteKind: 'initial',
+      taxStatus: 'included', gratuityStatus: 'included', lineItems, openQuestions: [], venueDetails: { minGuests: 90 },
+    };
+    for (const renamed of [false, true]) {
+      const rename = (item: Item) => ({ ...item, label: 'Same display label for every service' });
+      const items = renamed ? lineItems.toReversed().map(rename) : lineItems;
+      const options = renamed ? addOns.toReversed().map(({ item, selected }) =>
+        ({ item: { ...item, ...rename(item) }, selected })) : addOns;
+      const result = calculateQuote({ ...quote, lineItems: items }, { guestCount, addOns: options });
+      assert.equal(result.knownSubtotal, subtotal, name);
+      assert.equal(result.blockers.includes('pricing_rule'), blocked, name);
+      assert.equal(result.blockers.length === 0, !blocked, name);
+      assert.equal(result.isEstimateComplete, !blocked, name);
+    }
+  }
+});
+
+test('a standalone flat package retains its included count and extra rate through extraction normalization', () => {
+  const sourceExcerpt = 'Hall: CAD 8,250 covers 150 guests, then CAD 55 per extra guest.';
+  const extracted = normalizeProviderResponse({
+    vendorName: 'Synthetic hall', category: 'venue', events: [], quoteKind: 'initial',
+    currency: 'CAD', taxStatus: 'included', gratuityStatus: 'included', lineItems: [], openQuestions: [],
+    packages: [{ id: 'hall', name: 'Hall', pricingType: 'flat', amount: 8250, includedGuests: 150,
+      extraGuestRate: 55, sourceExcerpt }],
+  });
+  const validated = validateExtractedQuote(extracted, sourceExcerpt, { requireGuestPricing: true });
+  assert.ok(validated.quote);
+  assert.equal(calculateQuote(validated.quote, { guestCount: 175 }).knownSubtotal, 9625);
+});
+
+test('legacy overage rows can extend the selected flat package without duplicate coverage', () => {
+  const hall = { id: 'hall', name: 'Hall', pricingType: 'flat', amount: 8250, includedGuests: 150,
+    sourceExcerpt: 'Hall covers 150 guests' } as const;
+  const overage = { label: 'Hall extra guests', pricingType: 'per_extra_guest', amount: 55, guestThreshold: 150,
+    sourceExcerpt: 'Hall extra guests: $55 each' } as const;
+  const quote = { currency: 'CAD', taxStatus: 'included', gratuityStatus: 'included' } as const;
+  for (const [name, item, packageOption, subtotal, blocked] of [
+    ['unscoped legacy row', overage, hall, 9625, false],
+    ['package-scoped row', { ...overage, packageId: 'hall' }, hall, 9625, false],
+    ['event-scoped row for the selected event', { ...overage, eventId: 'reception' }, hall, 9625, false],
+    ['unrelated event does not cover the package', { ...overage, eventId: 'ceremony' }, hall, 9625, true],
+    ['a mismatched threshold does not cover the package', { ...overage, guestThreshold: 160 }, hall, 8250, true],
+    ['a built-in overage plus a separate row is ambiguous', overage, { ...hall, extraGuestRate: 55 }, 8250, true],
+  ] as const) {
+    const result = calculateQuote({ ...quote, packages: [packageOption], lineItems: [item] },
+      { guestCount: 175, primaryEventId: 'reception' });
+    assert.equal(result.knownSubtotal, subtotal, name);
+    assert.equal(result.blockers.includes('pricing_rule'), blocked, name);
+    assert.equal(result.isEstimateComplete, !blocked, name);
+  }
+});
+
+test('editing one row of a legacy service cannot turn a restatement into a charge', () => {
+  type Item = ExtractedQuote['lineItems'][number];
+  const base: Item = { label: 'Dinner', pricingType: 'per_person', amount: 75, sourceExcerpt: 'Dinner $75/person' };
+  const extra: Item = { label: 'Dinner extra guests', pricingType: 'per_extra_guest', amount: 75,
+    guestThreshold: 120, sourceExcerpt: 'Dinner extra guests $75/person' };
+  const groupedBase = { ...base, guestPricingGroup: 'dinner' };
+  const groupedExtra = { ...extra, guestPricingGroup: 'dinner', extraGuestTreatment: 'restatement' as const };
+  const cappedBase = { ...groupedBase, guestThreshold: 120 };
+  const overage = { ...extra, amount: 85 };
+  const tests: Array<[string, Item, Item, number, boolean]> = [
+    ['both legacy', base, extra, 11250, false],
+    ['only the base gets a group', groupedBase, extra, 11250, false],
+    ['only the extra row gets relationship metadata', base, groupedExtra, 11250, true],
+    ['both structured', groupedBase, groupedExtra, 11250, false],
+    ['the legacy restatement can no longer be matched', { ...groupedBase, label: 'Reception' }, extra, 11250, true],
+    ['only the capped base gets a group', cappedBase, overage, 11550, false],
+    ['the legacy overage contradicts the cap', cappedBase, { ...overage, guestThreshold: 150 }, 9000, true],
+    ['an explicitly additive row remains billable', groupedBase, { ...groupedExtra, extraGuestTreatment: 'additive' }, 13500, false],
+  ];
+  for (const [name, baseRate, extraRate, subtotal, blocked] of tests) {
+    for (const asAddOn of [false, true]) {
+      const lineItems = asAddOn ? [extraRate] : [baseRate, extraRate];
+      const addOns = asAddOn ? [{ item: { ...baseRate, id: 'optional-base' }, selected: true }] : [];
+      const result = calculateQuote({ currency: 'CAD', taxStatus: 'included', gratuityStatus: 'included', lineItems },
+        { guestCount: 150, addOns });
+      assert.equal(result.knownSubtotal, subtotal, name);
+      assert.equal(result.blockers.includes('pricing_rule'), blocked, name);
+      assert.equal(result.isEstimateComplete, !blocked, name);
+    }
+  }
 });

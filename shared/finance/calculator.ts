@@ -29,7 +29,17 @@ export interface PriceOption {
   sourceExcerpt: string;
 }
 
-export interface LineItem {
+export const EXTRA_GUEST_TREATMENTS = ['replacement', 'additive', 'restatement', 'unresolved'] as const;
+export type ExtraGuestTreatment = (typeof EXTRA_GUEST_TREATMENTS)[number];
+export const GUEST_PRICING_GROUP_PATTERN = /^[a-z0-9][a-z0-9_-]{0,59}$/;
+
+export interface GuestPricingFacts {
+  /** Quote-local identifier shared by the base and its extra-guest charge. */
+  guestPricingGroup?: string;
+  extraGuestTreatment?: ExtraGuestTreatment;
+}
+
+export interface LineItem extends GuestPricingFacts {
   id?: string;
   eventId?: string;
   quantity?: number;
@@ -42,7 +52,11 @@ export interface LineItem {
   amount: number | null;
   /** Minimum guest count that applies to this item (e.g., 150-person minimum). */
   minGuests?: number;
-  /** Guest threshold above which per_extra_guest pricing applies (e.g., 150 for "$55/extra guest above 150"). */
+  /**
+   * Guest threshold: for `per_extra_guest`, guests above this count are billed;
+   * for `per_person`, caps billable guests at this count for tiered replacement pricing
+   * (e.g., 120 for "$75/person up to 120 guests, $85/extra guest").
+   */
   guestThreshold?: number;
   /** Optional package ID if this line item applies only when a specific package option is selected. */
   packageId?: string;
@@ -165,6 +179,8 @@ interface LinePrice {
   guestsUsed?: number;
   minimum?: number;
   missingGuests?: boolean;
+  pricingRuleError?: boolean;
+  duplicateGuestRate?: boolean;
   threshold?: number;
   ratio?: number;
   conditional?: boolean;
@@ -339,8 +355,16 @@ function parseHoursFromText(text: string): number | undefined {
   return undefined;
 }
 
-const EXTRA_GUEST_LABEL_PATTERN =
+export const EXTRA_GUEST_LABEL_PATTERN =
   /\b(extra|additional)\s+(guests?|persons?|people|plates?)\b|\bguests?\s+(over|above|beyond)\b/i;
+const GUEST_SURCHARGE_LABEL_PATTERN = /\bsurcharge\b/i;
+const INCLUDED_GUESTS_PATTERN = /\b(?:up to|includes?|covers?)\s+([\d,]+)\s+(?:guests?|people|persons?)\b/i;
+const GUEST_TIER_LABEL_WORDS = new Set([
+  'for', 'and', 'the', 'per', 'person', 'persons', 'people', 'guest', 'guests', 'plate', 'plates',
+  'extra', 'additional', 'above', 'over', 'beyond', 'below', 'through', 'from', 'with', 'first',
+  'base', 'tier', 'optional', 'package', 'pricing', 'price', 'rate', 'fee', 'charge', 'extension',
+  'up', 'to', 'at', 'minimum', 'maximum', 'included', 'same', 'restatement', 'replacement',
+]);
 
 export function findSelectedPackage(
   quote: QuoteFacts,
@@ -361,53 +385,134 @@ export function findSelectedPackage(
   return { hasMultiplePackages: true, selectedPackage: matched };
 }
 
-function isRedundantExtraGuestItem(
+function guestServiceName(label: string): string {
+  return (label.toLowerCase().match(/\p{L}+/gu) ?? [])
+    .filter((word) => !GUEST_TIER_LABEL_WORDS.has(word)).join(' ');
+}
+
+type GuestRule = { kind: 'replacement' | 'additive' | 'restatement' | 'unresolved'; base?: LineItem; threshold?: number };
+
+function sameGuestScope(item: LineItem, base: LineItem): boolean {
+  return item.eventId === base.eventId && item.packageId === base.packageId;
+}
+
+function hasGuestPricingFacts(item: LineItem): boolean {
+  return item.guestPricingGroup !== undefined || item.extraGuestTreatment !== undefined;
+}
+
+function legacyGuestRule(
   item: LineItem,
-  activeItems: LineItem[],
+  selectedItems: LineItem[],
   quote: QuoteFacts,
-  selectedPackage?: PackageOption,
-): boolean {
-  if (item.amount === null) return false;
-  // Never filter out the selected package's own primary line item
-  if (selectedPackage && item.id === `pkg-active-${selectedPackage.id}`) return false;
-  const isExtraGuestCandidate =
-    item.pricingType === 'per_extra_guest' ||
-    (item.pricingType === 'per_person' && EXTRA_GUEST_LABEL_PATTERN.test(item.label));
-  if (!isExtraGuestCandidate) return false;
-
-  // When a quote has per_person package tiers, any un-scoped extra-guest line matching
-  // the selected package's rate OR any package tier's per_person rate is redundant
-  // (all guests are already billed by the chosen per_person package).
-  if (
-    selectedPackage &&
-    selectedPackage.pricingType === 'per_person' &&
-    selectedPackage.amount !== null &&
-    Math.abs(selectedPackage.amount - item.amount) < 0.01
-  ) {
-    return true;
+  selectedPackage: PackageOption | undefined,
+  threshold: number | undefined,
+): GuestRule {
+  if (GUEST_SURCHARGE_LABEL_PATTERN.test(item.label)) return { kind: 'additive', threshold };
+  const packageBaseId = selectedPackage && `pkg-active-${selectedPackage.id}`;
+  const isPackageBase = (base: LineItem) => packageBaseId !== undefined && base.id === packageBaseId;
+  const sameRate = (amount: number | null) =>
+    amount !== null && item.amount !== null && Math.abs(amount - item.amount) < 0.01;
+  const bases = selectedItems.flatMap((base) => {
+    // A legacy extra row can still refer to a base whose pricing group has
+    // already been edited. Only the extra row opts into explicit matching.
+    // A selected flat package has generated scope that older overage rows can omit.
+    const selectedFlatBase = isPackageBase(base) && base.pricingType === 'flat';
+    const sameEvent = base.eventId === item.eventId || (selectedFlatBase && item.eventId === undefined);
+    const samePackage = base.packageId === item.packageId ||
+      (isPackageBase(base) && item.packageId === selectedPackage?.id) ||
+      (selectedFlatBase && item.packageId === undefined);
+    if (base === item || base.extraGuestTreatment !== undefined || !sameEvent || !samePackage) return [];
+    if (base.pricingType === 'per_person' &&
+        (base.guestPricingGroup !== undefined || base.guestThreshold !== undefined ||
+          !EXTRA_GUEST_LABEL_PATTERN.test(base.label) || isPackageBase(base))) {
+      return [{ item: base, cap: base.guestThreshold }];
+    }
+    if (base.pricingType !== 'flat') return [];
+    if (base.guestPricingGroup !== undefined) return [{ item: base, cap: base.guestThreshold }];
+    const statedCap = `${base.label} ${base.sourceExcerpt}`.match(INCLUDED_GUESTS_PATTERN)?.[1];
+    const packageCap = isPackageBase(base) ? selectedPackage?.includedGuests ?? selectedPackage?.minGuests : undefined;
+    const cap = base.guestThreshold ?? packageCap ?? (statedCap ? Number(statedCap.replaceAll(',', '')) : undefined);
+    return cap === undefined ? [] : [{ item: base, cap }];
+  });
+  const service = guestServiceName(item.label);
+  let matches = bases;
+  if (service) {
+    const exact = bases.filter((base) => guestServiceName(base.item.label) === service);
+    matches = exact.length ? exact : bases.filter((base) => {
+      const name = guestServiceName(base.item.label);
+      return name && (` ${name} `.includes(` ${service} `) || ` ${service} `.includes(` ${name} `));
+    });
+  } else if (bases.length > 1) {
+    // A generic row needs a single plausible rate or cap in the selected scope.
+    matches = bases.filter((base) => base.cap === undefined
+      ? base.item.pricingType === 'per_person' && sameRate(base.item.amount)
+      : threshold === base.cap);
   }
-  if (
-    !item.packageId &&
-    (quote.packages ?? []).some(
-      (p) =>
-        p.pricingType === 'per_person' &&
-        p.amount !== null &&
-        Math.abs(p.amount - item.amount!) < 0.01,
-    )
-  ) {
-    return true;
-  }
+  if (!matches.length && bases.length) return { kind: 'unresolved', threshold };
 
-  // Check if a non-extra-guest per_person sibling already bills all guests at the same rate
-  return activeItems.some(
-    (sibling) =>
-      sibling !== item &&
-      !isOptionalItem(sibling) &&
-      sibling.pricingType === 'per_person' &&
-      sibling.amount !== null &&
-      !EXTRA_GUEST_LABEL_PATTERN.test(sibling.label) &&
-      Math.abs(sibling.amount - item.amount!) < 0.01,
-  );
+  // Older brochures may repeat an alternative package's per-person rate as
+  // a generic, unscoped per-person row. It belongs to the package options.
+  if (!service && !item.packageId && !item.eventId && item.pricingType === 'per_person' &&
+      matches.every(({ item: base }) => isPackageBase(base) && base.pricingType === 'per_person') &&
+      quote.packages?.some((pkg) => pkg.pricingType === 'per_person' && sameRate(pkg.amount))) {
+    return { kind: 'restatement', threshold };
+  }
+  if (matches.length > 1) return { kind: 'unresolved', threshold };
+  const base = matches[0];
+  if (!base) return { kind: 'additive', threshold };
+  if (base.cap !== undefined) {
+    return threshold === base.cap ? { kind: 'replacement', base: base.item, threshold } : { kind: 'unresolved', threshold };
+  }
+  return { kind: base.item.pricingType === 'per_person' && sameRate(base.item.amount) ? 'restatement' : 'unresolved', threshold };
+}
+
+function validGuestCount(value: number | undefined): value is number {
+  return value !== undefined && Number.isSafeInteger(value) && value >= 0;
+}
+
+function structuredGuestRule(item: LineItem, selectedItems: LineItem[]): GuestRule {
+  const threshold = item.guestThreshold;
+  const invalid: GuestRule = { kind: 'unresolved', threshold };
+  if (item.extraGuestTreatment === 'additive' && item.guestPricingGroup === undefined) return { kind: 'additive', threshold };
+  if (!item.guestPricingGroup || !GUEST_PRICING_GROUP_PATTERN.test(item.guestPricingGroup) ||
+      item.extraGuestTreatment === undefined || item.extraGuestTreatment === 'unresolved') return invalid;
+  const bases = selectedItems.filter((base) =>
+    base.guestPricingGroup === item.guestPricingGroup && sameGuestScope(item, base) &&
+    base.extraGuestTreatment === undefined && (base.pricingType === 'per_person' || base.pricingType === 'flat'));
+  if (bases.length !== 1) return invalid;
+  const base = bases[0]!;
+  if (base.amount === null) return invalid;
+  if (item.extraGuestTreatment === 'additive') return { kind: 'additive', threshold };
+  if (item.extraGuestTreatment === 'restatement') {
+    return base.pricingType === 'per_person' && base.guestThreshold === undefined &&
+      item.amount !== null && Math.abs(base.amount - item.amount) < 0.01 ? { kind: 'restatement' } : invalid;
+  }
+  return validGuestCount(threshold) && threshold > 0 && threshold === base.guestThreshold
+    ? { kind: 'replacement', base, threshold } : invalid;
+}
+
+function resolveGuestRule(
+  item: LineItem, selectedItems: LineItem[], quote: QuoteFacts,
+  ctx: QuoteScenario, selectedPackage: PackageOption | undefined,
+): GuestRule | undefined {
+  if (hasGuestPricingFacts(item)) {
+    if (item.pricingType === 'per_extra_guest') return structuredGuestRule(item, selectedItems);
+    if (item.extraGuestTreatment !== undefined || (item.pricingType !== 'per_person' && item.pricingType !== 'flat') ||
+        !item.guestPricingGroup || !GUEST_PRICING_GROUP_PATTERN.test(item.guestPricingGroup) ||
+        selectedItems.filter((base) => base.guestPricingGroup === item.guestPricingGroup &&
+          sameGuestScope(item, base) && base.extraGuestTreatment === undefined &&
+          (base.pricingType === 'per_person' || base.pricingType === 'flat')).length > 1) {
+      return { kind: 'unresolved' };
+    }
+    return undefined;
+  }
+  const isLegacyExtra = item.pricingType === 'per_person' && item.guestThreshold === undefined &&
+    !(selectedPackage && item.id === `pkg-active-${selectedPackage.id}`) && EXTRA_GUEST_LABEL_PATTERN.test(item.label);
+  if (item.pricingType !== 'per_extra_guest' && !isLegacyExtra) return undefined;
+  const threshold = item.guestThreshold ?? item.minGuests ??
+    (ctx.workspaceDefaults ? selectedPackage?.minGuests ?? quote.venueDetails?.minGuests
+      : selectedPackage?.includedGuests ?? selectedPackage?.minGuests ?? quote.venueDetails?.minGuests);
+  return legacyGuestRule(item, selectedItems, quote, selectedPackage, threshold);
 }
 
 /**
@@ -525,9 +630,15 @@ function calculateLineItem(
   item: LineItem,
   quote: QuoteFacts,
   ctx: QuoteScenario,
-  activeItems: LineItem[],
-  selectedPackage?: PackageOption,
+  selectedPricingItems: LineItem[],
+  selectedPackage: PackageOption | undefined,
+  rule: GuestRule | undefined,
+  hasContinuation: boolean,
 ): LinePrice {
+  if (rule?.kind === 'unresolved') {
+    return { total: null, pricingRuleError: true, note: 'Extra-guest pricing relationship is unclear' };
+  }
+  if (rule?.kind === 'restatement') return { total: 0, duplicateGuestRate: true };
   if (item.pricingType === 'included') return { total: 0, note: 'Included' };
   if (item.pricingType === 'unknown' || item.amount === null) {
     return { total: null, note: 'Unknown / TBD' };
@@ -542,38 +653,66 @@ function calculateLineItem(
       : ctx.guestCount;
   const total = (units: number) =>
     workspace ? item.amount! * units : roundMoney(item.amount! * units);
+  if (rule) {
+    const threshold = rule.threshold;
+    if (!validGuestCount(threshold) || !Number.isFinite(item.amount) || item.amount < 0) {
+      return {
+        total: null, threshold, pricingRuleError: true,
+        note: 'Confirm the guest threshold and extra-guest price',
+      };
+    }
+    if (requested === undefined) {
+      return { total: null, threshold, missingGuests: true, pricingRuleError: true, note: 'Guest count required' };
+    }
+    const units = Math.max(0, requested - threshold);
+    return {
+      total: total(units), units, threshold, guestsUsed: requested,
+      note: units > 0
+        ? `${units} extra guest${units === 1 ? '' : 's'} above ${threshold} × ${item.amount}`
+        : `0 extra guests (up to ${threshold} covered)`,
+    };
+  }
+  const cap = item.guestThreshold;
+  const uncovered = cap !== undefined && !hasContinuation && (requested === undefined || requested > cap);
+  const coverageNote = requested === undefined ? 'Guest count required for capped pricing'
+    : `Guests above ${cap} need a selected replacement tier`;
   switch (item.pricingType) {
     case 'flat': {
       const units = item.quantity ?? 1;
-      return { total: workspace ? total(units) : item.amount, units };
+      if (cap !== undefined && (!validGuestCount(cap) || cap === 0 || (item.minGuests ?? 0) > cap)) {
+        return { total: null, pricingRuleError: true, note: 'Invalid included guest threshold' };
+      }
+      return { total: workspace ? total(units) : item.amount, units,
+        ...(uncovered ? { pricingRuleError: true, note: coverageNote } : {}) };
     }
     case 'per_person': {
-      const floor = item.minGuests ?? selectedPackage?.minGuests ?? quote.venueDetails?.minGuests ?? 0;
-      if (requested === undefined && (!workspace || floor <= 0)) {
-        return { total: null, missingGuests: true, note: 'Guest count required' };
+      const floor = item.minGuests ??
+        (hasGuestPricingFacts(item) ? 0 : selectedPackage?.minGuests ?? quote.venueDetails?.minGuests ?? 0);
+      if (cap !== undefined && (!validGuestCount(cap) || cap <= 0 || cap < floor)) {
+        return {
+          total: null,
+          pricingRuleError: true,
+          note: !validGuestCount(cap) || cap <= 0
+            ? 'Guest cap must be a positive whole number'
+            : `Guest cap (${cap}) cannot be below minimum (${floor})`,
+        };
       }
-      const units = Math.max(requested ?? 0, floor);
+      if (requested === undefined && (!workspace || floor <= 0)) {
+        return { total: null, missingGuests: true, pricingRuleError: cap !== undefined, note: 'Guest count required' };
+      }
+      const baseUnits = Math.max(requested ?? 0, floor);
+      const units = cap !== undefined ? Math.min(baseUnits, cap) : baseUnits;
       const minimum = floor > (requested ?? 0) ? floor : undefined;
+      const capped = cap !== undefined && baseUnits > cap;
       return {
         total: total(units), units, guestsUsed: units, minimum,
         missingGuests: requested === undefined,
-        note: minimum ? `Minimum ${minimum} guests applied` : `${units} guests`,
-      };
-    }
-    case 'per_extra_guest': {
-      const threshold = item.guestThreshold ?? item.minGuests ??
-        (workspace ? selectedPackage?.minGuests ?? quote.venueDetails?.minGuests ?? 0
-          : selectedPackage?.includedGuests ?? selectedPackage?.minGuests ?? quote.venueDetails?.minGuests);
-      if (requested === undefined) {
-        return { total: null, threshold, missingGuests: true, note: 'Guest count required' };
-      }
-      if (threshold === undefined) return { total: null, note: 'Included guest threshold missing' };
-      const units = Math.max(0, requested - threshold);
-      return {
-        total: total(units), units, threshold, guestsUsed: requested,
-        note: units > 0
-          ? `${units} extra guest${units === 1 ? '' : 's'} above ${threshold} × ${item.amount}`
-          : `0 extra guests (up to ${threshold} covered)`,
+        pricingRuleError: uncovered,
+        note: uncovered ? coverageNote : capped
+          ? `${units} guests (capped at ${cap})`
+          : minimum
+            ? `Minimum ${minimum} guests applied`
+            : `${units} guests`,
       };
     }
     case 'per_guest_ratio': {
@@ -589,7 +728,9 @@ function calculateLineItem(
       };
     }
     case 'per_hour': {
-      const includedHours = findIncludedPackageHours(quote, activeItems, activeItems.indexOf(item), selectedPackage)
+      const includedHours = findIncludedPackageHours(
+        quote, selectedPricingItems, selectedPricingItems.indexOf(item), selectedPackage,
+      )
         ?? item.includedPackageHours;
       const conditional = item.conditionalOvertime ?? (
         isConditionalOvertimeItem(item, quote, includedHours) ||
@@ -611,6 +752,8 @@ function calculateLineItem(
     }
     case 'percentage':
       return { total: null, note: 'Percentage basis pending' };
+    case 'per_extra_guest':
+      return { total: null, pricingRuleError: true, note: 'Extra-guest pricing relationship is unclear' };
   }
 }
 
@@ -639,6 +782,12 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
     (selectedPackage.amount === null || selectedPackage.pricingType === 'unknown'));
   const activeItems: LineItem[] = [];
   if (selectedPackage) {
+    const hasFlatGuestPricing = selectedPackage.pricingType === 'flat' &&
+      (selectedPackage.includedGuests !== undefined || selectedPackage.extraGuestRate !== undefined);
+    const threshold = selectedPackage.includedGuests ?? (selectedPackage.extraGuestRate !== undefined ? selectedPackage.minGuests : undefined);
+    const packageGuestPricing = hasFlatGuestPricing ? {
+      guestPricingGroup: 'package-overage', packageId: selectedPackage.id, guestThreshold: threshold,
+    } : undefined;
     activeItems.push({
       id: `pkg-active-${selectedPackage.id}`,
       label: selectedPackage.name,
@@ -649,17 +798,16 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
       isFoodItem: selectedPackage.isFoodItem,
       eventId: ctx.primaryEventId,
       sourceExcerpt: selectedPackage.sourceExcerpt,
+      ...packageGuestPricing,
     });
-    const threshold = selectedPackage.includedGuests ?? selectedPackage.minGuests;
-    if (!unresolvedPackagePrice && selectedPackage.pricingType === 'flat' &&
-        selectedPackage.extraGuestRate !== undefined && selectedPackage.extraGuestRate > 0 &&
-        threshold !== undefined) {
+    if (!unresolvedPackagePrice && hasFlatGuestPricing && selectedPackage.extraGuestRate !== undefined) {
       activeItems.push({
         id: `pkg-extra-${selectedPackage.id}`,
         label: `${selectedPackage.name} extra guests`,
         pricingType: 'per_extra_guest',
         amount: selectedPackage.extraGuestRate,
-        guestThreshold: threshold,
+        ...packageGuestPricing,
+        extraGuestTreatment: 'replacement',
         isFoodItem: selectedPackage.isFoodItem,
         eventId: ctx.primaryEventId,
         sourceExcerpt: selectedPackage.sourceExcerpt,
@@ -674,7 +822,8 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
     if (hasMultiplePackages && scope && packageIds.has(scope) && scope !== selectedPackage?.id.toLowerCase()) {
       continue;
     }
-    if (!hasMultiplePackages && selectedPackage?.pricingType === item.pricingType &&
+    if (!hasMultiplePackages && !hasGuestPricingFacts(item) && item.guestThreshold === undefined &&
+        selectedPackage?.pricingType === item.pricingType &&
         item.amount !== null && selectedPackage.amount !== null &&
         Math.abs(item.amount - selectedPackage.amount) < 0.01) {
       continue;
@@ -690,7 +839,38 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
   let baseSubtotal = 0;
   let negotiatedSavings = 0;
   let unresolvedPercentageCount = 0;
-  const price = (item: LineItem) => calculateLineItem(item, quote, ctx, activeItems, selectedPackage);
+  const appliesToSelection = (item: LineItem) => !item.packageId || item.packageId === selectedPackage?.id;
+  const addOns = (ctx.addOns ?? []).filter(({ item }) => appliesToSelection(item))
+    .map(({ item, selected }) => ({ item: { ...item, optionalAddon: true }, selected }));
+  const effectiveItems = new Map(activeItems.map((item) => [item, item.proposedPrice ? {
+    ...item, pricingType: item.proposedPrice.pricingType ?? item.pricingType, amount: item.proposedPrice.amount,
+  } : item]));
+  const selectedPricingItems = [
+    ...activeItems.filter((item) => !isOptionalItem(item)).map((item) => effectiveItems.get(item)!),
+    ...addOns.filter(({ selected }) => selected).map(({ item }) => item),
+  ];
+  const resolveRule = (item: LineItem) => resolveGuestRule(item, selectedPricingItems, quote, ctx, selectedPackage);
+  const rules = new Map(selectedPricingItems.map((item) => [item, resolveRule(item)]));
+  const replacements = new Map<LineItem, LineItem[]>();
+  for (const [item, rule] of rules) {
+    if (rule?.kind !== 'replacement' || !rule.base) continue;
+    const group = replacements.get(rule.base) ?? [];
+    group.push(item);
+    replacements.set(rule.base, group);
+  }
+  const coveredBases = new Set<LineItem>();
+  for (const [base, tiers] of replacements) {
+    if (tiers.length !== 1) {
+      for (const item of tiers) rules.set(item, { kind: 'unresolved' });
+    } else {
+      const amount = tiers[0]!.amount;
+      if (amount !== null && Number.isFinite(amount) && amount >= 0) coveredBases.add(base);
+    }
+  }
+  const price = (item: LineItem, original = item) => calculateLineItem(
+    item, quote, ctx, selectedPricingItems, selectedPackage,
+    rules.has(original) ? rules.get(original) : resolveRule(item), coveredBases.has(original),
+  );
   const addToBase = (amount: number) => {
     baseSubtotal += amount;
     if (!workspace) baseSubtotal = roundMoney(baseSubtotal);
@@ -701,7 +881,6 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
       optionalAddons.push(item.label);
       continue;
     }
-    if (isRedundantExtraGuestItem(item, activeItems, quote, selectedPackage)) continue;
 
     const candidates = normalizeConflictingOptions(item);
     if (candidates.length >= 2) {
@@ -725,16 +904,13 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
       percentageItems.push(item);
       continue;
     }
-    const effectiveItem = item.proposedPrice ? {
-      ...item,
-      pricingType: item.proposedPrice.pricingType ?? item.pricingType,
-      amount: item.proposedPrice.amount,
-    } : item;
+    const effectiveItem = effectiveItems.get(item)!;
     const result = price(effectiveItem);
+    if (result.duplicateGuestRate) continue;
     const line: PricedLine = { item: effectiveItem, ...result };
     if (!item.proposedPrice && candidates.length < 2 &&
         item.originalAmount !== undefined && item.amount !== null && item.originalAmount > item.amount) {
-      const original = price({ ...item, amount: item.originalAmount }).total;
+      const original = price({ ...item, amount: item.originalAmount }, effectiveItem).total;
       if (original !== null && result.total !== null && original > result.total) {
         line.originalTotal = roundMoney(original);
         line.savings = roundMoney(original - result.total);
@@ -746,7 +922,6 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
     addToBase(result.total ?? 0);
   }
 
-  const appliesToSelection = (item: LineItem) => !item.packageId || item.packageId === selectedPackage?.id;
   let confirmedExtraFeesPreTax = 0;
   let unresolvedMandatoryFeesCount = 0;
   for (const fee of ctx.fees ?? []) {
@@ -758,7 +933,7 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
     }
   }
 
-  const addOns = ctx.addOns?.filter(({ item }) => appliesToSelection(item)) ?? [];
+  let unresolvedAddOnPricingRuleCount = 0;
   let selectedAddOnsPreTax = 0;
   const addOnAmounts = new Map<string, number>();
   function recordAddOn(item: LineItem & { id: string }, selected: boolean, amount: number | null) {
@@ -772,9 +947,10 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
       ? { ...item, conditionalOvertime: false, quantity: item.quantity ?? 1 }
       : item;
     const result = price(billableItem);
+    if (selected && result.pricingRuleError) unresolvedAddOnPricingRuleCount += 1;
     const amount = item.pricingType === 'flat' ? item.amount : roundMoney(result.total ?? 0);
     recordAddOn(item, selected, amount);
-    if (selected) bases.push({ item, total: amount });
+    if (selected && !result.duplicateGuestRate) bases.push({ item, total: result.pricingRuleError ? null : amount });
   }
   for (const { item, selected } of addOns) {
     if (item.pricingType !== 'percentage') continue;
@@ -830,6 +1006,7 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
   const knownAllInTotal = roundMoney(taxableBase + (taxAmount ?? 0));
 
   const unknownItems = lines.filter((line) => line.total === null).map(({ item }) => item.label);
+  const unresolvedPricingRuleCount = lines.filter((line) => line.pricingRuleError).length + unresolvedAddOnPricingRuleCount;
   const unresolvedConflictsCount = ctx.unresolvedConflicts ?? priceConflicts.length;
   const maxCapacity = selectedPackage?.maxCapacity ?? quote.venueDetails?.maxCapacity;
   const capacityExceeded = maxCapacity !== undefined && ctx.guestCount !== undefined && ctx.guestCount > maxCapacity;
@@ -845,6 +1022,7 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
     ...(unresolvedMandatoryFeesCount ? ['mandatory_fee' as const] : []),
     ...(gratuityAmount === null ? ['gratuity' as const] : []),
     ...(unresolvedPercentageCount ? ['percentage_basis' as const] : []),
+    ...(unresolvedPricingRuleCount ? ['pricing_rule' as const] : []),
   ];
 
   return {
@@ -852,6 +1030,7 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
     baseSubtotal, knownSubtotal, knownAllInTotal, selectedAddOnsPreTax,
     confirmedExtraFeesPreTax, paymentOptionAdjustment, addOnAmounts,
     unresolvedMandatoryFeesCount, unresolvedConflictsCount, unresolvedPercentageCount,
+    unresolvedPricingRuleCount,
     negotiatedSavings, gratuityAmount, gratuityBasisLabel, taxAmount, taxRate, taxStatus,
     taxNotStated, hasTaxLine, capacityExceeded, guestCountMissing, appliedMinGuests,
     effectiveGuestCountUsed, unresolvedPackageSelection, unresolvedPackagePrice,
