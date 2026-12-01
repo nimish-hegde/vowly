@@ -210,3 +210,26 @@ export async function cleanupUnsavedPilotUpload(params: {
   clearPendingPilotUpload(params.workspaceId);
   return { cleaned: true };
 }
+
+export async function finalizePendingUploadAfterSave(params: {
+  workspaceId: string;
+  pendingAttachment: PilotQuoteAttachmentRef | null;
+  savedAttachmentId?: string;
+  deleteAttachment?: (workspaceId: string, attachmentId: string) => Promise<boolean>;
+}): Promise<{ cleared: true } | { cleared: false; error: string }> {
+  if (!params.pendingAttachment) {
+    return { cleared: true };
+  }
+  if (params.savedAttachmentId === params.pendingAttachment.attachmentId) {
+    clearPendingPilotUpload(params.workspaceId);
+    return { cleared: true };
+  }
+  const cleanup = await cleanupUnsavedPilotUpload({
+    workspaceId: params.workspaceId,
+    attachment: params.pendingAttachment,
+    deleteAttachment: params.deleteAttachment,
+  });
+  return cleanup.cleaned
+    ? { cleared: true }
+    : { cleared: false, error: cleanup.error };
+}

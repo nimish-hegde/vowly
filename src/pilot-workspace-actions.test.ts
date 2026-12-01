@@ -174,8 +174,51 @@ test('pilot attachment linking and deletion preserve approved amounts, bookings,
   assert.equal(afterRemove.vendors[0]?.bookedContractTotal, 100);
   assert.equal(afterRemove.payments[0]?.status, 'Paid');
   assert.equal(afterRemove.payments[1]?.status, 'Upcoming');
-  assert.equal(afterFinance.totalEstimatedBudget, beforeFinance.totalEstimatedBudget);
-  assert.equal(afterFinance.totalCommittedBudget, beforeFinance.totalCommittedBudget);
-  assert.equal(afterFinance.totalPaidAmount, beforeFinance.totalPaidAmount);
+  assert.equal(afterFinance.projectedSpend, beforeFinance.projectedSpend);
+  assert.equal(afterFinance.projectedSpend, 100);
+  assert.equal(afterFinance.committedSpend, beforeFinance.committedSpend);
+  assert.equal(afterFinance.committedSpend, 100);
+  assert.equal(afterFinance.paidToDate, beforeFinance.paidToDate);
+  assert.equal(afterFinance.paidToDate, 40);
   assert.throws(() => apply(afterRemove, 'removeQuoteAttachment', 'vendor-a', quote.id, attachmentId), /not found/);
+});
+
+test('removing attachment from a saved draft quote preserves entered details and allows saving and approving', () => {
+  const attachmentId = randomUUID();
+  const attachmentRef = {
+    attachmentId,
+    fileName: 'draft-quote.pdf',
+    mimeType: 'application/pdf' as const,
+    sizeBytes: 1500,
+  };
+  const incompleteDraft = {
+    ...createManualQuoteDraft({
+      sourceType: 'pdf',
+      sourceChannel: 'Uploaded PDF Quote',
+      sourceText: '',
+      attachmentRef,
+    }),
+    currency: 'CAD' as const,
+    currencySource: 'user_confirmed' as const,
+    taxHandling: 'included' as const,
+    lineItems: [{ id: 'line-draft', label: 'Band', pricingModel: 'flat' as const, unitPrice: 950 }],
+  };
+  const draftDetails = { ...details, status: 'Revision pending' as const, isPreferred: false };
+  let ws = apply(workspace(), 'saveDraftQuote', null, draftDetails, incompleteDraft, 'vendor-draft');
+  assert.deepEqual(ws.vendors[0]?.draftQuote?.attachmentRef, attachmentRef);
+
+  ws = apply(ws, 'removeQuoteAttachment', 'vendor-draft', incompleteDraft.id, attachmentId);
+  const updatedDraft = ws.vendors[0]?.draftQuote;
+  assert.ok(updatedDraft);
+  assert.equal(updatedDraft.attachmentRef, undefined);
+  assert.equal(updatedDraft.lineItems[0]?.unitPrice, 950);
+
+  // Subsequent re-save and approval of the unlinked draft succeed cleanly with intact pricing
+  const reSaved = apply(ws, 'saveDraftQuote', 'vendor-draft', draftDetails, updatedDraft);
+  assert.equal(reSaved.vendors[0]?.draftQuote?.attachmentRef, undefined);
+  const approved = apply(reSaved, 'approveQuote', 'vendor-draft', { ...draftDetails, status: 'Quoted', isPreferred: true }, updatedDraft);
+  assert.equal(approved.vendors[0]?.quotes[0]?.approvalState, 'approved');
+  assert.equal(approved.vendors[0]?.quotes[0]?.lineItems[0]?.unitPrice, 950);
+  const preferred = apply(approved, 'setPreferredVendor', 'vendor-draft');
+  assert.equal(calculateWorkspaceFinancials(preferred).projectedSpend, 950);
 });

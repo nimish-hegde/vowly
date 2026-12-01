@@ -4,6 +4,7 @@ import {
   cleanupUnsavedPilotUpload,
   clearPendingPilotUpload,
   deletePilotAttachment,
+  finalizePendingUploadAfterSave,
   getPilotAttachmentStatus,
   getPilotAttachmentUrl,
   loadPendingPilotUpload,
@@ -187,5 +188,61 @@ test('unsaved pilot uploads clean up on dismissal and retain a recoverable pendi
   // Saving a quote clears pending handle without deleting the saved attachment
   savePendingPilotUpload('ws-1', pending);
   clearPendingPilotUpload('ws-1');
+  assert.equal(loadPendingPilotUpload('ws-1'), null);
+});
+
+test('finalizePendingUploadAfterSave preserves referenced uploads and cleans or retains unreferenced ones', async (t) => {
+  const storage = new Map<string, string>();
+  const mockSessionStorage = {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => { storage.set(key, value); },
+    removeItem: (key: string) => { storage.delete(key); },
+  };
+  const originalSessionStorage = globalThis.sessionStorage;
+  Object.defineProperty(globalThis, 'sessionStorage', { value: mockSessionStorage, configurable: true });
+  t.after(() => {
+    Object.defineProperty(globalThis, 'sessionStorage', { value: originalSessionStorage, configurable: true });
+  });
+
+  const pending = {
+    attachmentId: '00000000-0000-4000-8000-000000000077',
+    fileName: 'menu.pdf',
+    mimeType: 'application/pdf' as const,
+    sizeBytes: 2048,
+  };
+
+  // 1. Saved quote references this upload: clear pending handle without deleting from storage
+  savePendingPilotUpload('ws-1', pending);
+  const deletedIds: string[] = [];
+  const kept = await finalizePendingUploadAfterSave({
+    workspaceId: 'ws-1',
+    pendingAttachment: pending,
+    savedAttachmentId: pending.attachmentId,
+    deleteAttachment: async (_ws, id) => { deletedIds.push(id); return true; },
+  });
+  assert.deepEqual(kept, { cleared: true });
+  assert.equal(deletedIds.length, 0);
+  assert.equal(loadPendingPilotUpload('ws-1'), null);
+
+  // 2. Saved quote does NOT reference upload (e.g. switched to pasted-text AI): delete fails -> retain retry handle
+  savePendingPilotUpload('ws-1', pending);
+  const failedCleanup = await finalizePendingUploadAfterSave({
+    workspaceId: 'ws-1',
+    pendingAttachment: pending,
+    savedAttachmentId: undefined,
+    deleteAttachment: async () => false,
+  });
+  assert.equal(failedCleanup.cleared, false);
+  assert.deepEqual(loadPendingPilotUpload('ws-1'), pending);
+
+  // 3. Unused upload delete succeeds -> clear pending handle after deleting storage object
+  const cleaned = await finalizePendingUploadAfterSave({
+    workspaceId: 'ws-1',
+    pendingAttachment: pending,
+    savedAttachmentId: undefined,
+    deleteAttachment: async (_ws, id) => { deletedIds.push(id); return true; },
+  });
+  assert.deepEqual(cleaned, { cleared: true });
+  assert.deepEqual(deletedIds, [pending.attachmentId]);
   assert.equal(loadPendingPilotUpload('ws-1'), null);
 });

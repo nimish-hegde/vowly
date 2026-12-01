@@ -35,10 +35,12 @@ import { extractPilotText, getPilotExtractionDisclosure, isPilotExtractionTextVa
 import {
   cleanupUnsavedPilotUpload,
   clearPendingPilotUpload,
+  finalizePendingUploadAfterSave,
   getPilotAttachmentStatus,
   getPilotAttachmentUrl,
   loadPendingPilotUpload,
   type PilotAttachmentStatus,
+  removeSavedQuoteAttachment,
   savePendingPilotUpload,
   uploadPilotAttachment,
   validatePilotUploadFile,
@@ -159,7 +161,7 @@ export function QuoteImportModal({
   editApprovedForVendorId,
   onCompleteForOnboarding,
 }: QuoteImportModalProps) {
-  const { activeWorkspace, saveDraftQuote, approveQuote, pilotAccount } = useWorkspace();
+  const { activeWorkspace, saveDraftQuote, approveQuote, removeQuoteAttachment, pushToast, pilotAccount } = useWorkspace();
   const isPilot = pilotAccount !== null;
 
   const [step, setStep] = useState<'input' | 'extracting' | 'review'>('input');
@@ -176,6 +178,9 @@ export function QuoteImportModal({
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
   const [removingPilotUpload, setRemovingPilotUpload] = useState(false);
   const [dismissCleanupError, setDismissCleanupError] = useState<string | null>(null);
+  const [confirmRemoveReviewAttachment, setConfirmRemoveReviewAttachment] = useState(false);
+  const [removingReviewAttachment, setRemovingReviewAttachment] = useState(false);
+  const [removeReviewAttachmentError, setRemoveReviewAttachmentError] = useState<string | null>(null);
   const [sourceImageError, setSourceImageError] = useState(false);
   const pilotRequestIds = useRef(new Map<string, string>());
   const completedPilotRequests = useRef(new Set<string>());
@@ -272,6 +277,14 @@ export function QuoteImportModal({
     setLightboxOpen(false);
     setNewInclusionText('');
     setNewDeliveryTermText('');
+    setPilotUploadedAttachment(null);
+    setUploadingAttachment(false);
+    setRemovingPilotUpload(false);
+    setDismissCleanupError(null);
+    setConfirmRemoveReviewAttachment(false);
+    setRemovingReviewAttachment(false);
+    setRemoveReviewAttachmentError(null);
+    setSourceImageError(false);
     isExtractingRef.current = false;
 
     if (editApprovedForVendorId) {
@@ -983,8 +996,16 @@ export function QuoteImportModal({
       if (!approvedVendorId) return;
     }
     if (isPilot && pilotUploadedAttachment) {
-      clearPendingPilotUpload(activeWorkspace.id);
-      setPilotUploadedAttachment(null);
+      const finalized = await finalizePendingUploadAfterSave({
+        workspaceId: activeWorkspace.id,
+        pendingAttachment: pilotUploadedAttachment,
+        savedAttachmentId: draftQuote.attachmentRef?.attachmentId,
+      });
+      if (finalized.cleared) {
+        setPilotUploadedAttachment(null);
+      } else {
+        pushToast(finalized.error, 'amber');
+      }
     }
     onClose();
   };
@@ -1586,6 +1607,127 @@ export function QuoteImportModal({
                         </a>
                       </div>
                     )}
+                    {(() => {
+                      const ref = draftQuote.attachmentRef;
+                      if (!ref) return null;
+                      const isSavedDraftAttachment = Boolean(
+                        linkedVendor &&
+                          !linkedVendor.archived &&
+                          linkedVendor.draftQuote?.id === draftQuote.id &&
+                          linkedVendor.draftQuote.attachmentRef?.attachmentId === ref.attachmentId,
+                      );
+                      const isUnsavedReviewAttachment = Boolean(
+                        isPilot &&
+                          pilotUploadedAttachment &&
+                          ref.attachmentId === pilotUploadedAttachment.attachmentId &&
+                          !isSavedDraftAttachment,
+                      );
+                      if (!isSavedDraftAttachment && !isUnsavedReviewAttachment) return null;
+
+                      const handleConfirmRemoveReviewAttachment = async () => {
+                        if (removingReviewAttachment) return;
+                        setRemovingReviewAttachment(true);
+                        setRemoveReviewAttachmentError(null);
+                        try {
+                          if (isSavedDraftAttachment && linkedVendor) {
+                            const result = await removeSavedQuoteAttachment({
+                              workspaceId: activeWorkspace.id,
+                              vendorId: linkedVendor.id,
+                              quoteId: draftQuote.id,
+                              attachmentId: ref.attachmentId,
+                              isPilot,
+                              unlinkQuote: removeQuoteAttachment,
+                            });
+                            if (!result.ok) {
+                              setRemoveReviewAttachmentError(result.error);
+                              return;
+                            }
+                            updateQuote((q) => {
+                              const { attachmentRef: _removed, ...rest } = q;
+                              return rest;
+                            });
+                            setConfirmRemoveReviewAttachment(false);
+                            pushToast('Original file removed — entered quote details unchanged.');
+                            return;
+                          }
+                          const cleanup = await cleanupUnsavedPilotUpload({
+                            workspaceId: activeWorkspace.id,
+                            attachment: ref,
+                          });
+                          if (!cleanup.cleaned) {
+                            setRemoveReviewAttachmentError(cleanup.error);
+                            return;
+                          }
+                          setPilotUploadedAttachment(null);
+                          updateQuote((q) => {
+                            const { attachmentRef: _removed, ...rest } = q;
+                            return {
+                              ...rest,
+                              sourceType: 'pasted_message',
+                              sourceChannel: 'WhatsApp / Email message',
+                            };
+                          });
+                          setConfirmRemoveReviewAttachment(false);
+                          pushToast('Uploaded file removed — entered quote details unchanged.');
+                        } finally {
+                          setRemovingReviewAttachment(false);
+                        }
+                      };
+
+                      return (
+                        <div className="pt-1.5 border-t border-[#E5DED2]">
+                          {!confirmRemoveReviewAttachment ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmRemoveReviewAttachment(true);
+                                setRemoveReviewAttachmentError(null);
+                              }}
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#6B655C] hover:text-[#991B1B] cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              Remove original file
+                            </button>
+                          ) : (
+                            <div className="space-y-2 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] p-2.5 text-[11px] text-[#991B1B]">
+                              <p>
+                                Removing the original file deletes it from private storage. Entered line items, pricing, and financial details stay unchanged.
+                              </p>
+                              {removeReviewAttachmentError && (
+                                <p role="alert" className="font-semibold">
+                                  {removeReviewAttachmentError}
+                                </p>
+                              )}
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={removingReviewAttachment}
+                                  onClick={() => void handleConfirmRemoveReviewAttachment()}
+                                  className="px-2.5 py-1 rounded bg-[#991B1B] text-white font-semibold hover:bg-[#7F1D1D] disabled:opacity-50 cursor-pointer"
+                                >
+                                  {removingReviewAttachment
+                                    ? 'Removing...'
+                                    : removeReviewAttachmentError
+                                      ? 'Retry file removal'
+                                      : 'Confirm file removal'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={removingReviewAttachment}
+                                  onClick={() => {
+                                    setConfirmRemoveReviewAttachment(false);
+                                    setRemoveReviewAttachmentError(null);
+                                  }}
+                                  className="px-2.5 py-1 rounded border border-[#E5DED2] bg-white text-[#22201D] font-medium cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 
