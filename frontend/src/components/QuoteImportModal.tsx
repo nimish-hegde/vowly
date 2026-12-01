@@ -2872,7 +2872,8 @@ export function QuoteImportModal({
                                   <input
                                     type="number"
                                     min="0"
-                                    value={item.guestThreshold ?? ''}
+                                    value={item.pricingModel === 'per_person' && item.guestThreshold === 0
+                                      ? '' : item.guestThreshold ?? ''}
                                     placeholder="e.g. 150"
                                     onChange={(e) => {
                                       const val = parseInt(e.target.value, 10);
@@ -2882,9 +2883,8 @@ export function QuoteImportModal({
                                           li.id === item.id
                                             ? {
                                                 ...li,
-                                                guestThreshold: Number.isNaN(val)
-                                                  ? (item.pricingModel === 'per_person' ? undefined : 0)
-                                                  : val,
+                                                // Zero keeps a cleared cap editable and blocks approval.
+                                                guestThreshold: Number.isNaN(val) ? 0 : val,
                                               }
                                             : li
                                         ),

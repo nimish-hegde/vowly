@@ -394,7 +394,8 @@ function isRedundantExtraGuestItem(
   item: LineItem,
   activeItems: LineItem[],
   quote: QuoteFacts,
-  selectedPackage?: PackageOption,
+  selectedPackage: PackageOption | undefined,
+  selectedPricingItems: LineItem[],
 ): boolean {
   if (item.amount === null) return false;
   // Never filter out the selected package's own primary line item
@@ -406,7 +407,7 @@ function isRedundantExtraGuestItem(
   if (GUEST_SURCHARGE_LABEL_PATTERN.test(item.label)) return false;
   // Explicit tiered charges must reach the pricing rule check, even when
   // another service in the quote happens to have the same per-person rate.
-  if (getScopedGuestCaps(item, activeItems).length > 0) return false;
+  if (getScopedGuestCaps(item, selectedPricingItems).length > 0) return false;
 
   // When a quote has per_person package tiers, any un-scoped extra-guest line matching
   // the selected package's rate OR any package tier's per_person rate is redundant
@@ -752,7 +753,11 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
   let baseSubtotal = 0;
   let negotiatedSavings = 0;
   let unresolvedPercentageCount = 0;
-  const price = (item: LineItem) => calculateLineItem(item, quote, ctx, activeItems, selectedPackage);
+  const appliesToSelection = (item: LineItem) => !item.packageId || item.packageId === selectedPackage?.id;
+  const addOns = ctx.addOns?.filter(({ item }) => appliesToSelection(item)) ?? [];
+  const selectedPricingItems = [...activeItems, ...addOns.filter(({ selected }) => selected).map(({ item }) => item)];
+  const price = (item: LineItem) => calculateLineItem(item, quote, ctx,
+    item.pricingType === 'per_extra_guest' ? selectedPricingItems : activeItems, selectedPackage);
   const addToBase = (amount: number) => {
     baseSubtotal += amount;
     if (!workspace) baseSubtotal = roundMoney(baseSubtotal);
@@ -763,7 +768,7 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
       optionalAddons.push(item.label);
       continue;
     }
-    if (isRedundantExtraGuestItem(item, activeItems, quote, selectedPackage)) continue;
+    if (isRedundantExtraGuestItem(item, activeItems, quote, selectedPackage, selectedPricingItems)) continue;
 
     const candidates = normalizeConflictingOptions(item);
     if (candidates.length >= 2) {
@@ -808,7 +813,6 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
     addToBase(result.total ?? 0);
   }
 
-  const appliesToSelection = (item: LineItem) => !item.packageId || item.packageId === selectedPackage?.id;
   let confirmedExtraFeesPreTax = 0;
   let unresolvedMandatoryFeesCount = 0;
   for (const fee of ctx.fees ?? []) {
@@ -820,8 +824,6 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
     }
   }
 
-  const addOns = ctx.addOns?.filter(({ item }) => appliesToSelection(item)) ?? [];
-  const addOnPricingItems = [...activeItems, ...addOns.filter(({ selected }) => selected).map(({ item }) => item)];
   let unresolvedAddOnPricingRuleCount = 0;
   let selectedAddOnsPreTax = 0;
   const addOnAmounts = new Map<string, number>();
@@ -835,7 +837,7 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
     const billableItem = item.pricingType === 'per_hour'
       ? { ...item, conditionalOvertime: false, quantity: item.quantity ?? 1 }
       : item;
-    const result = calculateLineItem(billableItem, quote, ctx, addOnPricingItems, selectedPackage);
+    const result = price(billableItem);
     if (selected && result.pricingRuleError) unresolvedAddOnPricingRuleCount += 1;
     const amount = item.pricingType === 'flat' ? item.amount : roundMoney(result.total ?? 0);
     recordAddOn(item, selected, amount);

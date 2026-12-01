@@ -2086,6 +2086,24 @@ test('selected add-ons validate against mandatory tiers while independent surcha
   }
 });
 
+test('mandatory extensions validate selected optional caps and a cleared cap blocks approval', () => {
+  const quote = createManualQuoteDraft({ sourceType: 'pasted_message', sourceChannel: 'Test', sourceText: '' });
+  const dinner = { id: 'dinner', label: 'Dinner', pricingModel: 'per_person' as const, guestThreshold: 120 };
+  const extension = { id: 'extension', label: 'Dinner extra guest', pricingModel: 'per_extra_guest' as const, unitPrice: 85 };
+  for (const [threshold, subtotal, blocked] of [[120, 11550, false], [150, 9000, true]] as const) {
+    const result = calculateQuoteFinancials({
+      ...quote, lineItems: [{ ...extension, guestThreshold: threshold }],
+      addOns: [{ ...dinner, description: '', pricePreTax: 75, selected: true }],
+    }, [], [], 150);
+    assert.equal(result.preTaxTotal, subtotal);
+    assert.equal(result.blockingReasons.some((reason) => /guest-tier pricing/i.test(reason)), blocked);
+  }
+  const cleared = calculateQuoteFinancials({
+    ...quote, lineItems: [{ ...dinner, unitPrice: 75, guestThreshold: 0 }, { ...extension, guestThreshold: 120 }],
+  }, [], [], 150);
+  assert.ok(cleared.blockingReasons.some((reason) => /guest-tier pricing/i.test(reason)));
+});
+
 test('Harbourview Catering tiered per-person parity, additive surcharges, per_person add-ons, and approval blockers', () => {
   const { quote: tieredQuote } = mapBackendExtractionToFrontendResult(
     {
