@@ -346,6 +346,12 @@ function parseHoursFromText(text: string): number | undefined {
 
 const EXTRA_GUEST_LABEL_PATTERN =
   /\b(extra|additional)\s+(guests?|persons?|people|plates?)\b|\bguests?\s+(over|above|beyond)\b/i;
+const GUEST_SURCHARGE_LABEL_PATTERN = /\bsurcharge\b/i;
+const GUEST_TIER_LABEL_WORDS = new Set([
+  'for', 'and', 'the', 'per', 'person', 'persons', 'people', 'guest', 'guests', 'plate', 'plates',
+  'extra', 'additional', 'above', 'over', 'beyond', 'below', 'through', 'from', 'with', 'first',
+  'base', 'tier', 'optional', 'package', 'pricing', 'price', 'rate', 'fee', 'charge', 'extension',
+]);
 
 export function findSelectedPackage(
   quote: QuoteFacts,
@@ -367,16 +373,21 @@ export function findSelectedPackage(
 }
 
 function getScopedGuestCaps(item: LineItem, siblings: LineItem[]): number[] {
-  return siblings.flatMap((sibling) =>
+  const bases = siblings.filter((sibling) =>
     sibling !== item &&
     !isOptionalItem(sibling) &&
     sibling.pricingType === 'per_person' &&
     sibling.guestThreshold !== undefined &&
     sibling.packageId === item.packageId &&
-    sibling.eventId === item.eventId
-      ? [sibling.guestThreshold]
-      : [],
+    sibling.eventId === item.eventId,
   );
+  // Prefer a named service over a coincidental cap on another service. For
+  // generic labels, retain the scoped check and flag unmatched thresholds.
+  const serviceWords = (label: string) => (label.toLowerCase().match(/[a-z]{3,}/g) ?? [])
+    .filter((word) => !GUEST_TIER_LABEL_WORDS.has(word));
+  const service = new Set(serviceWords(item.label));
+  const namedBases = bases.filter((base) => serviceWords(base.label).some((word) => service.has(word)));
+  return (namedBases.length ? namedBases : bases).map((base) => base.guestThreshold!);
 }
 
 function isRedundantExtraGuestItem(
@@ -392,6 +403,7 @@ function isRedundantExtraGuestItem(
     item.pricingType === 'per_extra_guest' ||
     (item.pricingType === 'per_person' && EXTRA_GUEST_LABEL_PATTERN.test(item.label));
   if (!isExtraGuestCandidate) return false;
+  if (GUEST_SURCHARGE_LABEL_PATTERN.test(item.label)) return false;
   // Explicit tiered charges must reach the pricing rule check, even when
   // another service in the quote happens to have the same per-person rate.
   if (getScopedGuestCaps(item, activeItems).length > 0) return false;
@@ -606,7 +618,7 @@ function calculateLineItem(
       if (threshold === undefined) {
         return { total: null, pricingRuleError: true, note: 'Included guest threshold missing' };
       }
-      const caps = getScopedGuestCaps(item, activeItems);
+      const caps = GUEST_SURCHARGE_LABEL_PATTERN.test(item.label) ? [] : getScopedGuestCaps(item, activeItems);
       if (caps.length > 0 && !caps.includes(threshold)) {
         return {
           total: null,
@@ -809,7 +821,7 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
   }
 
   const addOns = ctx.addOns?.filter(({ item }) => appliesToSelection(item)) ?? [];
-  const selectedAddOnItems = addOns.filter(({ selected }) => selected).map(({ item }) => item);
+  const addOnPricingItems = [...activeItems, ...addOns.filter(({ selected }) => selected).map(({ item }) => item)];
   let unresolvedAddOnPricingRuleCount = 0;
   let selectedAddOnsPreTax = 0;
   const addOnAmounts = new Map<string, number>();
@@ -823,7 +835,7 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
     const billableItem = item.pricingType === 'per_hour'
       ? { ...item, conditionalOvertime: false, quantity: item.quantity ?? 1 }
       : item;
-    const result = calculateLineItem(billableItem, quote, ctx, selectedAddOnItems, selectedPackage);
+    const result = calculateLineItem(billableItem, quote, ctx, addOnPricingItems, selectedPackage);
     if (selected && result.pricingRuleError) unresolvedAddOnPricingRuleCount += 1;
     const amount = item.pricingType === 'flat' ? item.amount : roundMoney(result.total ?? 0);
     recordAddOn(item, selected, amount);

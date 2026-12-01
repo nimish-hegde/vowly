@@ -824,4 +824,17 @@ test('extra-guest charges find their matching base cap when services share an ev
     assert.equal(result.knownSubtotal, 14800);
     assert.ok(!result.blockers.includes('pricing_rule'));
   }
+  const dinnerExtra = quote.lineItems[1]!;
+  const crossed = calculateQuote({
+    ...quote, lineItems: quote.lineItems.map((item) => item === dinnerExtra ? { ...item, guestThreshold: 100 } : item),
+  }, { guestCount: 150 });
+  assert.ok(crossed.blockers.includes('pricing_rule'));
+  const withSurcharge = calculateQuote({
+    ...quote, lineItems: [...quote.lineItems.slice(0, 2), {
+      label: 'Independent guest surcharge', pricingType: 'per_extra_guest',
+      amount: 10, guestThreshold: 100, sourceExcerpt: '$10 surcharge for each guest above 100',
+    }],
+  }, { guestCount: 150 });
+  assert.equal(withSurcharge.knownSubtotal, 12050);
+  assert.ok(!withSurcharge.blockers.includes('pricing_rule'));
 });

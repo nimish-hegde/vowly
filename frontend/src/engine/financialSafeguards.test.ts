@@ -2043,7 +2043,7 @@ test('optional imported tiers preserve caps independently of minimums and block 
 test('declined add-on caps cannot change the subtotal or block a selected surcharge', () => {
   const quote = createManualQuoteDraft({ sourceType: 'pasted_message', sourceChannel: 'Test', sourceText: '' });
   const surcharge = {
-    id: 'surcharge', label: 'Optional surcharge', description: '', pricePreTax: 10,
+    id: 'guest-fee', label: 'Optional guest fee', description: '', pricePreTax: 10,
     pricingModel: 'per_extra_guest' as const, guestThreshold: 100, selected: true,
   };
   for (const [selected, guestThreshold, expectedSubtotal, expectedBlocker] of [
@@ -2059,6 +2059,30 @@ test('declined add-on caps cannot change the subtotal or block a selected surcha
     const result = calculateQuoteFinancials({ ...quote, addOns: [surcharge, dinner] }, [], [], 150);
     assert.equal(result.preTaxTotal, expectedSubtotal);
     assert.equal(result.blockingReasons.some((reason) => /guest-tier pricing/i.test(reason)), expectedBlocker);
+  }
+});
+
+test('selected add-ons validate against mandatory tiers while independent surcharges remain additive', () => {
+  const quote = createManualQuoteDraft({ sourceType: 'pasted_message', sourceChannel: 'Test', sourceText: '' });
+  const lineItems = [{ id: 'dinner', label: 'Dinner', pricingModel: 'per_person' as const, unitPrice: 75, guestThreshold: 120 }];
+  const dinnerExtension = {
+    id: 'extension', label: 'Dinner extension', description: '', pricePreTax: 85,
+    pricingModel: 'per_extra_guest' as const, guestThreshold: 120, selected: true,
+  };
+  const surcharge = {
+    ...dinnerExtension, id: 'surcharge', label: 'Independent guest surcharge',
+    pricePreTax: 10, guestThreshold: 100,
+  };
+  const declinedDrinks = {
+    ...surcharge, id: 'drinks', label: 'Drinks', pricingModel: 'per_person' as const, selected: false,
+  };
+  for (const [threshold, subtotal, blocked] of [[120, 12050, false], [150, 9500, true]] as const) {
+    const result = calculateQuoteFinancials({
+      ...quote, lineItems,
+      addOns: [{ ...dinnerExtension, guestThreshold: threshold }, surcharge, declinedDrinks],
+    }, [], [], 150);
+    assert.equal(result.preTaxTotal, subtotal);
+    assert.equal(result.blockingReasons.some((reason) => /guest-tier pricing/i.test(reason)), blocked);
   }
 });
 
