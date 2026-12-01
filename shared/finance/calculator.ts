@@ -42,7 +42,11 @@ export interface LineItem {
   amount: number | null;
   /** Minimum guest count that applies to this item (e.g., 150-person minimum). */
   minGuests?: number;
-  /** Guest threshold above which per_extra_guest pricing applies (e.g., 150 for "$55/extra guest above 150"). */
+  /**
+   * Guest threshold: for `per_extra_guest`, guests above this count are billed;
+   * for `per_person`, caps billable guests at this count for tiered replacement pricing
+   * (e.g., 120 for "$75/person up to 120 guests, $85/extra guest").
+   */
   guestThreshold?: number;
   /** Optional package ID if this line item applies only when a specific package option is selected. */
   packageId?: string;
@@ -165,6 +169,7 @@ interface LinePrice {
   guestsUsed?: number;
   minimum?: number;
   missingGuests?: boolean;
+  pricingRuleError?: boolean;
   threshold?: number;
   ratio?: number;
   conditional?: boolean;
@@ -399,12 +404,14 @@ function isRedundantExtraGuestItem(
   }
 
   // Check if a non-extra-guest per_person sibling already bills all guests at the same rate
+  // (uncapped by guestThreshold).
   return activeItems.some(
     (sibling) =>
       sibling !== item &&
       !isOptionalItem(sibling) &&
       sibling.pricingType === 'per_person' &&
       sibling.amount !== null &&
+      sibling.guestThreshold === undefined &&
       !EXTRA_GUEST_LABEL_PATTERN.test(sibling.label) &&
       Math.abs(sibling.amount - item.amount!) < 0.01,
   );
@@ -549,25 +556,60 @@ function calculateLineItem(
     }
     case 'per_person': {
       const floor = item.minGuests ?? selectedPackage?.minGuests ?? quote.venueDetails?.minGuests ?? 0;
+      const cap = item.guestThreshold;
+      if (cap !== undefined && (cap <= 0 || cap < floor)) {
+        return {
+          total: null,
+          pricingRuleError: true,
+          note: cap <= 0
+            ? 'Guest cap must be positive'
+            : `Guest cap (${cap}) cannot be below minimum (${floor})`,
+        };
+      }
       if (requested === undefined && (!workspace || floor <= 0)) {
         return { total: null, missingGuests: true, note: 'Guest count required' };
       }
-      const units = Math.max(requested ?? 0, floor);
+      const baseUnits = Math.max(requested ?? 0, floor);
+      const units = cap !== undefined ? Math.min(baseUnits, cap) : baseUnits;
       const minimum = floor > (requested ?? 0) ? floor : undefined;
+      const capped = cap !== undefined && baseUnits > cap;
       return {
         total: total(units), units, guestsUsed: units, minimum,
         missingGuests: requested === undefined,
-        note: minimum ? `Minimum ${minimum} guests applied` : `${units} guests`,
+        note: capped
+          ? `${units} guests (capped at ${cap})`
+          : minimum
+            ? `Minimum ${minimum} guests applied`
+            : `${units} guests`,
       };
     }
     case 'per_extra_guest': {
       const threshold = item.guestThreshold ?? item.minGuests ??
         (workspace ? selectedPackage?.minGuests ?? quote.venueDetails?.minGuests ?? 0
           : selectedPackage?.includedGuests ?? selectedPackage?.minGuests ?? quote.venueDetails?.minGuests);
+      if (threshold === undefined) {
+        return { total: null, pricingRuleError: true, note: 'Included guest threshold missing' };
+      }
+      const cappedSibling = activeItems.find(
+        (sibling) =>
+          sibling !== item &&
+          !isOptionalItem(sibling) &&
+          sibling.pricingType === 'per_person' &&
+          sibling.guestThreshold !== undefined &&
+          sibling.packageId === item.packageId &&
+          sibling.eventId === item.eventId,
+      );
+      if (cappedSibling && cappedSibling.guestThreshold !== threshold) {
+        return {
+          total: null,
+          threshold,
+          pricingRuleError: true,
+          note: `Extra-guest threshold (${threshold}) does not match base tier cap (${cappedSibling.guestThreshold})`,
+        };
+      }
       if (requested === undefined) {
         return { total: null, threshold, missingGuests: true, note: 'Guest count required' };
       }
-      if (threshold === undefined) return { total: null, note: 'Included guest threshold missing' };
       const units = Math.max(0, requested - threshold);
       return {
         total: total(units), units, threshold, guestsUsed: requested,
@@ -830,6 +872,7 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
   const knownAllInTotal = roundMoney(taxableBase + (taxAmount ?? 0));
 
   const unknownItems = lines.filter((line) => line.total === null).map(({ item }) => item.label);
+  const unresolvedPricingRuleCount = lines.filter((line) => line.pricingRuleError).length;
   const unresolvedConflictsCount = ctx.unresolvedConflicts ?? priceConflicts.length;
   const maxCapacity = selectedPackage?.maxCapacity ?? quote.venueDetails?.maxCapacity;
   const capacityExceeded = maxCapacity !== undefined && ctx.guestCount !== undefined && ctx.guestCount > maxCapacity;
@@ -845,6 +888,7 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
     ...(unresolvedMandatoryFeesCount ? ['mandatory_fee' as const] : []),
     ...(gratuityAmount === null ? ['gratuity' as const] : []),
     ...(unresolvedPercentageCount ? ['percentage_basis' as const] : []),
+    ...(unresolvedPricingRuleCount ? ['pricing_rule' as const] : []),
   ];
 
   return {
@@ -852,6 +896,7 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
     baseSubtotal, knownSubtotal, knownAllInTotal, selectedAddOnsPreTax,
     confirmedExtraFeesPreTax, paymentOptionAdjustment, addOnAmounts,
     unresolvedMandatoryFeesCount, unresolvedConflictsCount, unresolvedPercentageCount,
+    unresolvedPricingRuleCount,
     negotiatedSavings, gratuityAmount, gratuityBasisLabel, taxAmount, taxRate, taxStatus,
     taxNotStated, hasTaxLine, capacityExceeded, guestCountMissing, appliedMinGuests,
     effectiveGuestCountUsed, unresolvedPackageSelection, unresolvedPackagePrice,

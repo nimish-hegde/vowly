@@ -2866,9 +2866,9 @@ export function QuoteImportModal({
                                   />
                                 </label>
                               )}
-                              {item.pricingModel === 'per_extra_guest' && (
+                              {(item.pricingModel === 'per_extra_guest' || (item.pricingModel === 'per_person' && item.guestThreshold !== undefined)) && (
                                 <label className="inline-flex items-center gap-1.5">
-                                  <span>Guests above:</span>
+                                  <span>{item.pricingModel === 'per_person' ? 'Up to guests:' : 'Guests above:'}</span>
                                   <input
                                     type="number"
                                     min="0"
@@ -2880,7 +2880,12 @@ export function QuoteImportModal({
                                         ...q,
                                         lineItems: q.lineItems.map((li) =>
                                           li.id === item.id
-                                            ? { ...li, guestThreshold: Number.isNaN(val) ? 0 : val }
+                                            ? {
+                                                ...li,
+                                                guestThreshold: Number.isNaN(val)
+                                                  ? (item.pricingModel === 'per_person' ? undefined : 0)
+                                                  : val,
+                                              }
                                             : li
                                         ),
                                       }));

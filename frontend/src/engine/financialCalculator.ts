@@ -478,7 +478,7 @@ export function calculateQuoteFinancials(
         ratioGuests: addOn.ratioDivisor,
         unitLabel: addOn.unitLabel,
         minGuests: addOn.minGuests ?? 0,
-        guestThreshold: addOn.minGuests ?? 0,
+        guestThreshold: addOn.pricingModel === 'per_extra_guest' ? (addOn.minGuests ?? 0) : undefined,
         eventId: addOn.eventId,
         packageId: addOn.packageId,
         percentageBasis: addOn.percentageBasis,
@@ -514,6 +514,7 @@ export function calculateQuoteFinancials(
     baseSubtotal, selectedAddOnsPreTax, confirmedExtraFeesPreTax, paymentOptionAdjustment,
     taxRate, taxNotStated, unresolvedPackageSelection, unresolvedPackagePrice,
     unresolvedConflictsCount, unresolvedMandatoryFeesCount, unresolvedPercentageCount,
+    unresolvedPricingRuleCount,
   } = result;
   const isCurrencyUnknown = quote.currency === 'UNKNOWN';
   const gratuityUnresolved = result.gratuityAmount === null;
@@ -580,6 +581,11 @@ export function calculateQuoteFinancials(
       `Confirm the calculation basis for ${unresolvedPercentageCount} percentage-based ${
         unresolvedPercentageCount === 1 ? 'charge' : 'charges'
       } before approving, or Save as Draft.`
+    );
+  }
+  if (unresolvedPricingRuleCount > 0) {
+    blockingReasons.push(
+      'Resolve the ambiguous or conflicting guest-tier pricing rule before approving, or Save as Draft.'
     );
   }
   if (quote.sourceWarnings && quote.sourceWarnings.length > 0 && !quote.sourceWarningsAcknowledged) {

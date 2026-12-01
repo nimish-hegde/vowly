@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { calculateQuote } from '../shared/finance/calculator.ts';
 import test from 'node:test';
 import { calculateQuoteTotal, resolveRelativeDeadlineDate } from './calculator.ts';
 import { extractQuote, normalizeProviderResponse, validateAttachments } from './extractor.ts';
@@ -683,4 +684,125 @@ test('Codex parity: whole-subtotal gratuity includes mandatory percentage fees a
   assert.equal(pkgCalc.gratuityUnresolved, true);
   assert.equal(pkgCalc.gratuityAmount, null);
   assert.equal(pkgCalc.isEstimateComplete, false);
+});
+
+test('Harbourview Catering tiered replacement pricing, additive surcharges, same-rate tiers, and ambiguous blockers', () => {
+  const baseQuote: ExtractedQuote = {
+    vendorName: 'Harbourview Catering',
+    category: 'catering',
+    events: ['Reception'],
+    quoteKind: 'initial',
+    currency: 'CAD',
+    taxStatus: 'included',
+    gratuityStatus: 'included',
+    lineItems: [
+      {
+        label: 'Buffet package (up to 120 guests)',
+        pricingType: 'per_person',
+        amount: 75,
+        guestThreshold: 120,
+        chargeType: 'mandatory',
+        sourceExcerpt: '$75/person for up to 120 guests',
+      },
+      {
+        label: 'Extra guest fee above 120',
+        pricingType: 'per_extra_guest',
+        amount: 85,
+        guestThreshold: 120,
+        chargeType: 'mandatory',
+        sourceExcerpt: '$85/person for each extra guest',
+      },
+    ],
+    openQuestions: [],
+  };
+
+  assert.equal(calculateQuoteTotal(baseQuote, { guestCount: 100 }).knownSubtotal, 7500);
+  assert.equal(calculateQuoteTotal(baseQuote, { guestCount: 120 }).knownSubtotal, 9000);
+  assert.equal(calculateQuoteTotal(baseQuote, { guestCount: 150 }).knownSubtotal, 11550);
+  assert.equal(calculateQuoteTotal(baseQuote, { guestCount: 200 }).knownSubtotal, 15800);
+
+  // Legitimate minimum guest floor preserved alongside tier cap
+  const withMin: ExtractedQuote = {
+    ...baseQuote,
+    lineItems: [
+      { ...baseQuote.lineItems[0]!, minGuests: 100 },
+      baseQuote.lineItems[1]!,
+    ],
+  };
+  assert.equal(calculateQuoteTotal(withMin, { guestCount: 80 }).knownSubtotal, 7500);
+  assert.equal(calculateQuoteTotal(withMin, { guestCount: 150 }).knownSubtotal, 11550);
+
+  // Additive surcharge: uncapped base per_person + $10/extra guest above 120
+  const additive: ExtractedQuote = {
+    ...baseQuote,
+    lineItems: [
+      {
+        label: 'Buffet package',
+        pricingType: 'per_person',
+        amount: 75,
+        chargeType: 'mandatory',
+        sourceExcerpt: '$75/person for all guests',
+      },
+      {
+        label: 'Late-addition surcharge above 120',
+        pricingType: 'per_extra_guest',
+        amount: 10,
+        guestThreshold: 120,
+        chargeType: 'mandatory',
+        sourceExcerpt: '$10/extra guest above 120',
+      },
+    ],
+  };
+  assert.equal(calculateQuoteTotal(additive, { guestCount: 100 }).knownSubtotal, 7500);
+  assert.equal(calculateQuoteTotal(additive, { guestCount: 150 }).knownSubtotal, 11550);
+  assert.equal(calculateQuoteTotal(additive, { guestCount: 200 }).knownSubtotal, 15800);
+
+  // Same-rate tiers: both uncapped+deduped and capped+non-deduped yield $11,250 at 150 guests
+  const sameRateUncapped: ExtractedQuote = {
+    ...baseQuote,
+    lineItems: [
+      { ...additive.lineItems[0]! },
+      { ...baseQuote.lineItems[1]!, amount: 75 },
+    ],
+  };
+  const sameRateCapped: ExtractedQuote = {
+    ...baseQuote,
+    lineItems: [
+      { ...baseQuote.lineItems[0]! },
+      { ...baseQuote.lineItems[1]!, amount: 75 },
+    ],
+  };
+  assert.equal(calculateQuoteTotal(sameRateUncapped, { guestCount: 150 }).knownSubtotal, 11250);
+  assert.equal(calculateQuoteTotal(sameRateCapped, { guestCount: 150 }).knownSubtotal, 11250);
+
+  // Ambiguous / unresolvable tier rules block approval
+  const missingThreshold: ExtractedQuote = {
+    ...baseQuote,
+    lineItems: [
+      additive.lineItems[0]!,
+      { ...baseQuote.lineItems[1]!, guestThreshold: undefined },
+    ],
+  };
+  const mismatchedThresholds: ExtractedQuote = {
+    ...baseQuote,
+    lineItems: [
+      baseQuote.lineItems[0]!,
+      { ...baseQuote.lineItems[1]!, guestThreshold: 150 },
+    ],
+  };
+  const contradictoryMinAndCap: ExtractedQuote = {
+    ...baseQuote,
+    lineItems: [
+      { ...baseQuote.lineItems[0]!, minGuests: 150, guestThreshold: 120 },
+      baseQuote.lineItems[1]!,
+    ],
+  };
+
+  for (const invalidQuote of [missingThreshold, mismatchedThresholds, contradictoryMinAndCap]) {
+    const res = calculateQuoteTotal(invalidQuote, { guestCount: 150 });
+    assert.ok(res.unknownItems.length > 0);
+    assert.equal(res.isEstimateComplete, false);
+    const shared = calculateQuote(invalidQuote, { guestCount: 150 });
+    assert.ok(shared.blockers.includes('pricing_rule'));
+  }
 });

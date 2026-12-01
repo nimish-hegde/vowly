@@ -2010,3 +2010,93 @@ test('optional hourly add-ons retain billable units alongside unrequested overti
   const explicitUnits = { ...selected, addOns: selected.addOns.map((item) => ({ ...item, quantity: 2 })) };
   assert.equal(calculateQuoteFinancials(explicitUnits, [], [], undefined, 8).preTaxTotal, 1500);
 });
+
+test('Harbourview Catering tiered per-person parity, additive surcharges, per_person add-ons, and approval blockers', () => {
+  const { quote: tieredQuote } = mapBackendExtractionToFrontendResult(
+    {
+      session: {
+        id: 's-harbourview-tiered',
+        draftQuote: {
+          vendorName: 'Harbourview Catering',
+          category: 'catering',
+          events: ['Reception'],
+          quoteKind: 'initial',
+          currency: 'CAD',
+          taxStatus: 'included',
+          gratuityStatus: 'included',
+          lineItems: [
+            {
+              label: 'Buffet package (up to 120 guests)',
+              pricingType: 'per_person',
+              amount: 75,
+              guestThreshold: 120,
+              chargeType: 'mandatory',
+              sourceExcerpt: '$75/person for up to 120 guests',
+            },
+            {
+              label: 'Extra guest fee above 120',
+              pricingType: 'per_extra_guest',
+              amount: 85,
+              guestThreshold: 120,
+              chargeType: 'mandatory',
+              sourceExcerpt: '$85/person for each extra guest',
+            },
+            {
+              label: 'Late-night dessert station',
+              pricingType: 'per_person',
+              amount: 10,
+              minGuests: 50,
+              chargeType: 'optional',
+              optionalAddon: true,
+              sourceExcerpt: 'Optional late-night dessert station: $10/person (min 50 guests)',
+            },
+          ],
+          openQuestions: [],
+        },
+        sourceWarnings: [],
+      },
+    },
+    { sourceType: 'pasted_message', sourceChannel: 'Regression fixture', rawText: '', guestCount: 150 },
+  );
+
+  assert.equal(calculateQuoteFinancials(tieredQuote, [], [], 100).preTaxTotal, 7500);
+  assert.equal(calculateQuoteFinancials(tieredQuote, [], [], 120).preTaxTotal, 9000);
+  assert.equal(calculateQuoteFinancials(tieredQuote, [], [], 150).preTaxTotal, 11550);
+  assert.equal(calculateQuoteFinancials(tieredQuote, [], [], 200).preTaxTotal, 15800);
+
+  // Optional per_person add-on with minGuests must NOT be capped at minGuests (50) when guestCount is 150
+  const withAddOn = { ...tieredQuote, addOns: tieredQuote.addOns.map((a) => ({ ...a, selected: true })) };
+  assert.equal(calculateQuoteFinancials(withAddOn, [], [], 150).preTaxTotal, 11550 + 1500);
+
+  // Ambiguous / mismatched tier threshold blocks approval in calculateQuoteFinancials & applyApproveQuote
+  const mismatched = {
+    ...tieredQuote,
+    lineItems: tieredQuote.lineItems.map((li) =>
+      li.pricingModel === 'per_extra_guest' ? { ...li, guestThreshold: 150 } : li
+    ),
+  };
+  const mismatchedCalc = calculateQuoteFinancials(mismatched, [], [], 150);
+  assert.ok(mismatchedCalc.blockingReasons.some((r) => /guest-tier pricing/i.test(r)));
+
+  const ws = createDemoWorkspace();
+  const approval = applyApproveQuote(
+    ws,
+    null,
+    {
+      name: 'Harbourview Catering',
+      category: 'catering',
+      eventIds: [ws.events[0]!.id],
+      location: 'Montréal',
+      contactName: '',
+      contactEmail: '',
+      contactPhone: '',
+      status: 'Quoted',
+      isPreferred: false,
+      notes: '',
+    },
+    mismatched,
+    'ven-harbourview-ambiguous',
+  );
+  assert.equal(approval.approved, false);
+  assert.ok(approval.blockingReasons.some((r) => /guest-tier pricing/i.test(r)));
+});
