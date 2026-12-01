@@ -2,9 +2,25 @@
 
 ## Unreleased
 
-- Quote review calculates overtime against the selected photography package. Ambiguous saved estimates retain their amount until reviewed. Offline calculation parity passed all 30 frozen cases. [Issue #16](https://github.com/nimish-hegde/vowly/issues/16)
+- Follow the [pilot backlog](https://github.com/nimish-hegde/vowly/issues) for planned `v0.6` persistence, authentication, and helper-delegation work (`#4`, `#5`, `#18`–`#20`).
 
-Follow the [pilot backlog](https://github.com/nimish-hegde/vowly/issues) for planned work. Add completed user-facing improvements here with a link to the PR and any measured result.
+## November 27–30, 2026 — Pilot readiness foundations (`v0.6` milestones `#15`, `#16`, `#21`, `#17`, `#1`, `#7`, `#18`, `#20`)
+
+- **Authenticated text quote extraction with durable spending limits (`#31` / `#20`):** Added consent-gated pasted-text extraction for approved workspace members backed by serialized Postgres reservations against a US$5 monthly gross cap and pilot attempt limits; live inference seeds disabled pending PM activation gate.
+- **Invite-only owner workspace persistence (`#30` / `#20`):** Added Supabase-backed workspace persistence with row-level security, concurrency conflict detection, and idempotent write retries for approved testers.
+- **Restricted pilot sign-in & private staging (`#29` / `#20`):** Added Supabase Google OAuth with server-checked tester allowlist and private Montréal Cloud Run staging.
+- **Reversible vendor archiving (`#28` / `#18`):** Added vendor archive/restore and archived filter while blocking archival of vendors with bookings, contracts, or payments.
+- **Onboarding currency & failed-import recovery (`#27` / `#7`):** Added CAD/USD scratch onboarding selector and manual incomplete-quote recovery preserving the original source after extraction failure.
+- **Pre-approval quote revision review (`#26` / `#1`):** Added side-by-side previous vs. proposed revision comparison with source evidence, pre-tax/all-in/projected budget impact preview, omitted-charge and sibling-tier preservation, duplicate/replay and stale-draft protection, immutable booked contracts and paid payments, and scoped confirmation gates for coupled financial amendments (`156` frontend tests passing).
+- **Category-aware vendor & package comparison (`#25` / `#17`):** Extended `VendorComparisonView` across categories (venue, catering, photography, DJ, decor) using structured inclusions, delivery terms, itemized extras, and side-by-side package tiers without mutating saved workspace state.
+- **Extraction accuracy improvements (`#24` / `#21`):** Improved `gemini-3.5-flash-lite` strict all-in accuracy on the frozen 30-case multimodal holdout from `22/30` (`7` critical financial errors) to **`29/30 (96.7%)`** with **`0` critical financial errors** and **`0` currency guesses** (`67/70` across the 70-case legacy + dev suite, `0` critical errors).
+- **Shared deterministic financial engine (`#23` / `#16`):** Consolidated quote arithmetic into `shared/finance/calculator.ts` with **`30/30` frozen multimodal calculation parity** (`33/33` parity tests passing).
+- **30-case multimodal holdout & Gemini model benchmark (`#22` / `#15`):** Shipped frozen synthetic multimodal benchmark (`eval-data/held-out-v3-multimodal/`) and retained `gemini-3.5-flash-lite` (`gemini-flash-lite-latest`) as the default extraction model.
+
+## November 26, 2026 — Real multimodal AI quote import & progressive-disclosure review (`v0.5`, `#13`)
+
+- Connected the React workspace to server-side Gemini multimodal quote extraction (text, images, and PDFs) via `/api/extract`, preserving explicit offline demo presets without silent mock fallbacks.
+- Added mutually exclusive package tiers (`packages[]`, `selectedPackageId`) with package-scoped terms/tax/gratuity, conditional overtime & extra-guest thresholds, explicit `'unspecified'` tax handling, legacy quote re-review gates, and manual editing with dated revision history (`66/66` live Gemini cases, `0` critical financial errors; `3/3` live multimodal checks).
 
 ## November 24, 2026 — Interactive React frontend prototype (`v0.4`, mock mode)
 

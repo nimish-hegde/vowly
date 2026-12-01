@@ -45,4 +45,4 @@ Start the local servers (`PORT=3001 EXTRACTOR_PROVIDER=gemini npm run ui` and `c
 1. Scan changed files to confirm **0 API keys, credentials, or personal wedding data** are committed and no raw uploaded documents are logged.
 2. Obtain an **independent code review** (Codex PR review and/or a separate review subagent) for significant changes, address all findings, and add regression tests for caught bugs.
 3. Post the full verification summary (offline tests, live evals, browser UAT/UX results, unresolved issues, and follow-up work) on the PR.
-4. **Stop and wait for explicit PM approval before merging.**
+4. **Stop and wait for explicit PM approval before merging.** (PR merge approval is Gate 1; before enabling live AI for users or onboarding real couples, also verify Gate 2 and Gate 3 in `docs/AI_PM_PLAYBOOK.md` §4.)

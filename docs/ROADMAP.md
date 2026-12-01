@@ -1,8 +1,8 @@
 # Vowly Roadmap & Decision Log
 
-**Last updated:** November 29, 2026
+**Last updated:** November 30, 2026
 
-**Related docs:** [Product spec](PRODUCT_SPEC.md) · [AI eval report](EVAL_REPORT.md) · [Changelog](../CHANGELOG.md) · [Agent instructions](../AGENTS.md)
+**Related docs:** [Product spec](PRODUCT_SPEC.md) · [AI PM playbook](AI_PM_PLAYBOOK.md) · [AI eval report](EVAL_REPORT.md) · [Changelog](../CHANGELOG.md) · [Agent instructions](../AGENTS.md)
 
 This document is the single living tracker for Vowly milestones, PM-owned acceptance criteria, unit-economics observations, and versioned ship/hold decisions. Avoid duplicating detailed benchmark tables from [EVAL_REPORT.md](EVAL_REPORT.md) or release bullet points from [CHANGELOG.md](../CHANGELOG.md); link to them instead.
 
@@ -17,22 +17,27 @@ This document is the single living tracker for Vowly milestones, PM-owned accept
 | **v0.4** | Interactive React frontend prototype (`frontend/`, mock mode) & financial safeguards | Production build + type-check pass; centralized booking eligibility across all entry points; draft revision isolation; unpaid-by-default deposits; 0 secrets/personal data. | Done (`#12`) | Shipped |
 | **v0.4.x (Framework)** | Reusable Antigravity development framework (`AGENTS.md`, 4 workflow skills, roadmap/decision log, PR template) | Persistent rules cover architecture, financial safeguards, eval standards, UX metrics, agent orchestration, and PM gates; zero application code changes. | Done (`#14`) | Shipped |
 | **v0.5** | Real multimodal AI quote import & progressive-disclosure quote review | Real Gemini text/image/PDF extraction via server-side API; mutually exclusive packages & package-scoped terms; conditional overtime & extra-guest thresholds; unknown tax booking gate; manual editing with revision history; live Gemini evals with **0 critical financial errors** and **0 currency guesses**; browser E2E UAT passing. | Done (`#13`) | **Shipped** (`a0b942c`) — `53/53` backend, `17/17` frontend, `66/66` mock & `66/66` live Gemini (`0` blockers) |
-| **v0.6** | Private pilot readiness: multimodal holdout & model benchmark (`#15`), shared deterministic financial engine (`#16`), extraction accuracy (`#21`), category-aware comparison (`#17`), follow-up delegation (`#4`), backend persistence & partner collaboration (`#20`, `#5`) | Shared backend/frontend deterministic engine (`30/30` parity); frozen 30-case multimodal benchmark; `0` critical financial errors on live evals; category-aware vendor & package comparison; auth, persistence, and helper-link delegation (`#4`, `#5`). | **In progress.** `#15`, `#16`, `#17`, and `#21` shipped. Restricted sign-in, private staging, and owner workspace persistence are complete under `#20`. Text extraction is in review. | In progress |
+| **v0.6** | Private pilot readiness: multimodal holdout & model benchmark (`#15`), shared deterministic financial engine (`#16`), extraction accuracy (`#21`), category-aware comparison (`#17`), pre-approval quote revision review (`#1`), onboarding currency & manual recovery (`#7`), follow-up delegation (`#4`), backend persistence & partner collaboration (`#20`, `#5`) | Shared backend/frontend deterministic engine (`30/30` parity); frozen 30-case multimodal benchmark; `0` critical financial errors on live evals; category-aware vendor & package comparison; pre-approval revision review; auth, persistence, spending controls, and helper-link delegation (`#4`, `#5`). | **In progress.** `#1`, `#7`, `#15`, `#16`, `#17`, and `#21` shipped. Restricted sign-in (`#29`), private staging, owner workspace persistence (`#30`), and authenticated text extraction with durable spending limits (`#31`) shipped under `#20`; live inference remains gated. | In progress |
 | **v0.7+** | Vendor/event/budget UX polish & scale | Vendor archiving & duplicate management (`#18`), event/budget setup improvements (`#19`), Google Places autocomplete, and multi-installment booking schedules. | Basic archiving shipped in [PR #28](https://github.com/nimish-hegde/vowly/pull/28). Duplicate detection and vendor merging are deferred. Other improvements are planned. | Partially shipped |
 
 ---
 
-## UX & Unit-Economics Metrics Tracked Per Release
+## AI Product & Pilot Metrics (4 Pillars)
 
-| Metric | Target / Guardrail | Source |
-|---|---|---|
-| Critical financial errors (live evals) | **0** (release blocker) | `npm run eval -- --provider gemini` |
-| Unsupported currency guesses (live evals) | **0** (release blocker) | `npm run eval -- --provider gemini` |
-| Missed mandatory charges / false positives | Tracked per split in eval failure analysis | [EVAL_REPORT.md](EVAL_REPORT.md) |
-| Human correction rate (fields edited per quote) | Downward trend across milestones | `src/telemetry.ts` & UAT logs |
-| Time to a correct vendor comparison | Measured during browser UAT / pilot | Manual & browser UAT notes |
-| Comprehension without rereading original quote | Verified for pricing, inclusions, missing info & payment terms | Browser UAT checklist |
-| Cost per successful extraction / accepted quote | Recorded per live model version; informs pilot unit economics | `src/telemetry.ts` & `src/eval.ts` |
+Distinguishes **Observed** metrics (currently instrumented in evals, telemetry, or UAT) from **Proposed Pilot Metrics** (planned for moderated pilot observation; not yet instrumented in telemetry). See [AI PM playbook](AI_PM_PLAYBOOK.md) for MVQ tier definitions and Go/No-Go gates.
+
+| Pillar | Metric | Target / Guardrail | Measurement Status & Source |
+|---|---|---|---|
+| **Customer Value** | Time to correct vendor decision | Downward / fast comparison (pilot target) | **Proposed pilot metric (unmeasured)** — participant decision timing remains for pilot UAT; automated UAT only measured UI navigation/render latency (`~0.32s–1s`, `D-003` / `D-010`) |
+| **Customer Value** | Comprehension without rereading original quote | Verified for pricing, inclusions, missing info & payment terms | **Observed in UAT** (automated/manual checklists) · **Proposed pilot metric** |
+| **Customer Value** | Revision return rate | Low repeat-review churn on amended quotes | **Proposed pilot metric** (not yet instrumented) |
+| **AI Quality** | Critical financial errors & unsupported currency guesses | **0** (MVQ Tier 1 mandatory safeguard) | **Observed** (`npm run eval -- --provider gemini`) |
+| **AI Quality** | Strict E2E accuracy & source grounding | ≥95% strict live E2E; verbatim/local-span grounding | **Observed** (`src/eval.ts`, [EVAL_REPORT.md](EVAL_REPORT.md)) |
+| **AI Quality** | Missing financial obligations / missed mandatory charges | Tracked per split; `0` silent omissions in pilot | **Observed in evals** (`src/eval.ts`) · **Proposed pilot metric** |
+| **Trust** | Actual user correction effort (fields edited per quote) | Downward trend across milestones | **Observed** (`src/telemetry.ts` & UAT) · **Proposed pilot metric** |
+| **Trust** | Silent/unblocked error exposure & manual fallback rate | `0` unblocked bad totals; graceful manual recovery | **Proposed pilot metric** (not yet instrumented) |
+| **Unit Economics** | Cost per successful extraction & latency (excl./incl. retries) | Recorded per resolved model version | **Observed** (`src/telemetry.ts` & `src/eval.ts`) |
+| **Unit Economics** | Cost per accepted quote | Tracked as review-to-approval telemetry matures | **Proposed pilot metric** (not yet instrumented end-to-end) |
 
 *Baseline reference (`v0.3`, `gemini-3.5-flash-lite`, 60 cases): `$0.01683` total estimated paid cost across 60 extractions (~`$0.00028` per extraction), ~`1.90s` avg latency, `59/60` (`98.3%`) live end-to-end accuracy, `0` critical financial errors. Latest `v0.5` (`a0b942c`, 66 cases): `66/66 (100.0%)`, `0` critical financial errors, `1,775 ms` avg latency excl. retries, `$0.03101` est. paid cost (~`$0.000470` per extraction).*
 
