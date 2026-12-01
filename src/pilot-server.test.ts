@@ -8,6 +8,8 @@ import type { PilotWorkspaceOptions } from './pilot-workspace-http.ts';
 import { WorkspaceConflict, type WorkspaceRecord } from './pilot-workspaces.ts';
 import type { ExtractionReservation } from './pilot-extraction-ledger.ts';
 import type { ExtractedQuote } from './types.ts';
+import type { PilotAttachments } from './pilot-attachments.ts';
+import { applyPilotWorkspaceAction } from './pilot-workspace-actions.ts';
 
 const origin = 'https://pilot.example.test';
 const supabase = 'https://supabase.example.test';
@@ -316,4 +318,238 @@ test('text inference uses current workspace access and a reservation before any 
   removeTester();
   assert.equal((await post(body)).status, 401);
   assert.equal(calls, 2);
+});
+
+test('pilot attachment uploads default to disabled and enforce workspace isolation, security headers, and cleanup', async (t) => {
+  const wsA = randomUUID();
+  const wsB = randomUUID();
+  const ownerA = '00000000-0000-4000-8000-000000000001';
+  const validPng = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  const validPdf = Buffer.from(
+    await (await (await import('pdf-lib')).PDFDocument.create().then((d) => { d.addPage([100, 100]); return d.save(); })),
+  );
+
+  // 1. Disabled-by-default check when attachments service is omitted
+  const disabledSetup = await setup(t, {
+    assets: { page: '', assets: new Map() },
+    workspaces: {
+      async get(token) {
+        return { version: 1, workspace: { id: token === 'synthetic-allowed' ? wsA : wsB } } as WorkspaceRecord;
+      },
+      async create() { throw new Error('unused'); },
+      async replay() { return null; },
+      async save() { throw new Error('unused'); },
+    },
+  });
+  const disabledCookie = await disabledSetup.session();
+  const disabledStatus = await disabledSetup.request(`/api/pilot/attachments/status?workspaceId=${wsA}`, {
+    headers: { Cookie: disabledCookie },
+  });
+  assert.equal((await disabledStatus.json() as { enabled: boolean }).enabled, false);
+  const disabledUpload = await disabledSetup.request('/api/pilot/attachments', {
+    method: 'POST',
+    headers: { Cookie: disabledCookie, Origin: origin },
+  });
+  assert.equal(disabledUpload.status, 503);
+
+  // 2. Enabled synthetic storage + workspace isolation check
+  const store = new Map<string, { meta: Awaited<ReturnType<PilotAttachments['create']>>; bytes: Buffer }>();
+  const records = new Map<string, WorkspaceRecord>([
+    ['synthetic-allowed', {
+      version: 1,
+      workspace: {
+        id: wsA, name: 'A', coupleNames: 'A', location: '', dateRangeLabel: '', weddingStyle: '',
+        currency: 'CAD', budgetTarget: null, isDemoWorkspace: false, partners: [], events: [],
+        vendors: [], manualExpenses: [], payments: [], tasks: [], activities: [],
+      },
+    }],
+    ['synthetic-other-owner', {
+      version: 1,
+      workspace: {
+        id: wsB, name: 'B', coupleNames: 'B', location: '', dateRangeLabel: '', weddingStyle: '',
+        currency: 'CAD', budgetTarget: null, isDemoWorkspace: false, partners: [], events: [],
+        vendors: [], manualExpenses: [], payments: [], tasks: [], activities: [],
+      },
+    }],
+  ]);
+  const attachments: PilotAttachments = {
+    scanner: { async scan() { return { clean: true }; } },
+    async create(identity, workspaceId, validated, bytes) {
+      assert.equal(identity.userId, ownerA);
+      const attachmentId = randomUUID();
+      const meta = {
+        attachmentId,
+        workspaceId,
+        fileName: validated.fileName,
+        mimeType: validated.mimeType,
+        sizeBytes: validated.sizeBytes,
+        sha256: validated.sha256,
+        pageCount: validated.pageCount,
+      };
+      store.set(attachmentId, { meta, bytes });
+      return meta;
+    },
+    async get(identity, workspaceId, attachmentId) {
+      const entry = store.get(attachmentId);
+      if (!entry || entry.meta.workspaceId !== workspaceId || identity.userId !== ownerA) return null;
+      return { metadata: entry.meta, bytes: entry.bytes };
+    },
+    async getMetadata(identity, workspaceId, attachmentId) {
+      const entry = store.get(attachmentId);
+      if (!entry || entry.meta.workspaceId !== workspaceId || identity.userId !== ownerA) return null;
+      return entry.meta;
+    },
+    async hasReady(identity, workspaceId, attachmentId) {
+      return Boolean(await this.getMetadata(identity, workspaceId, attachmentId));
+    },
+    async remove(identity, workspaceId, attachmentId) {
+      const entry = store.get(attachmentId);
+      if (!entry || entry.meta.workspaceId !== workspaceId || identity.userId !== ownerA) return false;
+      store.delete(attachmentId);
+      return true;
+    },
+  };
+
+  const enabledSetup = await setup(t, {
+    assets: { page: '', assets: new Map() },
+    workspaces: {
+      async get(token) { return records.get(token) ?? null; },
+      async create() { throw new Error('unused'); },
+      async replay() { return null; },
+      async save(identity, _workspaceId, version, _operationId, next) {
+        const key = identity.userId === ownerA ? 'synthetic-allowed' : 'synthetic-other-owner';
+        const updated = { version: version + 1, workspace: next };
+        records.set(key, updated);
+        return updated;
+      },
+    },
+    attachments,
+  });
+
+  const cookieA = await enabledSetup.session('synthetic-allowed');
+  const cookieB = await enabledSetup.session('synthetic-other-owner');
+
+  const uploadFile = async (cookie: string, workspaceId: string, bytes: Buffer, name: string, mime: string, from = origin) => {
+    const form = new FormData();
+    form.append('workspaceId', workspaceId);
+    form.append('file', new Blob([new Uint8Array(bytes)], { type: mime }), name);
+    return enabledSetup.request('/api/pilot/attachments', {
+      method: 'POST',
+      headers: { Cookie: cookie, Origin: from },
+      body: form,
+    });
+  };
+
+  assert.equal((await uploadFile('', wsA, validPng, 'quote.png', 'image/png')).status, 401);
+  assert.equal((await uploadFile(cookieA, wsA, validPng, 'quote.png', 'image/png', 'https://evil.example.test')).status, 403);
+  assert.equal((await uploadFile(cookieB, wsA, validPng, 'quote.png', 'image/png')).status, 403);
+
+  const pngRes = await uploadFile(cookieA, wsA, validPng, 'quote.png', 'image/png');
+  assert.equal(pngRes.status, 201);
+  const { attachment: pngMeta } = await pngRes.json() as { attachment: { attachmentId: string; fileName: string; mimeType: string; sizeBytes: number } };
+
+  const pdfRes = await uploadFile(cookieA, wsA, validPdf, 'brochure.pdf', 'application/pdf');
+  assert.equal(pdfRes.status, 201);
+  const { attachment: pdfMeta } = await pdfRes.json() as { attachment: { attachmentId: string; fileName: string; mimeType: string; sizeBytes: number } };
+
+  // Authorized retrieval headers & cross-workspace denial
+  const pngGet = await enabledSetup.request(`/api/pilot/attachments/${pngMeta.attachmentId}?workspaceId=${wsA}`, {
+    headers: { Cookie: cookieA },
+  });
+  assert.equal(pngGet.status, 200);
+  assert.equal(pngGet.headers.get('cache-control'), 'no-store');
+  assert.equal(pngGet.headers.get('x-content-type-options'), 'nosniff');
+  assert.match(pngGet.headers.get('content-disposition') ?? '', /^inline;/);
+
+  const pdfGet = await enabledSetup.request(`/api/pilot/attachments/${pdfMeta.attachmentId}?workspaceId=${wsA}`, {
+    headers: { Cookie: cookieA },
+  });
+  assert.equal(pdfGet.status, 200);
+  assert.match(pdfGet.headers.get('content-disposition') ?? '', /^attachment;/);
+
+  assert.equal(
+    (await enabledSetup.request(`/api/pilot/attachments/${pngMeta.attachmentId}?workspaceId=${wsA}`, { headers: { Cookie: cookieB } })).status,
+    403,
+  );
+  assert.equal(
+    (await enabledSetup.request(`/api/pilot/attachments/${pngMeta.attachmentId}?workspaceId=${wsB}`, { headers: { Cookie: cookieB } })).status,
+    404,
+  );
+
+  // Reject spoofed attachmentRef metadata on quote approval
+  const baseQuote = {
+    id: 'q-1', title: 'Manual quote', approvalState: 'draft', quoteKind: 'personalized',
+    receivedDate: '2026-11-30', sourceType: 'pdf', sourceChannel: 'Uploaded PDF Quote',
+    sourceText: '', manualEntry: true, currency: 'CAD', currencySource: 'user_confirmed',
+    taxHandling: 'included',
+    lineItems: [{ id: 'li-1', label: 'Venue', pricingModel: 'flat', unitPrice: 500 }],
+    addOns: [], unconfirmedFees: [], conflicts: [], inclusions: [], paymentTermsSummary: '',
+    clarificationQuestions: [], evidenceSpans: [],
+  };
+  const vendorDetails = {
+    name: 'Venue A', category: 'venue', eventIds: [], location: '', contactName: '',
+    contactEmail: '', contactPhone: '', status: 'Quoted', isPreferred: true, notes: '',
+  };
+  const postAction = (action: unknown, authCookie = cookieA) => enabledSetup.request('/api/pilot/workspace/actions', {
+    method: 'POST',
+    headers: { Cookie: authCookie, Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      workspaceId: authCookie === cookieA ? wsA : wsB,
+      version: records.get(authCookie === cookieA ? 'synthetic-allowed' : 'synthetic-other-owner')!.version,
+      operationId: randomUUID(),
+      action,
+    }),
+  });
+  const spoofedRes = await postAction({
+    type: 'approveQuote',
+    args: [null, vendorDetails, { ...baseQuote, attachmentRef: { ...pdfMeta, sizeBytes: 999999 } }, null, 'ven-1'],
+  });
+  assert.equal(spoofedRes.status, 422);
+
+  // User B cannot attach User A's attachmentId
+  const crossWsLink = await postAction({
+    type: 'approveQuote',
+    args: [null, vendorDetails, { ...baseQuote, attachmentRef: pdfMeta }, null, 'ven-b'],
+  }, cookieB);
+  assert.equal(crossWsLink.status, 422);
+
+  // Valid attachment link succeeds, and deletion removes Storage object cleanly
+  const okLink = await postAction({
+    type: 'approveQuote',
+    args: [null, vendorDetails, { ...baseQuote, attachmentRef: pdfMeta }, null, 'ven-1'],
+  });
+  assert.equal(okLink.status, 200);
+
+  // User B cannot delete User A's attachment; User A can delete and unlink
+  assert.equal(
+    (await enabledSetup.request(`/api/pilot/attachments/${pdfMeta.attachmentId}?workspaceId=${wsA}`, {
+      method: 'DELETE',
+      headers: { Cookie: cookieB, Origin: origin },
+    })).status,
+    403,
+  );
+  const unlinkRes = await postAction({
+    type: 'removeQuoteAttachment',
+    args: ['ven-1', 'q-1', pdfMeta.attachmentId],
+  });
+  assert.equal(unlinkRes.status, 200);
+  const delRes = await enabledSetup.request(`/api/pilot/attachments/${pdfMeta.attachmentId}?workspaceId=${wsA}`, {
+    method: 'DELETE',
+    headers: { Cookie: cookieA, Origin: origin },
+  });
+  assert.equal(delRes.status, 200);
+  assert.equal(
+    (await enabledSetup.request(`/api/pilot/attachments/${pdfMeta.attachmentId}?workspaceId=${wsA}`, {
+      headers: { Cookie: cookieA },
+    })).status,
+    404,
+  );
+  // Sanity check financial math survived unlinking
+  const finalWs = records.get('synthetic-allowed')!.workspace;
+  assert.equal(finalWs.vendors[0]?.quotes[0]?.lineItems[0]?.unitPrice, 500);
+  assert.equal(finalWs.vendors[0]?.quotes[0]?.attachmentRef, undefined);
+  void applyPilotWorkspaceAction;
 });

@@ -111,10 +111,18 @@ const revisionDecision: Check = (value) =>
 const decisions: Check = (value) => record(value) && Object.keys(value).length <= 200 &&
   Object.entries(value).every(([key, decision]) => key.length <= 500 &&
     !Object.hasOwn(Object.prototype, key) && revisionDecision(decision));
+const uuid: Check = (value) => typeof value === 'string' && /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(value);
+const attachmentRefShape = object({
+  attachmentId: uuid,
+  fileName: (value) => typeof value === 'string' && value.trim().length > 0 && value.length <= 200,
+  mimeType: oneOf('application/pdf', 'image/png', 'image/jpeg'),
+  sizeBytes: (value) => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 10 * 1024 * 1024,
+});
 const quoteShape = object({
   ...taxAndGratuity, id, title: text(), approvalState: oneOf('draft', 'approved'),
   quoteKind: oneOf('personalized', 'published_brochure'), receivedDate: text(80),
-  sourceType: oneOf('pasted_message'), sourceChannel: text(), sourceText: text(65_536),
+  sourceType: oneOf('pasted_message', 'pdf', 'screenshot'), sourceChannel: text(), sourceText: text(65_536),
+  attachmentRef: optional(attachmentRefShape),
   manualEntry: optional(oneOf(true)), currency: oneOf('CAD', 'USD', 'UNKNOWN'),
   currencySource: oneOf('explicit_quote', 'inferred_canada', 'user_confirmed', 'unknown'),
   locationContext: optional(text()), taxHandling: tax, serviceDurationHours: optional(amount),
@@ -214,8 +222,8 @@ function activity(workspace: WeddingWorkspace, summary: string, category: Activi
 
 function clearQuoteClientHistory(value: unknown): Quote {
   if (!record(value)) return invalid();
-  if (value.attachmentPreview !== undefined || value.sourceType !== 'pasted_message') {
-    invalid('Attachments are unavailable in the pilot. Use manual entry with pasted text.');
+  if (value.attachmentPreview !== undefined) {
+    invalid('Embedded file previews cannot be saved in pilot mode. Upload the file as a private attachment.');
   }
   const input = { ...value };
   delete input.revisions;
@@ -260,7 +268,15 @@ function applyQuoteAction(workspace: WeddingWorkspace, args: unknown[], asDraft:
     invalid('Resume the existing draft before saving a different quote for this vendor.');
   }
   const prior = vendor?.draftQuote?.id === quote.id ? vendor.draftQuote : undefined;
-  if (prior && (prior.sourceType !== quote.sourceType || prior.sourceText !== quote.sourceText)) {
+  if (!prior && !quote.revisionDraft && (quote.sourceType === 'pdf' || quote.sourceType === 'screenshot') && !quote.attachmentRef) {
+    invalid('Upload a PDF, PNG, or JPEG file before saving this quote.');
+  }
+  if (
+    prior &&
+    (prior.sourceType !== quote.sourceType ||
+      prior.sourceText !== quote.sourceText ||
+      prior.attachmentRef?.attachmentId !== quote.attachmentRef?.attachmentId)
+  ) {
     invalid('The saved draft’s original source cannot be replaced.');
   }
   if (prior?.sourceWarnings?.length) quote.sourceWarnings = [...new Set([...prior.sourceWarnings, ...(quote.sourceWarnings ?? [])])];
@@ -397,6 +413,37 @@ export function applyPilotWorkspaceAction(workspace: WeddingWorkspace, input: un
       return applyQuoteAction(workspace, args, true);
     case 'approveQuote':
       return applyQuoteAction(workspace, args, false);
+    case 'removeQuoteAttachment': {
+      const vendor = find(workspace.vendors, first, 'Vendor');
+      if (vendor.archived) invalid('Restore this vendor before making changes.');
+      const targetQuoteId = read<string>(id, second);
+      const targetAttachmentId = read<string>(uuid, third);
+      const stripAttachment = (quote: Quote): Quote => {
+        const { attachmentRef: _removed, ...rest } = quote;
+        return rest;
+      };
+      let matched = false;
+      const quotes = vendor.quotes.map((item) => {
+        if (item.id === targetQuoteId && item.attachmentRef?.attachmentId === targetAttachmentId) {
+          matched = true;
+          return stripAttachment(item);
+        }
+        return item;
+      });
+      const draftQuote =
+        vendor.draftQuote &&
+        vendor.draftQuote.id === targetQuoteId &&
+        vendor.draftQuote.attachmentRef?.attachmentId === targetAttachmentId
+          ? ((matched = true), stripAttachment(vendor.draftQuote))
+          : vendor.draftQuote;
+      if (!matched) invalid('Attachment reference not found on this quote.');
+      const vendors = update(workspace.vendors, vendor.id, (item) => ({
+        ...item,
+        quotes,
+        ...(draftQuote !== undefined ? { draftQuote } : {}),
+      }));
+      return activity({ ...workspace, vendors }, `Removed attached source file from ${vendor.name}.`, 'quote');
+    }
     case 'confirmBooking':
       return applyBooking(workspace, first);
     case 'upsertManualExpense': {

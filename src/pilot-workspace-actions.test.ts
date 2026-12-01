@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { calculateWorkspaceFinancials } from '../frontend/src/engine/financialCalculator.ts';
 import { createManualQuoteDraft } from '../frontend/src/engine/manualQuoteDraft.ts';
 import type { WeddingWorkspace } from '../frontend/src/types/vowly.ts';
 import { applyPilotWorkspaceAction, WorkspaceActionError } from './pilot-workspace-actions.ts';
@@ -39,7 +41,10 @@ test('pilot blocks arbitrary snapshots, vendor state injection, and embedded att
   }), WorkspaceActionError);
   assert.throws(() => apply(ws, 'saveDraftQuote', null, details, {
     ...approvedQuote(), attachmentPreview: { dataUrl: 'data:application/pdf;base64,AAAA' },
-  }), /Attachments are unavailable/);
+  }), /Embedded file previews/);
+  assert.throws(() => apply(ws, 'saveDraftQuote', null, details, {
+    ...approvedQuote(), sourceType: 'pdf',
+  }), /Upload a PDF, PNG, or JPEG/);
   assert.throws(() => apply(ws, 'invitePartner', 'Synthetic partner', 'synthetic@example.test'), WorkspaceActionError);
 });
 
@@ -132,4 +137,45 @@ test('pilot event deletion keeps unrelated expenses and blocks linked record los
   const linked = apply(ws, 'upsertManualExpense', { ...expense, eventIds: [event.id] });
   assert.throws(() => apply(linked, 'deleteEvent', event.id), /linked records/);
   assert.throws(() => apply(ws, 'upsertManualExpense', { ...expense, paidAmount: 30 }), /cannot establish/);
+});
+
+test('pilot attachment linking and deletion preserve approved amounts, bookings, and payment history', () => {
+  const attachmentId = randomUUID();
+  const attachmentRef = {
+    attachmentId,
+    fileName: 'venue-quote.pdf',
+    mimeType: 'application/pdf' as const,
+    sizeBytes: 2048,
+  };
+  const quote = {
+    ...approvedQuote(),
+    sourceType: 'pdf' as const,
+    sourceChannel: 'Uploaded PDF Quote',
+    sourceText: '',
+    attachmentRef,
+  };
+  let ws = apply(workspace(), 'approveQuote', null, details, quote, null, 'vendor-a');
+  assert.deepEqual(ws.vendors[0]?.quotes[0]?.attachmentRef, attachmentRef);
+  ws = apply(ws, 'confirmBooking', {
+    vendorId: 'vendor-a',
+    contractTotal: 100,
+    milestones: [
+      { label: 'Deposit', dueDate: '2027-02-03', amount: 40, payer: 'Couple', reminderEnabled: false, status: 'Upcoming' },
+      { label: 'Balance', dueDate: '2027-06-03', amount: 60, payer: 'Couple', reminderEnabled: false, status: 'Upcoming' },
+    ],
+  });
+  ws = apply(ws, 'markPaymentPaid', ws.payments[0]!.id, 'Partner A');
+  const beforeFinance = calculateWorkspaceFinancials(ws);
+
+  const afterRemove = apply(ws, 'removeQuoteAttachment', 'vendor-a', quote.id, attachmentId);
+  const afterFinance = calculateWorkspaceFinancials(afterRemove);
+  assert.equal(afterRemove.vendors[0]?.quotes[0]?.attachmentRef, undefined);
+  assert.equal(afterRemove.vendors[0]?.quotes[0]?.approvalState, 'approved');
+  assert.equal(afterRemove.vendors[0]?.bookedContractTotal, 100);
+  assert.equal(afterRemove.payments[0]?.status, 'Paid');
+  assert.equal(afterRemove.payments[1]?.status, 'Upcoming');
+  assert.equal(afterFinance.totalEstimatedBudget, beforeFinance.totalEstimatedBudget);
+  assert.equal(afterFinance.totalCommittedBudget, beforeFinance.totalCommittedBudget);
+  assert.equal(afterFinance.totalPaidAmount, beforeFinance.totalPaidAmount);
+  assert.throws(() => apply(afterRemove, 'removeQuoteAttachment', 'vendor-a', quote.id, attachmentId), /not found/);
 });

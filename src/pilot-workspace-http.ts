@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type { PilotIdentity } from './pilot-auth.ts';
+import type { PilotAttachments } from './pilot-attachments.ts';
 import type { PilotExtractionOptions } from './pilot-extraction-http.ts';
 import { applyPilotWorkspaceAction, WorkspaceActionError } from './pilot-workspace-actions.ts';
 import { WorkspaceAccessDenied, WorkspaceConflict, type PilotWorkspaces } from './pilot-workspaces.ts';
@@ -43,6 +44,7 @@ export type PilotWorkspaceOptions = {
   workspaces: PilotWorkspaces;
   assets: ReturnType<typeof loadPilotAssets>;
   extraction?: PilotExtractionOptions;
+  attachments?: PilotAttachments;
 };
 
 export function isWorkspaceApi(path: string) {
@@ -89,6 +91,7 @@ export async function readInput(req: IncomingMessage, limit = BODY_LIMIT): Promi
 export async function handleWorkspaceApi(
   req: IncomingMessage, res: ServerResponse, path: string, origin: string,
   account: PilotIdentity, accessToken: string, db: PilotWorkspaces,
+  attachments?: PilotAttachments,
 ) {
   const identity = { userId: account.userId, accessToken };
   try {
@@ -129,6 +132,31 @@ export async function handleWorkspaceApi(
       if (!replay) throw new WorkspaceConflict();
       workspaceJson(res, 200, { record: replay });
       return;
+    }
+    const action = input.action as { type?: unknown; args?: unknown[] } | undefined;
+    if (action && (action.type === 'saveDraftQuote' || action.type === 'approveQuote') && Array.isArray(action.args)) {
+      const candidate = action.args[2];
+      if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+        const ref = (candidate as Record<string, unknown>).attachmentRef;
+        if (ref !== undefined) {
+          if (!ref || typeof ref !== 'object' || Array.isArray(ref)) {
+            throw new WorkspaceActionError('Check the uploaded file reference and try saving again.');
+          }
+          const { attachmentId, fileName, mimeType, sizeBytes } = ref as Record<string, unknown>;
+          if (typeof attachmentId !== 'string' || !UUID.test(attachmentId)) {
+            throw new WorkspaceActionError('Check the uploaded file reference and try saving again.');
+          }
+          const meta = await attachments?.getMetadata(identity, workspaceId, attachmentId);
+          if (
+            !meta ||
+            fileName !== meta.fileName ||
+            mimeType !== meta.mimeType ||
+            sizeBytes !== meta.sizeBytes
+          ) {
+            throw new WorkspaceActionError('The uploaded file is unavailable in this workspace.');
+          }
+        }
+      }
     }
     const next = applyPilotWorkspaceAction(current.workspace, input.action);
     const record = await db.save(identity, workspaceId, version, operationId, next);

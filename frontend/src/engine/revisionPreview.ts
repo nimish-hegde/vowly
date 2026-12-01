@@ -34,7 +34,7 @@ function termsKey(quote: Quote): string {
   const transportKeys = new Set([
     'id', 'evidenceId', 'sourceExcerpt', 'pageReference', 'receivedDate', 'approvalState',
     'sourceType', 'sourceChannel', 'sourceText', 'revisions', 'revisionDraft', 'revisionSources',
-    'evidenceSpans', 'attachmentPreview', 'legacyReviewAcknowledged',
+    'evidenceSpans', 'attachmentPreview', 'attachmentRef', 'legacyReviewAcknowledged',
     'targetLineItemId', 'resolvedOptionId', 'selectedPaymentOptionId',
   ]);
   const lines = [...quote.lineItems, ...(quote.packages ?? []).flatMap((pkg) => pkg.fees ?? [])];

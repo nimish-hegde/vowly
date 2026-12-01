@@ -98,6 +98,7 @@ interface WorkspaceContextValue {
     approvedQuote: Quote,
     revisionNote?: string
   ) => string | null | Promise<string | null>;
+  removeQuoteAttachment: (vendorId: string, quoteId: string, attachmentId: string) => void | Promise<boolean>;
   confirmBooking: (payload: {
     vendorId: string;
     contractTotal: number;
@@ -619,6 +620,41 @@ export function WorkspaceProvider({ children, pilot }: { children: React.ReactNo
     return targetId;
   };
 
+  const removeQuoteAttachment = (vendorId: string, quoteId: string, attachmentId: string) => {
+    const vendor = activeWorkspace.vendors.find((v) => v.id === vendorId);
+    if (!vendor || vendor.archived) return;
+    const strip = (quote: Quote): Quote => {
+      const { attachmentRef: _ref, attachmentPreview: _prev, ...rest } = quote;
+      return rest;
+    };
+    mutateActive(
+      (ws) => ({
+        ...ws,
+        vendors: ws.vendors.map((v) =>
+          v.id === vendorId
+            ? {
+                ...v,
+                quotes: v.quotes.map((q) =>
+                  q.id === quoteId && (q.attachmentRef?.attachmentId === attachmentId || q.attachmentPreview)
+                    ? strip(q)
+                    : q
+                ),
+                ...(v.draftQuote &&
+                v.draftQuote.id === quoteId &&
+                (v.draftQuote.attachmentRef?.attachmentId === attachmentId || v.draftQuote.attachmentPreview)
+                  ? { draftQuote: strip(v.draftQuote) }
+                  : {}),
+              }
+            : v
+        ),
+      }),
+      {
+        summary: `Removed attached source file from ${vendor.name}.`,
+        category: 'quote',
+      }
+    );
+  };
+
   const confirmBooking: WorkspaceContextValue['confirmBooking'] = ({
     vendorId,
     contractTotal,
@@ -872,6 +908,7 @@ export function WorkspaceProvider({ children, pilot }: { children: React.ReactNo
         toggleVendorAddOn: remote('toggleVendorAddOn', toggleVendorAddOn),
         saveDraftQuote: pilot ? (...args) => saveRemoteQuote('saveDraftQuote', args[0], args) : saveDraftQuote,
         approveQuote: pilot ? (...args) => saveRemoteQuote('approveQuote', args[0], args) : approveQuote,
+        removeQuoteAttachment: remote('removeQuoteAttachment', removeQuoteAttachment),
         confirmBooking: remote('confirmBooking', confirmBooking),
         upsertManualExpense: remote('upsertManualExpense', upsertManualExpense),
         deleteManualExpense: remote('deleteManualExpense', deleteManualExpense),
