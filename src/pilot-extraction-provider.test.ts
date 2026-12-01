@@ -48,9 +48,36 @@ test('regional extraction stays unavailable without complete verified configurat
   const fail: typeof fetch = () => assert.fail('configuration must not make requests');
   assert.equal(createPilotExtractionProvider({ GEMINI_API_KEY: 'synthetic' }, fail), null);
   assert.equal(createPilotExtractionProvider({ ...config, VOWLY_GEMINI_REGION: 'global' }, fail), null);
+  assert.equal(createPilotExtractionProvider({ ...config, VOWLY_GEMINI_REGION: 'ap' }, fail), null);
+  assert.equal(createPilotExtractionProvider({ ...config, VOWLY_GEMINI_REGION: 'us-central' }, fail), null);
   assert.equal(createPilotExtractionProvider({ ...config, VOWLY_GEMINI_INPUT_NANODOLLARS: '10' }, fail), null);
   assert.equal(createPilotExtractionProvider({ ...config, VOWLY_GEMINI_DISCLOSURE: '' }, fail), null);
   assert.equal(createPilotExtractionProvider({ ...config, K_SERVICE: undefined }, fail), null);
+});
+
+test('multi-region us and eu endpoints route to rep.googleapis.com while keeping workload auth and model pinning', async () => {
+  for (const multiRegion of ['us', 'eu'] as const) {
+    const calls: Array<{ url: URL; options?: RequestInit }> = [];
+    const fetcher: typeof fetch = async (input, options) => {
+      const url = new URL(String(input));
+      calls.push({ url, options });
+      if (url.hostname === 'metadata.google.internal') {
+        return Response.json({ access_token: 'example-workload-token' }, { headers: { 'Metadata-Flavor': 'Google' } });
+      }
+      return completion(JSON.stringify(quote), usage);
+    };
+    const provider = createPilotExtractionProvider({ ...config, VOWLY_GEMINI_REGION: multiRegion }, fetcher);
+    assert.ok(provider);
+    assert.match(provider.disclosure, new RegExp(`Google Cloud Gemini for processing in ${multiRegion}\\.`));
+    const result = await provider.extract(source);
+    assert.equal(result.quote?.vendorName, quote.vendorName);
+    assert.equal(result.actualMicros, 495);
+    assert.equal(calls.length, 2);
+    assert.equal(
+      calls[1]!.url.href,
+      `https://aiplatform.${multiRegion}.rep.googleapis.com/v1/projects/synthetic-ai/locations/${multiRegion}/publishers/google/models/gemini-3.5-flash-lite:generateContent`,
+    );
+  }
 });
 
 test('regional transport requests one text-only extraction and charges reasoning tokens', async () => {
