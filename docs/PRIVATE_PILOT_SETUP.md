@@ -56,9 +56,9 @@ The pilot serves the built React workspace at `/workspace` using the existing Go
 
 Rollback routes traffic to the last private staging revision. Leave persisted workspace rows in place for recovery. Verify database recovery with synthetic workspace data before technical pilot release.
 
-## Authenticated text extraction
+## Authenticated quote extraction
 
-The text extraction migration starts with its operator switch off. Keep both activation gates off during review and deployment preparation. The pilot endpoint accepts up to 8 KiB of pasted text from an authorized workspace member and returns a draft for existing quote review. It accepts no files. The local demo remains separate.
+The extraction migration starts with its operator switch off. Keep the activation gates off during review and deployment preparation. An authorized workspace member can submit up to 8 KiB of pasted text, one validated private PNG, JPEG or PDF, or both after explicitly consenting. The gateway loads the selected file from private Storage and returns a draft for existing quote review. The local demo remains separate.
 
 After separate PM approval, verify the provider terms, supported regional endpoint, billing SKU/rates, disabled caching and logging, and the approved disclosure. Configure the dedicated runtime identity for regional Gemini on Google Cloud. Confirm the pinned `gemini-3.5-flash-lite` model and its worst-case context and output limits. The transport uses the workload identity and has no Developer API fallback. [Google Cloud model details](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-5-flash-lite)
 
@@ -68,7 +68,8 @@ After separate PM approval, verify the provider terms, supported regional endpoi
 | `VOWLY_GEMINI_PROJECT` | Approved inference project |
 | `VOWLY_GEMINI_REGION` | Approved non-global region with model availability |
 | `VOWLY_GEMINI_INPUT_NANODOLLARS`, `VOWLY_GEMINI_OUTPUT_NANODOLLARS` | Reviewed upper rates per token in nanodollars, including reasoning at the output rate |
-| `VOWLY_GEMINI_DISCLOSURE` | Approved retention and processing disclosure shown before sending text |
+| `VOWLY_GEMINI_DISCLOSURE` | Approved retention and processing disclosure shown before sending text or a selected file |
+| `VOWLY_GEMINI_MULTIMODAL_VERIFIED` | Leave unset until PM approves Google Cloud media support and rates, scanner and private Storage readiness, privacy and retention, and live quality of at least 95% with zero critical financial errors |
 
 The database administrator can disable new inference immediately with `update pilot_private.extraction_settings set enabled = false where id;`. Requests already dispatched may still be billed. Only the administrator can enable the database switch after PM approval. The application writer has no direct access to the switch or ledger.
 

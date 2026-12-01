@@ -27,7 +27,7 @@ function completion(output: string, usageMetadata?: typeof usage, finishReason =
   });
 }
 
-function stub(response: () => Response) {
+function stub(response: () => Response, supportsAttachments = false) {
   const calls: Array<{ url: URL; options?: RequestInit }> = [];
   const fetcher: typeof fetch = async (input, options) => {
     const url = new URL(String(input));
@@ -37,7 +37,9 @@ function stub(response: () => Response) {
     }
     return response();
   };
-  const provider = createPilotExtractionProvider(config, fetcher);
+  const provider = createPilotExtractionProvider({
+    ...config, VOWLY_GEMINI_MULTIMODAL_VERIFIED: supportsAttachments ? 'true' : undefined,
+  }, fetcher);
   assert.ok(provider);
   return { provider, calls };
 }
@@ -90,6 +92,38 @@ test('unsupported source excerpts yield review warnings through the existing val
   assert.equal(result.actualMicros, 495);
 });
 
+test('regional transport sends private documents inline with optional text and preserves page evidence', async () => {
+  for (const [mimeType, text] of [
+    ['image/png', ''], ['image/jpeg', ''], ['application/pdf', ''], ['application/pdf', 'Synthetic note'],
+  ] as const) {
+    const documentQuote = structuredClone(quote);
+    Object.assign(documentQuote.lineItems[0]!, { pageReference: 'Page 1' });
+    const { provider, calls } = stub(() => completion(JSON.stringify(documentQuote), usage), true);
+    const bytes = Buffer.from('synthetic bytes');
+    const result = await provider.extract(text, async () => true, {
+      metadata: { attachmentId: 'file', workspaceId: 'workspace', fileName: 'private-name', mimeType,
+        sizeBytes: bytes.length, sha256: '', pageCount: mimeType === 'application/pdf' ? 1 : null },
+      bytes,
+    });
+    assert.equal(result.quote?.lineItems[0]?.pageReference, 'Page 1');
+    assert.equal(result.actualMicros, 495);
+    assert.equal(calls.length, 2);
+    const body = String(calls[1]?.options?.body);
+    const parts = JSON.parse(body).contents[0].parts;
+    assert.deepEqual(parts[1], { inlineData: { mimeType, data: bytes.toString('base64') } });
+    if (text) assert.match(parts[0].text, /Synthetic note/);
+    assert.doesNotMatch(body, /private-name/);
+  }
+  const blocked = stub(() => assert.fail('multimodal is unverified by default'));
+  const rejected = await blocked.provider.extract(source, undefined, {
+    metadata: { attachmentId: 'file', workspaceId: 'workspace', fileName: 'synthetic.pdf',
+      mimeType: 'application/pdf', sizeBytes: 1, sha256: '', pageCount: 1 },
+    bytes: Buffer.from('x'),
+  });
+  assert.equal(rejected.quote, null);
+  assert.equal(blocked.calls.length, 0);
+});
+
 test('missing, inconsistent, or failed usage retains the reservation without retry', async () => {
   for (const response of [
     () => completion(JSON.stringify(quote)),
@@ -124,6 +158,6 @@ test('kill switch is checked after workload authentication and before inference 
     assert.equal(calls.length, 1);
     return false;
   });
-  assert.deepEqual(result, { quote: null, actualMicros: null });
+  assert.deepEqual(result, { quote: null, actualMicros: null, notDispatched: true });
   assert.equal(calls.length, 1);
 });

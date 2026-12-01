@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { test, type TestContext } from 'node:test';
 import { createSupabasePilotAuth, type PilotAuth } from './pilot-auth.ts';
 import { createPilotServer } from './pilot-server.ts';
@@ -283,17 +283,18 @@ test('text inference uses current workspace access and a reservation before any 
   const cookie = await session();
   const outsider = await session('synthetic-other-owner');
   const text = '  Synthetic catering quote  ';
-  const body = { workspaceId, requestId: randomUUID(), text };
+  const body = { workspaceId, requestId: randomUUID(), text, consent: true };
   const post = (value: unknown, authCookie = cookie, from = origin) => request(path, {
     method: 'POST', body: JSON.stringify(value),
     headers: { Origin: from, Cookie: authCookie, 'Content-Type': 'application/json' },
   });
   const status = () => request(path + '?workspaceId=' + workspaceId, { headers: { Cookie: cookie } });
-  assert.deepEqual(await (await status()).json(), { enabled: true, disclosure: 'Synthetic disclosure' });
+  assert.deepEqual(await (await status()).json(), { enabled: true, disclosure: 'Synthetic disclosure', supportsAttachments: false });
   assert.equal((await post(body, '')).status, 401);
   assert.equal((await post(body, outsider)).status, 403);
   assert.equal((await post(body, cookie, 'https://outside.example.test')).status, 403);
   assert.equal((await post({ ...body, attachments: [] })).status, 422);
+  assert.equal((await post({ ...body, consent: false })).status, 422);
   assert.equal((await post({ ...body, text: 'é'.repeat(4097) })).status, 422);
   enabled = false;
   assert.deepEqual(await (await status()).json(), { enabled: false });
@@ -318,6 +319,100 @@ test('text inference uses current workspace access and a reservation before any 
   removeTester();
   assert.equal((await post(body)).status, 401);
   assert.equal(calls, 2);
+});
+
+test('pilot multimodal extraction checks private bytes, deduplicates dispatch and permits a proven safe retry', async (t) => {
+  const workspaceId = randomUUID();
+  const record = { version: 1, workspace: { id: workspaceId } } as WorkspaceRecord;
+  const stored = new Map();
+  const reserved = new Map<string, string>();
+  const charges: number[] = [];
+  let calls = 0;
+  let ready = true;
+  let shouldTimeout = false;
+  const quote = { vendorName: 'Synthetic Venue', lineItems: [{ sourceExcerpt: 'Rental $400', pageReference: 'Page 1' }] } as ExtractedQuote;
+  const { request, session } = await setup(t, {
+    assets: { page: '', assets: new Map() },
+    workspaces: {
+      async get(token) { return token === 'synthetic-allowed' ? record : null; },
+      async create() { assert.fail('Extraction cannot create a workspace'); },
+      async replay() { assert.fail('Extraction cannot change workspace state'); },
+      async save() { assert.fail('Extraction cannot save a quote'); },
+    },
+    attachments: {
+      scanner: null,
+      async get(_identity, _workspaceId, id) { return stored.get(id) ?? null; },
+      async getMetadata(_identity, _workspaceId, id) { return stored.get(id)?.metadata ?? null; },
+      async hasReady(_identity, _workspaceId, id) { return ready && stored.has(id); },
+      async listUnlinked() { return []; },
+      async create() { assert.fail('Extraction must not store files'); },
+      async remove() { assert.fail('Extraction must not remove files'); },
+    },
+    extraction: {
+      provider: {
+        disclosure: 'Synthetic file and text disclosure',
+        supportsAttachments: true,
+        reservationMicros: 526_255,
+        async extract(text, allowDispatch, attachment) {
+          if (!await allowDispatch?.()) return { quote: null, actualMicros: null, notDispatched: true };
+          assert.equal(attachment?.bytes.toString(), attachment?.metadata.mimeType);
+          assert.ok(text === '' || text === 'Vendor note');
+          calls++;
+          return shouldTimeout ? { quote: null, actualMicros: null } : { quote, actualMicros: 200 };
+        },
+      },
+      ledger: {
+        async status() { return true; },
+        async reserve(_identity, _workspace, id, fingerprint, charge) {
+          assert.equal(charge, 526_255);
+          if (reserved.has(id)) return reserved.get(id) === fingerprint ? 'duplicate' : 'denied';
+          reserved.set(id, fingerprint);
+          return 'reserved';
+        },
+        async settle(_identity, _workspace, _id, amount) { charges.push(amount); },
+      },
+    },
+  });
+  const cookie = await session();
+  const outsider = await session('synthetic-other-owner');
+  const post = (input: object, authCookie = cookie) => request('/api/pilot/extraction', {
+    method: 'POST', body: JSON.stringify(input),
+    headers: { Cookie: authCookie, Origin: origin, 'Content-Type': 'application/json' },
+  });
+  for (const [mimeType, text] of [
+    ['image/png', ''], ['image/jpeg', ''], ['application/pdf', ''], ['application/pdf', 'Vendor note'],
+  ]) {
+    const id = randomUUID();
+    const bytes = Buffer.from(mimeType);
+    stored.set(id, { bytes, metadata: { attachmentId: id, workspaceId, mimeType, sizeBytes: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex') } });
+    const input = { workspaceId, requestId: randomUUID(), text, attachmentId: id, consent: true };
+    assert.equal((await post(input, outsider)).status, 403);
+    assert.equal((await post({ ...input, consent: false })).status, 422);
+    const responses = await Promise.all([post(input), post(input)]);
+    assert.deepEqual(responses.map((response) => response.status).sort(), [200, 409]);
+    const result = await responses.find((response) => response.ok)?.json() as { quote: ExtractedQuote; sourceWarnings: string[] };
+    assert.equal(result.quote.lineItems[0]?.pageReference, 'Page 1');
+    assert.match(result.sourceWarnings[0]!, /original document before approving/);
+    assert.equal((await post({ ...input, text: 'Different text' })).status, 403);
+  }
+  const id = stored.keys().next().value;
+  const input = { workspaceId, requestId: randomUUID(), text: '', attachmentId: id, consent: true };
+  assert.equal((await post({ ...input, attachmentId: randomUUID() })).status, 422);
+  ready = false;
+  const stopped = await post(input);
+  assert.equal(stopped.status, 503);
+  assert.equal((await stopped.json() as { retrySafe?: boolean }).retrySafe, true);
+  assert.equal(calls, 4);
+  ready = true;
+  assert.equal((await post(input)).status, 409);
+  assert.equal((await post({ ...input, requestId: randomUUID() })).status, 200);
+  shouldTimeout = true;
+  const uncertain = { ...input, requestId: randomUUID() };
+  assert.equal((await post(uncertain)).status, 502);
+  assert.equal((await post(uncertain)).status, 409);
+  assert.equal(calls, 6);
+  assert.deepEqual(charges, [200, 200, 200, 200, 0, 200]);
 });
 
 test('pilot attachment uploads default to disabled and enforce workspace isolation, security headers, and cleanup', async (t) => {

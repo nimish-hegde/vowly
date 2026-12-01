@@ -17,7 +17,7 @@ const PILOT_ATTACHMENTS_STATUS_API = `${PILOT_ATTACHMENTS_API}/status`;
 const MULTIPART_OVERHEAD_BYTES = 64 * 1024;
 const UUID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const ATTACHMENT_PRIVACY_NOTICE =
-  'Uploaded PDF, PNG, and JPEG quotes (up to 10 MB, 10 pages, or 20 megapixels) are validated, security-checked, and stored privately for this workspace only. You can remove an uploaded file anytime without changing approved quote amounts, bookings, or payments. Hosted AI document extraction is not enabled yet.';
+  'Uploaded PDF, PNG, and JPEG quotes (up to 10 MB, 10 pages, or 20 megapixels) are validated, security-checked, and stored privately for this workspace only. You can remove an uploaded file anytime without changing approved quote amounts, bookings, or payments. AI extraction requires your separate consent.';
 
 export function isAttachmentApi(path: string): boolean {
   return path === PILOT_ATTACHMENTS_API || path.startsWith(`${PILOT_ATTACHMENTS_API}/`);
