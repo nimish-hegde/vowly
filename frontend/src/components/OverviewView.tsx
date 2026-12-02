@@ -135,7 +135,7 @@ export function OverviewView({
               <div className="mt-1 font-num text-2xl sm:text-3xl font-semibold text-[#22201D]">
                 {formatShortCad(financials.projectedSpend)}
               </div>
-              <div className="mt-1 flex items-center gap-2 text-xs text-[#6B655C]">
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#6B655C]">
                 <span>{activeWorkspace.currency} incl. est. tax</span>
                 {financials.unpricedExpenseCount > 0 && (
                   <>
@@ -147,6 +147,17 @@ export function OverviewView({
                     >
                       {financials.unpricedExpenseCount} unpriced
                     </button>
+                  </>
+                )}
+                {financials.incompleteEstimateCount > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-semibold text-[#9A4A06]">
+                      {financials.incompleteEstimateCount}{' '}
+                      {financials.incompleteEstimateCount === 1
+                        ? 'incomplete estimate'
+                        : 'incomplete estimates'}
+                    </span>
                   </>
                 )}
               </div>

@@ -229,10 +229,17 @@ export function EventsView({
                     <span className="font-num">
                       {evt.guestCount !== null ? `${evt.guestCount} guests` : 'Guests TBD'}
                     </span>
-                    <span className="font-num font-semibold text-[#22201D]">
-                      {sum && sum.directProjected > 0
-                        ? formatShortCad(sum.directProjected)
-                        : 'TBD'}
+                    <span className="text-right">
+                      <span className="font-num font-semibold text-[#22201D]">
+                        {sum && sum.directProjected > 0
+                          ? formatShortCad(sum.directProjected)
+                          : 'TBD'}
+                      </span>
+                      {sum && sum.incompleteEstimateCount > 0 && (
+                        <span className="block text-[10px] font-semibold text-[#9A4A06]">
+                          Incomplete estimate
+                        </span>
+                      )}
                     </span>
                   </div>
                 </button>
@@ -380,6 +387,11 @@ export function EventsView({
                                 )
                               : 'Unpriced / TBD'}
                           </div>
+                          {!guestImpact.isEstimateComplete && (
+                            <div className="text-[11px] font-semibold text-[#9A4A06] mt-0.5">
+                              Incomplete estimate (known costs)
+                            </div>
+                          )}
                         </div>
 
                         <div className="text-right">

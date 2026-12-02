@@ -92,6 +92,10 @@ export function BudgetView({
     return filteredRows.reduce((sum, r) => sum + (r.projectedCost ?? 0), 0);
   }, [filteredRows]);
 
+  const filteredIncompleteCount = useMemo(() => {
+    return filteredRows.filter((r) => r.projectedCost !== null && !r.isEstimateComplete).length;
+  }, [filteredRows]);
+
   const getEventDisplay = (eventIds: string[]) => {
     if (eventIds.length === 0) {
       return { label: 'Whole wedding', dotClass: 'bg-[#9A9388]' };
@@ -184,6 +188,17 @@ export function BudgetView({
             </div>
           </div>
         </div>
+
+        {row.projectedCost !== null && !row.isEstimateComplete && (
+          <div className="rounded-xl border border-[#E7CFAF] bg-[#FDF6EB] px-3 py-2 text-[#9A4A06]">
+            <div className="font-semibold">Incomplete estimate (known costs only)</div>
+            {row.incompleteReasons && row.incompleteReasons.length > 0 && (
+              <div className="mt-0.5 text-[11px] text-[#7D3C05]">
+                {row.incompleteReasons[0]}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Metadata + Actions */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#EAE3D8]">
@@ -293,7 +308,16 @@ export function BudgetView({
           </h1>
           <p className="mt-0.5 text-xs text-[#6B655C]">
             {financials.pricedExpenseCount} of {financials.totalExpenseCount}{' '}
-            items priced · Shared contracts counted once
+            items priced
+            {financials.incompleteEstimateCount > 0 && (
+              <>
+                {' '}·{' '}
+                <span className="font-semibold text-[#9A4A06]">
+                  {financials.incompleteEstimateCount} incomplete
+                </span>
+              </>
+            )}
+            {' '}· Shared contracts counted once
           </p>
         </div>
         <button
@@ -313,8 +337,8 @@ export function BudgetView({
           <div className="mt-1 font-num text-xl font-semibold text-[#22201D]">
             {formatShortCad(financials.projectedSpend)}
           </div>
-          <div className="mt-1 text-[11px] text-[#6B655C]">
-            {financials.unpricedExpenseCount > 0 ? (
+          <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#6B655C]">
+            {financials.unpricedExpenseCount > 0 && (
               <button
                 type="button"
                 onClick={() =>
@@ -326,9 +350,19 @@ export function BudgetView({
               >
                 {financials.unpricedExpenseCount} unpriced excluded
               </button>
-            ) : (
-              'All items priced'
             )}
+            {financials.unpricedExpenseCount > 0 && financials.incompleteEstimateCount > 0 && (
+              <span aria-hidden="true">·</span>
+            )}
+            {financials.incompleteEstimateCount > 0 && (
+              <span className="font-semibold text-[#9A4A06]">
+                {financials.incompleteEstimateCount}{' '}
+                {financials.incompleteEstimateCount === 1
+                  ? 'incomplete estimate'
+                  : 'incomplete estimates'}
+              </span>
+            )}
+            {financials.isForecastComplete && 'All items priced'}
           </div>
         </div>
 
@@ -634,6 +668,11 @@ export function BudgetView({
                               )
                             : 'Unpriced'}
                         </span>
+                        {row.projectedCost !== null && !row.isEstimateComplete && (
+                          <div className="text-[11px] font-medium text-[#9A4A06] mt-0.5">
+                            Incomplete estimate
+                          </div>
+                        )}
                       </td>
 
                       {/* Col 4: Status (text + icon, right aligned) */}
@@ -668,7 +707,13 @@ export function BudgetView({
                   {formatCurrency(filteredProjected, activeWorkspace.currency)}
                 </td>
                 <td className="py-3 px-4 text-right font-normal text-[#6B655C]">
-                  Click row for details
+                  {filteredIncompleteCount > 0 ? (
+                    <span className="font-semibold text-[#9A4A06]">
+                      Includes {filteredIncompleteCount} incomplete
+                    </span>
+                  ) : (
+                    'Click row for details'
+                  )}
                 </td>
               </tr>
             </tfoot>
@@ -737,6 +782,11 @@ export function BudgetView({
                         ? formatShortCad(row.projectedCost)
                         : 'Unpriced'}
                     </div>
+                    {row.projectedCost !== null && !row.isEstimateComplete && (
+                      <div className="text-[11px] font-medium text-[#9A4A06] mt-0.5">
+                        Incomplete estimate
+                      </div>
+                    )}
                     <div className="mt-1">
                       <StatusText status={row.statusLabel} />
                     </div>

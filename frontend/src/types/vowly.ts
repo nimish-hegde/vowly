@@ -499,6 +499,8 @@ export interface BudgetRow {
   hasUnconfirmedFees: boolean;
   hasDraftQuote: boolean;
   hstAssumed: boolean;
+  isEstimateComplete: boolean;
+  incompleteReasons?: string[];
   addOns?: Array<{
     id: string;
     label: string;
