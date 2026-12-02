@@ -216,8 +216,8 @@ export function EventsView({
                       : `${tone.softTint} ${tone.border} hover:${tone.surfaceBg}`
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className={`font-semibold ${tone.ink}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className={`min-w-0 wrap-anywhere font-semibold ${tone.ink}`}>
                       {evt.dateDisplay}
                     </span>
                     <StatusText status={evt.status} />
@@ -263,28 +263,28 @@ export function EventsView({
                     <div className="flex flex-wrap items-center gap-2 text-xs text-[#5A544C]">
                       <StatusText status={currentEvent.status} />
                       <span aria-hidden="true">·</span>
-                      <span className="inline-flex items-center gap-1">
-                        <Calendar className="w-3.5 h-3.5" />
-                        {currentEvent.dateDisplay}
+                      <span className="inline-flex min-w-0 items-center gap-1">
+                        <Calendar className="w-3.5 h-3.5 shrink-0" />
+                        <span className="min-w-0 wrap-anywhere">{currentEvent.dateDisplay}</span>
                       </span>
                       {currentEvent.time && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span className="inline-flex items-center gap-1">
-                            <Clock className="w-3.5 h-3.5" />
-                            {currentEvent.time}
+                          <span className="inline-flex min-w-0 items-center gap-1">
+                            <Clock className="w-3.5 h-3.5 shrink-0" />
+                            <span className="min-w-0 wrap-anywhere">{currentEvent.time}</span>
                           </span>
                         </>
                       )}
                     </div>
 
-                    <h2 className="mt-1.5 font-editorial text-2xl sm:text-3xl font-medium text-[#22201D]">
+                    <h2 className="mt-1.5 wrap-anywhere font-editorial text-2xl sm:text-3xl font-medium text-[#22201D]">
                       {currentEvent.name}
                     </h2>
 
                     <div className="mt-1 flex items-center gap-1.5 text-xs text-[#5A544C]">
                       <MapPin className="w-3.5 h-3.5 shrink-0" />
-                      <span>{currentEvent.location || 'Location TBD'}</span>
+                      <span className="min-w-0 wrap-anywhere">{currentEvent.location || 'Location TBD'}</span>
                     </div>
 
                     <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -356,7 +356,7 @@ export function EventsView({
                         onChange={(e) => handleGuestTextChange(e.target.value)}
                         onBlur={handleGuestBlur}
                         placeholder="TBD"
-                        className="flex-1 h-9 rounded-lg border border-[#E5DED2] bg-white px-3 text-center font-num text-base font-semibold text-[#22201D]"
+                        className="min-w-0 flex-1 h-9 rounded-lg border border-[#E5DED2] bg-white px-3 text-center font-num text-base font-semibold text-[#22201D]"
                         aria-label="Saved event guest count"
                       />
                       <button
@@ -371,7 +371,7 @@ export function EventsView({
 
                     {/* Resulting Estimate & Signed CAD Delta right alongside */}
                     {guestImpact && (
-                      <div className="pt-2.5 border-t border-[#F0EAE0] flex items-baseline justify-between gap-2">
+                      <div className="pt-2.5 border-t border-[#F0EAE0] flex flex-wrap items-baseline justify-between gap-2">
                         <div>
                           <div className="text-[11px] text-[#6B655C]">
                             Event estimate

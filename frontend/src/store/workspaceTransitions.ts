@@ -372,6 +372,10 @@ export function applyApproveQuote(
         { category: updatedCategory, eventIds: updatedEventIds },
         v.id
       );
+      // A first quote approved from its saved draft follows the fresh-quote
+      // preference rule. Revisions and competing quotes retain their safeguards.
+      const firstDraftApproval = v.quotes.length === 0 && v.draftQuote?.id === approvedQuote.id &&
+        newVendorPayload?.isPreferred === true;
       return {
         ...v,
         ...(effectiveMeta
@@ -384,7 +388,7 @@ export function applyApproveQuote(
             }
           : {}),
         // Never silently alter booked status, bookedContractTotal, or paid milestones
-        isPreferred: v.status === 'Booked' ? v.isPreferred : v.isPreferred && !hasComp,
+        isPreferred: v.status === 'Booked' ? v.isPreferred : (v.isPreferred || firstDraftApproval) && !hasComp,
         status: v.status === 'Booked' ? 'Booked' : 'Quoted',
         quotes: [...preservedQuotes, cleanQuote],
         activeQuoteId: cleanQuote.id,

@@ -1,6 +1,6 @@
 import type { Quote, QuotePackageOption, StructuredInclusion, Vendor, VendorCategory, WeddingWorkspace } from '../types/vowly.ts';
 import { formatStructuredInclusion } from '../services/quoteExtractor.ts';
-import { roundMoney } from '../../../shared/finance/calculator.ts';
+import { isGratuityChargeLabel, isTaxChargeLabel, roundMoney } from '../../../shared/finance/calculator.ts';
 import {
   calculateQuoteFinancials, formatCurrency, getSelectedPackageOption,
   type QuoteCalculationResult,
@@ -258,19 +258,26 @@ function buildOption(
   }).map((line) => line.id));
   const included = inclusionTerms(selected, pkg);
   const explicitExclusions = (selected.exclusions ?? []).map((text) => ({ text, excerpt: sourceExcerpt(selected, text) }));
-  const unpricedFees = selected.unconfirmedFees.filter((fee) => fee.status === 'unconfirmed');
+  const scopedFees = selected.unconfirmedFees.filter((fee) => !fee.packageId || fee.packageId === pkg?.id);
+  const unpricedFees = scopedFees.filter((fee) => fee.status === 'unconfirmed');
   const pendingFees = unpricedFees.filter((fee) => fee.mandatory);
   const packageBaseId = pkg ? `pkg-active-${pkg.id}` : undefined;
   const packageBase = packageBaseId ? rowsByLineId.get(packageBaseId)?.amount : undefined;
-  const extraLines = calc.lineItemBreakdowns.filter((line) => line.id !== packageBaseId &&
-    (Boolean(pkg) || line.conditionalOvertime || (SEPARATE_EXTRA.test(line.label) && !BUNDLE_LABEL.test(line.label))));
-  const extraLineIds = new Set(extraLines.map((line) => line.id));
+  const chargeLines = calc.lineItemBreakdowns.filter((line) => line.id !== packageBaseId);
+  const combinedLines = chargeLines.filter((line) => isTaxChargeLabel(line.label) && isGratuityChargeLabel(line.label));
+  const taxLines = chargeLines.filter((line) => isTaxChargeLabel(line.label) && !isGratuityChargeLabel(line.label));
+  const gratuityLines = chargeLines.filter((line) => isGratuityChargeLabel(line.label) && !isTaxChargeLabel(line.label));
+  const separateChargeIds = new Set([...taxLines, ...gratuityLines].map((line) => line.id));
+  const extraLines = chargeLines.filter((line) => !separateChargeIds.has(line.id) &&
+    (combinedLines.includes(line) || Boolean(pkg) || line.conditionalOvertime ||
+      (SEPARATE_EXTRA.test(line.label) && !BUNDLE_LABEL.test(line.label))));
   const ratedExtras = extraLines.filter((line) => line.amount !== null && !unpricedHourlyLines.has(line.id));
+  for (const line of extraLines) separateChargeIds.add(line.id);
   const hasBaseLine = calc.lineItemBreakdowns.some((line) =>
-    line.amount !== null && !extraLineIds.has(line.id) && !unpricedHourlyLines.has(line.id));
-  // Reclassify displayed amounts only. The shared engine still owns the subtotal and total.
-  const basePrice = pkg ? packageBase : roundMoney(calc.baseSubtotal -
-    ratedExtras.reduce((amount, line) => amount + (line.amount ?? 0), 0));
+    line.amount !== null && !separateChargeIds.has(line.id) && !unpricedHourlyLines.has(line.id));
+  const sumCharges = (lines: typeof chargeLines) => roundMoney(lines.reduce((total, line) => total + (line.amount ?? 0), 0));
+  // Allocate already-priced lines to display rows without recomputing tax or gratuity.
+  const basePrice = pkg ? packageBase : roundMoney(calc.baseSubtotal - sumCharges([...ratedExtras, ...taxLines, ...gratuityLines]));
   const extraCharges = [
     ...ratedExtras.map((line) => {
       const source = billableLines.find((item) => item.id === line.id);
@@ -280,9 +287,11 @@ function buildOption(
       text: `${addOn.label} ${money(addOn.pricePreTax, currency)}${addOn.selected ? ' selected' : ' optional'}`,
       excerpt: evidence(selected.addOns.find((item) => item.id === addOn.id)?.evidenceId),
     })),
-    ...selected.unconfirmedFees.filter((fee) => fee.status === 'confirmed_amount' && typeof fee.confirmedAmount === 'number')
+    ...(calc.paymentOptionAdjustment !== 0 ? [{ text: `Payment option adjustment ${money(calc.paymentOptionAdjustment, currency)}` }] : []),
+    ...scopedFees.filter((fee) => fee.status === 'confirmed_amount' && typeof fee.confirmedAmount === 'number')
       .map((fee) => ({ text: `${fee.label} ${money(fee.confirmedAmount!, currency)}`, excerpt: evidence(fee.evidenceId) })),
     ...unpricedFees.map((fee) => ({ text: `${fee.label}: ${UNPRICED_EXTRA}${fee.mandatory ? '' : ' (optional)'}`, excerpt: evidence(fee.evidenceId) })),
+    ...combinedLines.filter((line) => line.amount === null).map((line) => ({ text: `${line.label}: ${UNPRICED_EXTRA}` })),
   ];
 
   const unresolved = unique([
@@ -330,8 +339,16 @@ function buildOption(
   const minimum = pkg?.minGuests ?? selected.minGuests ?? calc.appliedMinGuests
     ?? (quotedMinima.length === 1 ? quotedMinima[0] : undefined);
   const gratuityStatus = pkg?.gratuityStatus ?? selected.gratuityStatus;
-  const explicitGratuity = calc.lineItemBreakdowns.find((line) =>
-    line.amount !== null && /\b(gratuity|tip|service\s*charge)\b/i.test(line.label));
+  function displayCharge(lines: typeof chargeLines, calculated: number, fallback: string): ComparisonValue {
+    const sources = lines.map((line) => {
+      const item = billableLines.find((entry) => entry.id === line.id);
+      return item?.sourceExcerpt ?? evidence(item?.evidenceId);
+    });
+    if (lines.some((line) => line.amount === null)) return value(UNPRICED_EXTRA, sources);
+    if (lines.length && !unpricedHourlyLines.size) return value(money(sumCharges(lines), currency), sources);
+    if (calculated !== 0 && !unpricedHourlyLines.size) return value(money(calculated, currency));
+    return value(fallback);
+  }
   const hasPrice = unpricedHourlyLines.size === 0 && !(calc.guestCountMissing && calc.preTaxTotal === 0)
     && !calc.unresolvedPackageSelection && !calc.unresolvedPackagePrice && (
     calc.lineItemBreakdowns.some((line) => line.amount !== null) || calc.preTaxTotal !== 0
@@ -339,14 +356,16 @@ function buildOption(
 
   Object.assign(rows, {
     base: value(hasPrice && hasBaseLine && basePrice != null ? money(basePrice, currency) : NOT_STATED,
-      pkg ? [evidence(pkg.evidenceId)] : billableLines.filter((line) => !extraLineIds.has(line.id)).map((line) => line.sourceExcerpt ?? evidence(line.evidenceId))),
+      pkg ? [evidence(pkg.evidenceId)] : billableLines.filter((line) => !separateChargeIds.has(line.id)).map((line) => line.sourceExcerpt ?? evidence(line.evidenceId))),
     extras: termValue(extraCharges),
-    gratuity: value(calc.gratuityUnresolved ? UNPRICED_EXTRA : !unpricedHourlyLines.size && calc.gratuityAmount > 0
-      ? money(calc.gratuityAmount, currency) : explicitGratuity ? `${money(explicitGratuity.amount!, currency)} · in quote charges`
-        : gratuityStatus === 'included' ? 'Included' :
-        gratuityStatus === 'excluded' && !unpricedHourlyLines.size ? money(0, currency) : NOT_STATED),
-    tax: value(calc.taxNotStated ? NOT_STATED : calc.taxRateUnresolved ? UNPRICED_EXTRA
-      : !unpricedHourlyLines.size && calc.taxAmount > 0 ? `${money(calc.taxAmount, currency)} · ${calc.taxStatusLabel}` : calc.taxStatusLabel),
+    gratuity: calc.gratuityUnresolved ? value(UNPRICED_EXTRA) : displayCharge(gratuityLines, calc.gratuityAmount,
+      combinedLines.length ? 'See combined charge in extras'
+        : gratuityStatus === 'included' ? 'Included'
+        : gratuityStatus === 'excluded' && !unpricedHourlyLines.size ? money(0, currency) : NOT_STATED),
+    tax: taxLines.length > 0 ? displayCharge(taxLines, calc.taxAmount, NOT_STATED)
+      : value(combinedLines.length ? 'See combined charge in extras'
+        : calc.taxNotStated ? NOT_STATED : calc.taxRateUnresolved ? UNPRICED_EXTRA
+        : !unpricedHourlyLines.size && calc.taxAmount > 0 ? `${money(calc.taxAmount, currency)} · ${calc.taxStatusLabel}` : calc.taxStatusLabel),
     total: hasPrice ? {
       text: money(calc.estimatedAllInTotal, currency),
       detail: calc.isEstimateComplete && unresolved.length === 0 ? 'Scenario estimate' : 'Incomplete · known costs',
