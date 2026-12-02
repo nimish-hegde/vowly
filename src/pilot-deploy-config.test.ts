@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import {
   comparePilotDeploymentConfigs,
   formatSanitizedDeploymentDiff,
+  parseSanitizedCloudRunManifest,
   type CloudRunResourceShape,
 } from './pilot-deploy-config.ts';
 
@@ -101,6 +106,7 @@ test('flags partial Gemini env group, sidecar tcpSocket startupProbe, billing vi
     (e) => e.name !== 'VOWLY_GEMINI_REGION' && e.name !== 'SUPABASE_SERVICE_ROLE_KEY',
   );
   tpl.spec!.containers![1]!.startupProbe = { tcpSocket: { port: 3310 } };
+  tpl.spec!.containers![1]!.ports = [{ containerPort: 3310 }];
   tpl.spec!.containers![1]!.env = [
     { name: 'SUPABASE_SERVICE_ROLE_KEY', valueFrom: { secretKeyRef: { name: 'sr-key', key: '1' } } },
   ];
@@ -108,6 +114,7 @@ test('flags partial Gemini env group, sidecar tcpSocket startupProbe, billing vi
   const report = comparePilotDeploymentConfigs(baseline, candidate);
   assert.equal(report.hasBlockingIssues, true);
   assert.ok(report.blockingIssues.some((i) => /Incomplete Gemini.*VOWLY_GEMINI_REGION/.test(i)));
+  assert.ok(report.blockingIssues.some((i) => /must not declare ingress ports/i.test(i)));
   assert.ok(report.blockingIssues.some((i) => /tcpSocket startupProbe on port 3310/.test(i)));
   assert.ok(report.blockingIssues.some((i) => /cpu-throttling is disabled/.test(i)));
   assert.ok(report.blockingIssues.some((i) => /minScale is 1/.test(i)));
@@ -121,4 +128,37 @@ test('reports no drift when normalized service manifests match', () => {
   assert.equal(report.hasBlockingIssues, false);
   assert.equal(report.warnings.length, 0);
   assert.match(formatSanitizedDeploymentDiff(report), /match baseline/i);
+});
+
+test('sanitizes malformed single-line JSON manifests without leaking embedded credentials', () => {
+  const secret = 'SYNTHETIC_SECRET_TOKEN_NEVER_PRINT_987654';
+  const malformed = `{"spec":{"containers":[{"env":[{"name":"API_KEY","value":"${secret}"}]`;
+
+  assert.throws(
+    () => parseSanitizedCloudRunManifest(malformed, 'candidate'),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /Invalid candidate manifest/);
+      assert.doesNotMatch(error.message, new RegExp(secret));
+      return true;
+    },
+  );
+
+  const dir = mkdtempSync(join(tmpdir(), 'vowly-deploy-diff-'));
+  try {
+    const baseFile = join(dir, 'baseline.json');
+    const candFile = join(dir, 'candidate.json');
+    writeFileSync(baseFile, JSON.stringify(makeManifest()), 'utf8');
+    writeFileSync(candFile, malformed, 'utf8');
+
+    const res = spawnSync(process.execPath, ['scripts/compare-pilot-deploy.ts', baseFile, candFile], {
+      encoding: 'utf8',
+    });
+    assert.equal(res.status, 2);
+    assert.match(res.stderr, /Invalid candidate manifest/);
+    assert.doesNotMatch(res.stderr, new RegExp(secret));
+    assert.doesNotMatch(res.stdout, new RegExp(secret));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

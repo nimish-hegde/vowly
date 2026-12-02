@@ -2,8 +2,24 @@ import { readFileSync } from 'node:fs';
 import {
   comparePilotDeploymentConfigs,
   formatSanitizedDeploymentDiff,
-  type CloudRunResourceShape,
+  parseSanitizedCloudRunManifest,
 } from '../src/pilot-deploy-config.ts';
+
+function readManifest(filePath: string, label: string) {
+  let raw: string;
+  try {
+    raw = readFileSync(filePath, 'utf8');
+  } catch {
+    console.error(`Unable to read ${label} manifest file.`);
+    process.exit(2);
+  }
+  try {
+    return parseSanitizedCloudRunManifest(raw, label);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : `Invalid ${label} manifest.`);
+    process.exit(2);
+  }
+}
 
 const [baselinePath, candidatePath] = process.argv.slice(2);
 if (!baselinePath || !candidatePath) {
@@ -11,8 +27,8 @@ if (!baselinePath || !candidatePath) {
   process.exit(2);
 }
 
-const baseline = JSON.parse(readFileSync(baselinePath, 'utf8').replace(/^\uFEFF/, '')) as CloudRunResourceShape;
-const candidate = JSON.parse(readFileSync(candidatePath, 'utf8').replace(/^\uFEFF/, '')) as CloudRunResourceShape;
+const baseline = readManifest(baselinePath, 'baseline');
+const candidate = readManifest(candidatePath, 'candidate');
 const report = comparePilotDeploymentConfigs(baseline, candidate);
 
 console.log(formatSanitizedDeploymentDiff(report));

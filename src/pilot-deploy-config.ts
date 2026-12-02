@@ -153,6 +153,22 @@ function findSecondaryContainers(
 }
 
 /**
+ * Parses a Cloud Run JSON manifest without ever leaking raw file contents or
+ * JSON.parse error snippets (which can include literal credentials on single-line files).
+ */
+export function parseSanitizedCloudRunManifest(raw: string, label: string): CloudRunResourceShape {
+  try {
+    const parsed: unknown = JSON.parse(raw.replace(/^\uFEFF/, ''));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('non-object');
+    }
+    return parsed as CloudRunResourceShape;
+  } catch {
+    throw new Error(`Invalid ${label} manifest: expected a valid Cloud Run JSON object.`);
+  }
+}
+
+/**
  * Compares two Cloud Run service or revision JSON manifests without printing
  * raw literal env values, URLs, credentials, or secret payloads.
  */
@@ -302,6 +318,9 @@ export function comparePilotDeploymentConfigs(
     blockingIssues.push('VOWLY_ATTACHMENT_SCANNER_VERIFIED=true is set without SUPABASE_SERVICE_ROLE_KEY.');
   }
   if (scanner) {
+    if ((scanner.ports?.length ?? 0) > 0) {
+      blockingIssues.push('Scanner sidecar must not declare ingress ports.');
+    }
     if (cand.annotations['run.googleapis.com/startup-cpu-boost'] !== 'true') {
       warnings.push('startup-cpu-boost should be true when the ClamAV scanner sidecar is enabled.');
     }
