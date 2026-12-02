@@ -1,5 +1,5 @@
 import { createSupabasePilotAuth } from './pilot-auth.ts';
-import { createClamdScanner } from './pilot-clamd-scanner.ts';
+import { createClamdScanner, waitForClamdReady } from './pilot-clamd-scanner.ts';
 import { createFailClosedAttachmentScanner } from './pilot-attachment-validation.ts';
 import { createSupabasePilotAttachmentObjectStore, createSupabasePilotAttachments } from './pilot-attachments.ts';
 import { createPilotServer } from './pilot-server.ts';
@@ -33,7 +33,27 @@ const workspaces = createSupabasePilotWorkspaces(supabase, key, database);
 const assets = loadPilotAssets(process.env.VOWLY_PILOT_ASSETS ?? 'frontend/dist');
 const provider = createPilotExtractionProvider();
 const extraction = provider ? { provider, ledger: createExtractionLedger(database) } : undefined;
-const scanner = createFailClosedAttachmentScanner(process.env, createClamdScanner());
+const scanner = createFailClosedAttachmentScanner(
+  process.env,
+  createClamdScanner(3310, 15_000, 3_000, ({ reason }) => {
+    console.warn(`Vowly attachment scan failed closed (${reason}).`);
+  }),
+);
+if (scanner) {
+  const readiness = await waitForClamdReady({
+    port: 3310,
+    deadlineMs: 60_000,
+    attemptTimeoutMs: 2_000,
+    pollIntervalMs: 500,
+  });
+  if (readiness.ready) {
+    console.log(`Vowly attachment scanner ready after ${readiness.attempts} probe(s) (${readiness.elapsedMs}ms).`);
+  } else {
+    console.warn(
+      `Vowly attachment scanner unavailable after ${readiness.elapsedMs}ms (${readiness.lastFailureReason ?? 'scan_timeout'}); starting degraded with uploads failing closed until scanner recovers.`,
+    );
+  }
+}
 const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const attachments = serviceRoleKey
   ? createSupabasePilotAttachments(
