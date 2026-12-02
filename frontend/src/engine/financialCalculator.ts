@@ -1123,11 +1123,11 @@ export function explainEventGuestCountImpact(
         if (affectsThisEvent) hasLockedBookedPerPerson = true;
       } else {
         const calc = calculateQuoteFinancials(q, simulatedEvents, v.eventIds);
+        if (!calc.isEstimateComplete) hasIncompleteEstimate = true;
+        if (calc.unresolvedPricingRuleCount > 0) hasUnpricedGuestTier = true;
         // Include single-event vendors AND guest-linked line items of shared vendors in event sensitivity
         if (v.eventIds.length === 1) {
           total += calc.estimatedAllInTotal;
-          if (!calc.isEstimateComplete) hasIncompleteEstimate = true;
-          if (calc.unresolvedPricingRuleCount > 0) hasUnpricedGuestTier = true;
           if (calc.minGuestsApplied && calc.appliedMinGuests) {
             activeMinFloor = calc.appliedMinGuests;
           }
@@ -1136,21 +1136,21 @@ export function explainEventGuestCountImpact(
           const eventSpecificItems = q.lineItems.filter(
             (li) => li.eventId === eventId
           );
-          const subQuote: Quote = {
-            ...q,
-            lineItems: eventSpecificItems,
-            addOns: [],
-            unconfirmedFees: [],
-            conflicts: [],
-          };
-          const subCalc = calculateQuoteFinancials(
-            subQuote,
-            simulatedEvents,
-            [eventId]
-          );
-          total += subCalc.estimatedAllInTotal;
-          if (!subCalc.isEstimateComplete) hasIncompleteEstimate = true;
-          if (subCalc.unresolvedPricingRuleCount > 0) hasUnpricedGuestTier = true;
+          if (eventSpecificItems.length > 0) {
+            const subQuote: Quote = {
+              ...q,
+              lineItems: eventSpecificItems,
+              addOns: [],
+              unconfirmedFees: [],
+              conflicts: [],
+            };
+            const subCalc = calculateQuoteFinancials(
+              subQuote,
+              simulatedEvents,
+              [eventId]
+            );
+            total += subCalc.estimatedAllInTotal;
+          }
         }
       }
     }

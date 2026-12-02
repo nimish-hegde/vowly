@@ -2421,4 +2421,73 @@ test('budget rollup flags incomplete estimates when guest count moves into an un
   assert.equal(preferredHarbourview.projectedSpend, 11550);
   assert.equal(preferredHarbourview.incompleteEstimateCount, 0);
   assert.equal(preferredHarbourview.isForecastComplete, true);
+
+  // 8. Shared multi-event vendor with capped per-person line (no explicit eventId) propagates
+  // incomplete status into both workspace/event rollups and explainEventGuestCountImpact
+  const ceremonyEvent = {
+    ...demo.events[0]!,
+    id: 'evt-ceremony',
+    name: 'Ceremony',
+    guestCount: 100,
+  };
+  const sharedCappedVendor: Vendor = {
+    ...cappedVendor,
+    id: 'ven-shared-capped',
+    eventIds: ['evt-reception', 'evt-ceremony'],
+  };
+  const sharedWs120 = {
+    ...demo,
+    events: [ceremonyEvent, { ...receptionEvent, guestCount: 120 }],
+    vendors: [sharedCappedVendor],
+    manualExpenses: [],
+    payments: [],
+    tasks: [],
+  };
+  const sharedWs150 = {
+    ...sharedWs120,
+    events: [ceremonyEvent, { ...receptionEvent, guestCount: 150 }],
+  };
+
+  assert.equal(calculateWorkspaceFinancials(sharedWs120).isForecastComplete, true);
+  assert.equal(
+    explainEventGuestCountImpact(sharedWs120, 'evt-reception', 100, 120).isEstimateComplete,
+    true
+  );
+
+  const sharedSummary150 = calculateWorkspaceFinancials(sharedWs150);
+  assert.equal(sharedSummary150.incompleteEstimateCount, 1);
+  assert.equal(sharedSummary150.isForecastComplete, false);
+  assert.equal(sharedSummary150.eventSummaries['evt-reception']!.incompleteEstimateCount, 1);
+  assert.equal(sharedSummary150.eventSummaries['evt-reception']!.isEstimateComplete, false);
+
+  const sharedImpact150 = explainEventGuestCountImpact(sharedWs150, 'evt-reception', 120, 150);
+  assert.equal(sharedImpact150.isEstimateComplete, false);
+  assert.match(sharedImpact150.unchangedReason ?? '', /incomplete|exceeds quoted pricing tier/i);
+
+  // 9. Capped flat package above threshold also flags incomplete in guest-count impact
+  const cappedFlatVendor: Vendor = {
+    ...cappedVendor,
+    id: 'ven-capped-flat',
+    quotes: [
+      makeCleanQuote({
+        id: 'q-capped-flat',
+        title: 'Flat Venue Package (up to 120)',
+        taxHandling: 'included',
+        lineItems: [
+          {
+            id: 'li-flat-cap',
+            label: 'Venue package (up to 120 guests)',
+            pricingModel: 'flat',
+            unitPrice: 9000,
+            guestThreshold: 120,
+          },
+        ],
+      }),
+    ],
+    activeQuoteId: 'q-capped-flat',
+  };
+  const flatWs150 = makeWs(150, [cappedFlatVendor]);
+  const flatImpact150 = explainEventGuestCountImpact(flatWs150, 'evt-reception', 120, 150);
+  assert.equal(flatImpact150.isEstimateComplete, false);
+  assert.match(flatImpact150.unchangedReason ?? '', /incomplete|exceeds quoted pricing tier/i);
 });

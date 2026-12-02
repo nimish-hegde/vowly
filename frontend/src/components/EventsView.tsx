@@ -389,7 +389,9 @@ export function EventsView({
                           </div>
                           {!guestImpact.isEstimateComplete && (
                             <div className="text-[11px] font-semibold text-[#9A4A06] mt-0.5">
-                              Incomplete estimate (known costs)
+                              {guestImpact.currentEventTotal > 0
+                                ? 'Incomplete estimate (known costs)'
+                                : 'Incomplete estimate'}
                             </div>
                           )}
                         </div>
@@ -519,6 +521,15 @@ export function EventsView({
                                     Unconfirmed fee
                                   </span>
                                 )}
+                                {vendor.status !== 'Booked' &&
+                                  calc &&
+                                  !calc.isEstimateComplete &&
+                                  (calc.unresolvedMandatoryFeesCount ?? 0) === 0 && (
+                                    <span className="text-[#9A4A06] font-medium inline-flex items-center gap-1">
+                                      <AlertTriangle className="w-3 h-3" />
+                                      Incomplete estimate
+                                    </span>
+                                  )}
                               </div>
                             </div>
 
