@@ -9,6 +9,7 @@ import {
   DEFAULT_DEPOSIT_ALREADY_PAID,
   deriveBookingScheduleDefaults,
   detectLegacyQuoteReviewReasons,
+  explainEventGuestCountImpact,
   getEffectiveQuoteDeliveryTerms,
   getEffectiveQuoteInclusions,
   getVendorBookingEligibility,
@@ -2208,4 +2209,285 @@ test('Harbourview Catering tiered per-person parity, additive surcharges, per_pe
   );
   assert.equal(approval.approved, false);
   assert.ok(approval.blockingReasons.some((r) => /guest-tier pricing/i.test(r)));
+});
+
+test('budget rollup flags incomplete estimates when guest count moves into an unpriced tier and preserves booked, draft, comparison, and preferred invariants', () => {
+  const demo = createDemoWorkspace();
+  const receptionEvent = {
+    ...demo.events[0]!,
+    id: 'evt-reception',
+    name: 'Reception',
+    guestCount: 100,
+  };
+
+  const cappedCateringQuote = makeCleanQuote({
+    id: 'q-capped-catering',
+    title: 'Capped Catering Quote',
+    taxHandling: 'included',
+    lineItems: [
+      {
+        id: 'li-capped-base',
+        label: 'Catering menu (up to 120 guests)',
+        pricingModel: 'per_person',
+        unitPrice: 75,
+        guestThreshold: 120,
+      },
+    ],
+  });
+
+  const harbourviewTieredQuote = makeCleanQuote({
+    id: 'q-harbourview-tiered',
+    title: 'Harbourview Tiered Catering',
+    taxHandling: 'included',
+    lineItems: [
+      {
+        id: 'li-hv-base',
+        label: 'Base menu (up to 120 guests)',
+        pricingModel: 'per_person',
+        unitPrice: 75,
+        guestThreshold: 120,
+      },
+      {
+        id: 'li-hv-extra',
+        label: 'Additional guests above 120',
+        pricingModel: 'per_extra_guest',
+        unitPrice: 85,
+        guestThreshold: 120,
+      },
+    ],
+  });
+
+  const cappedVendor: Vendor = {
+    id: 'ven-capped',
+    name: 'Capped Catering Co.',
+    category: 'catering',
+    eventIds: ['evt-reception'],
+    location: 'Montréal, QC',
+    contactName: '',
+    contactEmail: '',
+    contactPhone: '',
+    status: 'Quoted',
+    isPreferred: true,
+    notes: '',
+    quotes: [cappedCateringQuote],
+    activeQuoteId: cappedCateringQuote.id,
+  };
+
+  const harbourviewVendor: Vendor = {
+    id: 'ven-harbourview',
+    name: 'Harbourview Catering',
+    category: 'catering',
+    eventIds: ['evt-reception'],
+    location: 'Montréal, QC',
+    contactName: '',
+    contactEmail: '',
+    contactPhone: '',
+    status: 'Quoted',
+    isPreferred: false,
+    notes: '',
+    quotes: [harbourviewTieredQuote],
+    activeQuoteId: harbourviewTieredQuote.id,
+  };
+
+  const makeWs = (guestCount: number, vendors: Vendor[], payments = [] as typeof demo.payments) => ({
+    ...demo,
+    events: [{ ...receptionEvent, guestCount }],
+    vendors,
+    manualExpenses: [],
+    payments,
+    tasks: [],
+  });
+
+  // 1. Below threshold (100 guests): complete, $7,500
+  const below = calculateWorkspaceFinancials(makeWs(100, [cappedVendor]));
+  assert.equal(below.projectedSpend, 7500);
+  assert.equal(below.pricedExpenseCount, 1);
+  assert.equal(below.completeExpenseCount, 1);
+  assert.equal(below.incompleteEstimateCount, 0);
+  assert.equal(below.completenessPercent, 100);
+  assert.equal(below.isForecastComplete, true);
+  assert.equal(below.budgetRows[0]!.isEstimateComplete, true);
+  assert.equal(below.eventSummaries['evt-reception']!.incompleteEstimateCount, 0);
+  assert.equal(below.eventSummaries['evt-reception']!.isEstimateComplete, true);
+
+  // 2. At threshold (120 guests): complete, $9,000
+  const atThreshold = calculateWorkspaceFinancials(makeWs(120, [cappedVendor]));
+  assert.equal(atThreshold.projectedSpend, 9000);
+  assert.equal(atThreshold.completeExpenseCount, 1);
+  assert.equal(atThreshold.incompleteEstimateCount, 0);
+  assert.equal(atThreshold.completenessPercent, 100);
+  assert.equal(atThreshold.isForecastComplete, true);
+  assert.equal(atThreshold.budgetRows[0]!.isEstimateComplete, true);
+
+  // 3. Above threshold (150 guests, unpriced tier): clearly flagged incomplete
+  const wsAbove = makeWs(150, [cappedVendor]);
+  const above = calculateWorkspaceFinancials(wsAbove);
+  assert.equal(above.projectedSpend, 9000);
+  assert.equal(above.pricedExpenseCount, 1);
+  assert.equal(above.completeExpenseCount, 0);
+  assert.equal(above.incompleteEstimateCount, 1);
+  assert.equal(above.completenessPercent, 0);
+  assert.equal(above.isForecastComplete, false);
+  assert.equal(above.budgetRows[0]!.isEstimateComplete, false);
+  assert.ok((above.budgetRows[0]!.incompleteReasons?.length ?? 0) > 0);
+  assert.equal(above.eventSummaries['evt-reception']!.incompleteEstimateCount, 1);
+  assert.equal(above.eventSummaries['evt-reception']!.isEstimateComplete, false);
+
+  const impact = explainEventGuestCountImpact(wsAbove, 'evt-reception', 120, 150);
+  assert.equal(impact.isEstimateComplete, false);
+  assert.equal(impact.signedDelta, 0);
+  assert.match(impact.unchangedReason ?? '', /incomplete|exceeds quoted pricing tier/i);
+
+  // 4. Harbourview Catering CAD $11,550 regression at 150 guests remains complete
+  const hvWs = makeWs(150, [{ ...harbourviewVendor, isPreferred: true }]);
+  const hvSummary = calculateWorkspaceFinancials(hvWs);
+  assert.equal(hvSummary.projectedSpend, 11550);
+  assert.equal(hvSummary.completeExpenseCount, 1);
+  assert.equal(hvSummary.incompleteEstimateCount, 0);
+  assert.equal(hvSummary.completenessPercent, 100);
+  assert.equal(hvSummary.isForecastComplete, true);
+  assert.equal(hvSummary.budgetRows[0]!.isEstimateComplete, true);
+
+  // 5. Booked commitment & payment history are preserved even if guest count later rises above tier cap
+  const bookedVendor: Vendor = {
+    ...cappedVendor,
+    status: 'Booked',
+    bookedContractTotal: 9000,
+    bookedDate: '2026-11-25',
+  };
+  const paidDeposit = {
+    id: 'pay-dep-1',
+    vendorId: bookedVendor.id,
+    vendorName: bookedVendor.name,
+    label: 'Booking deposit',
+    amount: 2500,
+    dueDate: '2026-11-25',
+    dueDateDisplay: 'Nov 25, 2026',
+    status: 'Paid' as const,
+    paidDate: '2026-11-25',
+    reminderEnabled: false,
+  };
+  const bookedAt150 = calculateWorkspaceFinancials(makeWs(150, [bookedVendor], [paidDeposit]));
+  assert.equal(bookedAt150.projectedSpend, 9000);
+  assert.equal(bookedAt150.committedSpend, 9000);
+  assert.equal(bookedAt150.paidToDate, 2500);
+  assert.equal(bookedAt150.remainingToPay, 6500);
+  assert.equal(bookedAt150.incompleteEstimateCount, 0);
+  assert.equal(bookedAt150.isForecastComplete, true);
+  assert.equal(bookedAt150.budgetRows[0]!.isEstimateComplete, true);
+
+  // 6. Drafts and comparison scenarios do not affect workspace forecasts
+  const wsWithDraft = makeWs(120, [
+    {
+      ...cappedVendor,
+      draftQuote: makeCleanQuote({
+        id: 'q-draft-unpriced',
+        approvalState: 'draft',
+        currency: 'UNKNOWN',
+        currencySource: 'unknown',
+      }),
+    },
+    harbourviewVendor,
+  ]);
+  const forecastBeforeComparison = calculateWorkspaceFinancials(wsWithDraft);
+  assert.equal(forecastBeforeComparison.projectedSpend, 9000);
+  assert.equal(forecastBeforeComparison.isForecastComplete, true);
+  assert.equal(forecastBeforeComparison.incompleteEstimateCount, 0);
+
+  const comparisonAt150 = buildVendorComparison(wsWithDraft, {
+    category: 'catering',
+    eventId: 'evt-reception',
+    guestCount: 150,
+  });
+  assert.equal(comparisonAt150.entries.length, 2);
+  const forecastAfterComparison = calculateWorkspaceFinancials(wsWithDraft);
+  assert.deepEqual(forecastAfterComparison, forecastBeforeComparison);
+
+  // 7. Switching preferred vendor never double-counts and updates completeness accurately
+  const bothVendorsAt150 = makeWs(150, [cappedVendor, harbourviewVendor]);
+  const preferredCapped = calculateWorkspaceFinancials(bothVendorsAt150);
+  assert.equal(preferredCapped.budgetRows.length, 1);
+  assert.equal(preferredCapped.projectedSpend, 9000);
+  assert.equal(preferredCapped.incompleteEstimateCount, 1);
+  assert.equal(preferredCapped.isForecastComplete, false);
+
+  const preferredHarbourview = calculateWorkspaceFinancials(
+    makeWs(150, [
+      { ...cappedVendor, isPreferred: false },
+      { ...harbourviewVendor, isPreferred: true },
+    ])
+  );
+  assert.equal(preferredHarbourview.budgetRows.length, 1);
+  assert.equal(preferredHarbourview.projectedSpend, 11550);
+  assert.equal(preferredHarbourview.incompleteEstimateCount, 0);
+  assert.equal(preferredHarbourview.isForecastComplete, true);
+
+  // 8. Shared multi-event vendor with capped per-person line (no explicit eventId) propagates
+  // incomplete status into both workspace/event rollups and explainEventGuestCountImpact
+  const ceremonyEvent = {
+    ...demo.events[0]!,
+    id: 'evt-ceremony',
+    name: 'Ceremony',
+    guestCount: 100,
+  };
+  const sharedCappedVendor: Vendor = {
+    ...cappedVendor,
+    id: 'ven-shared-capped',
+    eventIds: ['evt-reception', 'evt-ceremony'],
+  };
+  const sharedWs120 = {
+    ...demo,
+    events: [ceremonyEvent, { ...receptionEvent, guestCount: 120 }],
+    vendors: [sharedCappedVendor],
+    manualExpenses: [],
+    payments: [],
+    tasks: [],
+  };
+  const sharedWs150 = {
+    ...sharedWs120,
+    events: [ceremonyEvent, { ...receptionEvent, guestCount: 150 }],
+  };
+
+  assert.equal(calculateWorkspaceFinancials(sharedWs120).isForecastComplete, true);
+  assert.equal(
+    explainEventGuestCountImpact(sharedWs120, 'evt-reception', 100, 120).isEstimateComplete,
+    true
+  );
+
+  const sharedSummary150 = calculateWorkspaceFinancials(sharedWs150);
+  assert.equal(sharedSummary150.incompleteEstimateCount, 1);
+  assert.equal(sharedSummary150.isForecastComplete, false);
+  assert.equal(sharedSummary150.eventSummaries['evt-reception']!.incompleteEstimateCount, 1);
+  assert.equal(sharedSummary150.eventSummaries['evt-reception']!.isEstimateComplete, false);
+
+  const sharedImpact150 = explainEventGuestCountImpact(sharedWs150, 'evt-reception', 120, 150);
+  assert.equal(sharedImpact150.isEstimateComplete, false);
+  assert.match(sharedImpact150.unchangedReason ?? '', /incomplete|exceeds quoted pricing tier/i);
+
+  // 9. Capped flat package above threshold also flags incomplete in guest-count impact
+  const cappedFlatVendor: Vendor = {
+    ...cappedVendor,
+    id: 'ven-capped-flat',
+    quotes: [
+      makeCleanQuote({
+        id: 'q-capped-flat',
+        title: 'Flat Venue Package (up to 120)',
+        taxHandling: 'included',
+        lineItems: [
+          {
+            id: 'li-flat-cap',
+            label: 'Venue package (up to 120 guests)',
+            pricingModel: 'flat',
+            unitPrice: 9000,
+            guestThreshold: 120,
+          },
+        ],
+      }),
+    ],
+    activeQuoteId: 'q-capped-flat',
+  };
+  const flatWs150 = makeWs(150, [cappedFlatVendor]);
+  const flatImpact150 = explainEventGuestCountImpact(flatWs150, 'evt-reception', 120, 150);
+  assert.equal(flatImpact150.isEstimateComplete, false);
+  assert.match(flatImpact150.unchangedReason ?? '', /incomplete|exceeds quoted pricing tier/i);
 });

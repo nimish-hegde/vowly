@@ -1082,12 +1082,15 @@ export function explainEventGuestCountImpact(
   previousEventTotal: number;
   signedDelta: number;
   unchangedReason: string | null;
+  isEstimateComplete: boolean;
 } {
   const computeTotalForGuestCount = (guests: number | null): {
     total: number;
     hasPerGuestItems: boolean;
     activeMinFloor: number | null;
     hasLockedBookedPerPerson: boolean;
+    hasIncompleteEstimate: boolean;
+    hasUnpricedGuestTier: boolean;
   } => {
     const simulatedEvents = workspace.events.map((e) =>
       e.id === eventId ? { ...e, guestCount: guests } : e
@@ -1096,6 +1099,8 @@ export function explainEventGuestCountImpact(
     let hasPerGuestItems = false;
     let activeMinFloor: number | null = null;
     let hasLockedBookedPerPerson = false;
+    let hasIncompleteEstimate = false;
+    let hasUnpricedGuestTier = false;
 
     const activeVendors = workspace.vendors.filter(
       (v) =>
@@ -1118,6 +1123,8 @@ export function explainEventGuestCountImpact(
         if (affectsThisEvent) hasLockedBookedPerPerson = true;
       } else {
         const calc = calculateQuoteFinancials(q, simulatedEvents, v.eventIds);
+        if (!calc.isEstimateComplete) hasIncompleteEstimate = true;
+        if (calc.unresolvedPricingRuleCount > 0) hasUnpricedGuestTier = true;
         // Include single-event vendors AND guest-linked line items of shared vendors in event sensitivity
         if (v.eventIds.length === 1) {
           total += calc.estimatedAllInTotal;
@@ -1129,19 +1136,21 @@ export function explainEventGuestCountImpact(
           const eventSpecificItems = q.lineItems.filter(
             (li) => li.eventId === eventId
           );
-          const subQuote: Quote = {
-            ...q,
-            lineItems: eventSpecificItems,
-            addOns: [],
-            unconfirmedFees: [],
-            conflicts: [],
-          };
-          const subCalc = calculateQuoteFinancials(
-            subQuote,
-            simulatedEvents,
-            [eventId]
-          );
-          total += subCalc.estimatedAllInTotal;
+          if (eventSpecificItems.length > 0) {
+            const subQuote: Quote = {
+              ...q,
+              lineItems: eventSpecificItems,
+              addOns: [],
+              unconfirmedFees: [],
+              conflicts: [],
+            };
+            const subCalc = calculateQuoteFinancials(
+              subQuote,
+              simulatedEvents,
+              [eventId]
+            );
+            total += subCalc.estimatedAllInTotal;
+          }
         }
       }
     }
@@ -1157,6 +1166,8 @@ export function explainEventGuestCountImpact(
       hasPerGuestItems,
       activeMinFloor,
       hasLockedBookedPerPerson,
+      hasIncompleteEstimate,
+      hasUnpricedGuestTier,
     };
   };
 
@@ -1166,7 +1177,9 @@ export function explainEventGuestCountImpact(
 
   let unchangedReason: string | null = null;
   if (Math.round(signedDelta) === 0 && previousGuests !== currentGuests) {
-    if (curr.total === 0 && !curr.hasPerGuestItems) {
+    if (curr.hasUnpricedGuestTier) {
+      unchangedReason = 'Estimate incomplete — guest count exceeds quoted pricing tier';
+    } else if (curr.total === 0 && !curr.hasPerGuestItems) {
       unchangedReason = 'No priced per-guest quotes yet';
     } else if (curr.activeMinFloor !== null) {
       unchangedReason = `${curr.activeMinFloor}-guest minimum applies`;
@@ -1178,7 +1191,9 @@ export function explainEventGuestCountImpact(
       unchangedReason = 'Within same pricing tier';
     }
   } else if (Math.round(signedDelta) === 0) {
-    if (curr.activeMinFloor !== null) {
+    if (curr.hasUnpricedGuestTier) {
+      unchangedReason = 'Estimate incomplete — guest count exceeds quoted pricing tier';
+    } else if (curr.activeMinFloor !== null) {
       unchangedReason = `${curr.activeMinFloor}-guest minimum applies`;
     } else if (curr.hasLockedBookedPerPerson) {
       unchangedReason = 'Booked contract total is locked';
@@ -1192,6 +1207,7 @@ export function explainEventGuestCountImpact(
     previousEventTotal: prev.total,
     signedDelta,
     unchangedReason,
+    isEstimateComplete: !curr.hasIncompleteEstimate,
   };
 }
 
@@ -1212,6 +1228,8 @@ export interface EventFinancialSummary {
   sharedPackageCount: number;
   sharedPackageNames: string[];
   unpricedCount: number;
+  incompleteEstimateCount: number;
+  isEstimateComplete: boolean;
   vendorCount: number;
 }
 
@@ -1223,9 +1241,12 @@ export interface WorkspaceFinancialSummary {
   remainingBudget: number | null;
   remainingToPay: number;
   pricedExpenseCount: number;
+  completeExpenseCount: number;
+  incompleteEstimateCount: number;
   totalExpenseCount: number;
   unpricedExpenseCount: number;
   completenessPercent: number;
+  isForecastComplete: boolean;
   budgetRows: BudgetRow[];
   categoryBreakdown: CategoryBreakdownItem[];
   eventSummaries: Record<string, EventFinancialSummary>;
@@ -1283,21 +1304,37 @@ export function calculateWorkspaceFinancials(
     let projectedCost: number | null = null;
     let committedAmount = 0;
     let priceSource: BudgetRow['priceSource'] = 'Unpriced / TBD';
+    let isEstimateComplete = false;
+    let incompleteReasons: string[] | undefined;
 
     if (isBooked) {
+      const hasLockedContract = vendor.bookedContractTotal !== undefined;
       committedAmount =
         vendor.bookedContractTotal ?? calc?.estimatedAllInTotal ?? 0;
       projectedCost = committedAmount;
       priceSource = 'Confirmed booking';
+      isEstimateComplete = hasLockedContract ? true : Boolean(calc?.isEstimateComplete);
+      if (!isEstimateComplete && calc) {
+        incompleteReasons = calc.blockingReasons.length > 0
+          ? calc.blockingReasons
+          : ['Estimate incomplete — some costs cannot be fully calculated yet.'];
+      }
     } else if (activeQuote && calc) {
       projectedCost =
         calc.guestCountMissing && calc.estimatedAllInTotal === 0
           ? null
           : calc.estimatedAllInTotal;
       priceSource = projectedCost === null ? 'Unpriced / TBD' : 'Vendor quote';
+      isEstimateComplete = projectedCost !== null && calc.isEstimateComplete;
+      if (projectedCost !== null && !isEstimateComplete) {
+        incompleteReasons = calc.blockingReasons.length > 0
+          ? calc.blockingReasons
+          : ['Estimate incomplete — some costs cannot be fully calculated yet.'];
+      }
     } else {
       projectedCost = null;
       priceSource = 'Unpriced / TBD';
+      isEstimateComplete = false;
     }
 
     const remainingBalance =
@@ -1325,6 +1362,8 @@ export function calculateWorkspaceFinancials(
       hasUnconfirmedFees: (calc?.unresolvedMandatoryFeesCount ?? 0) > 0,
       hasDraftQuote: Boolean(vendor.draftQuote),
       hstAssumed: Boolean(calc?.hstAssumed),
+      isEstimateComplete,
+      incompleteReasons,
       addOns: calc?.addOnImpacts.map((a) => ({
         id: a.id,
         label: a.label,
@@ -1363,6 +1402,7 @@ export function calculateWorkspaceFinancials(
       hasUnconfirmedFees: false,
       hasDraftQuote: false,
       hstAssumed: false,
+      isEstimateComplete: projectedCost !== null,
     });
   }
 
@@ -1370,6 +1410,8 @@ export function calculateWorkspaceFinancials(
   let committedSpend = 0;
   let paidToDate = 0;
   let pricedExpenseCount = 0;
+  let completeExpenseCount = 0;
+  let incompleteEstimateCount = 0;
   let unpricedExpenseCount = 0;
 
   const categoryMap: Record<
@@ -1394,6 +1436,11 @@ export function calculateWorkspaceFinancials(
     if (row.projectedCost !== null) {
       projectedSpend += row.projectedCost;
       pricedExpenseCount += 1;
+      if (row.isEstimateComplete) {
+        completeExpenseCount += 1;
+      } else {
+        incompleteEstimateCount += 1;
+      }
       categoryMap[row.category].projected += row.projectedCost;
     } else {
       unpricedExpenseCount += 1;
@@ -1409,8 +1456,10 @@ export function calculateWorkspaceFinancials(
   const totalExpenseCount = budgetRows.length;
   const completenessPercent =
     totalExpenseCount > 0
-      ? Math.round((pricedExpenseCount / totalExpenseCount) * 100)
+      ? Math.round((completeExpenseCount / totalExpenseCount) * 100)
       : 0;
+  const isForecastComplete =
+    unpricedExpenseCount === 0 && incompleteEstimateCount === 0;
 
   const remainingBudget =
     workspace.budgetTarget !== null
@@ -1447,16 +1496,24 @@ export function calculateWorkspaceFinancials(
     let sharedPackageCount = 0;
     const sharedPackageNames: string[] = [];
     let unpricedCount = 0;
+    let incompleteEstimateCountForEvent = 0;
 
     for (const row of budgetRows) {
       if (!row.eventIds.includes(evt.id)) continue;
       if (row.isSharedMultiEvent) {
         sharedPackageCount += 1;
         sharedPackageNames.push(row.name);
-        if (row.projectedCost === null) unpricedCount += 1;
+        if (row.projectedCost === null) {
+          unpricedCount += 1;
+        } else if (!row.isEstimateComplete) {
+          incompleteEstimateCountForEvent += 1;
+        }
       } else {
         if (row.projectedCost !== null) {
           directProjected += row.projectedCost;
+          if (!row.isEstimateComplete) {
+            incompleteEstimateCountForEvent += 1;
+          }
         } else {
           unpricedCount += 1;
         }
@@ -1475,6 +1532,9 @@ export function calculateWorkspaceFinancials(
       sharedPackageCount,
       sharedPackageNames,
       unpricedCount,
+      incompleteEstimateCount: incompleteEstimateCountForEvent,
+      isEstimateComplete:
+        unpricedCount === 0 && incompleteEstimateCountForEvent === 0,
       vendorCount,
     };
   }
@@ -1484,6 +1544,15 @@ export function calculateWorkspaceFinancials(
     const largest = categoryBreakdown[0];
     insights.push(
       `${largest.label} is your largest category (${formatShortCad(largest.projected)}).`
+    );
+  }
+  if (incompleteEstimateCount > 0) {
+    insights.push(
+      `${incompleteEstimateCount} projected ${
+        incompleteEstimateCount === 1
+          ? 'item has an incomplete estimate'
+          : 'items have incomplete estimates'
+      }.`
     );
   }
   const vendorsWithUnconfirmed = workspace.vendors.filter((v) => {
@@ -1508,9 +1577,12 @@ export function calculateWorkspaceFinancials(
     remainingBudget,
     remainingToPay,
     pricedExpenseCount,
+    completeExpenseCount,
+    incompleteEstimateCount,
     totalExpenseCount,
     unpricedExpenseCount,
     completenessPercent,
+    isForecastComplete,
     budgetRows,
     categoryBreakdown,
     eventSummaries,
