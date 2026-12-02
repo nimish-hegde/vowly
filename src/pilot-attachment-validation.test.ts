@@ -1,5 +1,5 @@
 import { createServer } from 'node:net';
-import { createClamdScanner } from './pilot-clamd-scanner.ts';
+import { createClamdScanner, pingClamd, waitForClamdReady } from './pilot-clamd-scanner.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PDFDocument, PDFName, PDFString } from 'pdf-lib';
@@ -239,4 +239,140 @@ test('local ClamAV smoke accepts each supported format and detects the harmless 
   assert.deepEqual(await scanner.scan({
     bytes, mimeType: 'application/pdf', sha256: createHash('sha256').update(bytes).digest('hex'),
   }), { clean: false });
+});
+
+async function getUnusedLocalPort(): Promise<number> {
+  const probe = createServer();
+  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
+  const address = probe.address();
+  assert.ok(address && typeof address === 'object');
+  const port = address.port;
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  return port;
+}
+
+test('waitForClamdReady handles delayed readiness, enforces per-attempt timeouts and deadline, and recovers after degraded startup', async (t) => {
+  await t.test('delayed readiness succeeds once clamd starts answering zPING with PONG', async () => {
+    const port = await getUnusedLocalPort();
+    let server: ReturnType<typeof createServer> | null = null;
+
+    setTimeout(() => {
+      server = createServer((socket) => {
+        const chunks: Buffer[] = [];
+        socket.on('data', (chunk) => {
+          chunks.push(chunk);
+          const req = Buffer.concat(chunks).toString('latin1');
+          if (req === 'zPING\0') {
+            socket.end('PONG\0');
+          } else if (req.startsWith('zINSTREAM\0') && Buffer.concat(chunks).subarray(-4).equals(Buffer.alloc(4))) {
+            socket.end('stream: OK\0');
+          }
+        });
+      });
+      server.listen(port, '127.0.0.1');
+    }, 120);
+
+    try {
+      const readiness = await waitForClamdReady({
+        port,
+        deadlineMs: 3_000,
+        attemptTimeoutMs: 150,
+        pollIntervalMs: 30,
+      });
+      assert.equal(readiness.ready, true);
+      assert.ok(readiness.attempts >= 2);
+      const scanner = createClamdScanner(port, 3_000);
+      assert.equal((await validatePilotAttachment(VALID_PNG, 'delayed.png', scanner)).fileName, 'delayed.png');
+    } finally {
+      if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
+    }
+  });
+
+  await t.test('individual zPING connection timeout fails fast and waitForClamdReady stops at the readiness deadline', async () => {
+    const sockets: Array<import('node:net').Socket> = [];
+    const silentServer = createServer((socket) => {
+      sockets.push(socket);
+      // Accept TCP connection but never reply to exercise per-attempt timeout.
+    });
+    await new Promise<void>((resolve) => silentServer.listen(0, '127.0.0.1', resolve));
+    const address = silentServer.address();
+    assert.ok(address && typeof address === 'object');
+
+    try {
+      const startSingle = Date.now();
+      const single = await pingClamd(address.port, 80);
+      assert.equal(single.ready, false);
+      assert.equal(single.reason, 'scan_timeout');
+      assert.ok(Date.now() - startSingle < 500);
+
+      const startGate = Date.now();
+      const readiness = await waitForClamdReady({
+        port: address.port,
+        deadlineMs: 260,
+        attemptTimeoutMs: 70,
+        pollIntervalMs: 40,
+      });
+      const elapsed = Date.now() - startGate;
+      assert.equal(readiness.ready, false);
+      assert.equal(readiness.lastFailureReason, 'scan_timeout');
+      assert.ok(readiness.attempts >= 2);
+      assert.ok(elapsed >= 200 && elapsed < 750, `Expected bounded readiness stop, got ${elapsed}ms`);
+    } finally {
+      for (const s of sockets) s.destroy();
+      await new Promise<void>((resolve) => silentServer.close(() => resolve()));
+    }
+  });
+
+  await t.test('rejects malformed zPING replies and recovers after degraded startup without restart', async () => {
+    const port = await getUnusedLocalPort();
+    let mode: 'malformed' | 'pong_and_scan' = 'malformed';
+    const failures: string[] = [];
+
+    // 1. Degraded startup with nothing listening reaches deadline cleanly.
+    const unavailable = await waitForClamdReady({
+      port,
+      deadlineMs: 90,
+      attemptTimeoutMs: 50,
+      pollIntervalMs: 20,
+    });
+    assert.equal(unavailable.ready, false);
+    assert.equal(unavailable.lastFailureReason, 'connect_error');
+
+    const scanner = createClamdScanner(port, 500, 150, ({ reason }) => failures.push(reason));
+    await assert.rejects(
+      () => validatePilotAttachment(VALID_PNG, 'while-down.png', scanner),
+      /could not be security-checked/,
+    );
+    assert.equal(failures[0], 'connect_error');
+
+    // 2. Malformed PONG reply (missing NUL or oversized garbage) never counts as ready.
+    const server = createServer((socket) => {
+      const chunks: Buffer[] = [];
+      socket.on('data', (chunk) => {
+        chunks.push(chunk);
+        const buf = Buffer.concat(chunks);
+        if (buf.toString('latin1') === 'zPING\0') {
+          if (mode === 'malformed') socket.end('PONG');
+          else socket.end('PONG\0');
+        } else if (buf.subarray(0, 10).toString('latin1') === 'zINSTREAM\0' && buf.subarray(-4).equals(Buffer.alloc(4))) {
+          socket.end('stream: OK\0');
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
+
+    try {
+      const malformedPing = await pingClamd(port, 200);
+      assert.equal(malformedPing.ready, false);
+      assert.equal(malformedPing.reason, 'malformed_response');
+
+      // 3. Recovery after degraded startup: once clamd answers PONG\0 and stream: OK\0, scans succeed on existing scanner.
+      mode = 'pong_and_scan';
+      assert.deepEqual(await pingClamd(port, 200), { ready: true });
+      const pdf = await createPdf(2);
+      assert.equal((await validatePilotAttachment(pdf, 'recovered.pdf', scanner)).pageCount, 2);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });
