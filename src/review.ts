@@ -3,7 +3,7 @@ import {
   normalizeConflictingOptions,
   type QuoteCalculation,
 } from './calculator.ts';
-import { GUEST_PRICING_GROUP_PATTERN } from '../shared/finance/calculator.ts';
+import { hasCompleteCappedBase } from '../shared/finance/calculator.ts';
 import type { TelemetryTracker } from './telemetry.ts';
 import type {
   ChargeRequirement,
@@ -96,14 +96,6 @@ export interface LineItemPatch {
   ratioGuests?: number;
   chargeType?: ChargeRequirement;
   optionalAddon?: boolean;
-}
-
-function hasCompleteCappedBase(item: LineItem): boolean {
-  return (item.pricingType === 'flat' || item.pricingType === 'per_person') &&
-    typeof item.guestPricingGroup === 'string' && GUEST_PRICING_GROUP_PATTERN.test(item.guestPricingGroup) &&
-    typeof item.guestThreshold === 'number' && Number.isSafeInteger(item.guestThreshold) &&
-    item.guestThreshold > 0 && (item.minGuests ?? 0) <= item.guestThreshold &&
-    typeof item.amount === 'number' && Number.isFinite(item.amount) && item.amount >= 0;
 }
 
 function clearObsoleteBaseTreatment(session: QuoteReviewSession, item: LineItem) {

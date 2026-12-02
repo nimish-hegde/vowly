@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createDemoWorkspace } from '../data/demoWorkspace.ts';
 import {
+  applyReviewedLinePricing,
   buildBookingMilestones,
   calculateQuoteFinancials,
   calculateVendorComparison,
@@ -2490,4 +2491,88 @@ test('budget rollup flags incomplete estimates when guest count moves into an un
   const flatImpact150 = explainEventGuestCountImpact(flatWs150, 'evt-reception', 120, 150);
   assert.equal(flatImpact150.isEstimateComplete, false);
   assert.match(flatImpact150.unchangedReason ?? '', /incomplete|exceeds quoted pricing tier/i);
+});
+
+test('hosted UAT draft uses the associated 120 guests and matches fresh pricing after explicit fee resolution', () => {
+  const demo = createDemoWorkspace();
+  const [selected, old] = demo.events;
+  const events = [{ ...selected, guestCount: 120 }, { ...old, guestCount: 150 }];
+  const ws = { ...demo, events, vendors: [], manualExpenses: [], payments: [] };
+  const details = {
+    name: 'Synthetic UAT venue', category: 'venue' as const, eventIds: [selected.id],
+    location: '', contactName: '', contactEmail: '', contactPhone: '',
+    status: 'Researching' as const, isPreferred: false, notes: '',
+  };
+  const initial = makeCleanQuote({
+    id: 'uat-reopened', approvalState: 'draft',
+    taxPercent: 13, gratuityStatus: 'excluded', gratuityPercent: 18, gratuityBasis: 'food_subtotal',
+    lineItems: [
+      { id: 'dinner', label: 'Dinner', pricingModel: 'per_person', unitPrice: 80, isFoodItem: true,
+        guestThreshold: 130, guestPricingGroup: 'dinner', eventId: old.id },
+      { id: 'bar', label: 'Bartender', pricingModel: 'flat', unitPrice: 0, extraGuestTreatment: 'unresolved' },
+      { id: 'av', label: 'AV equipment', pricingModel: 'flat', unitPrice: 450 },
+    ],
+    unconfirmedFees: [{ id: 'security', label: 'Security', description: '', mandatory: true, status: 'unconfirmed' }],
+  });
+  const before = calculateWorkspaceFinancials(ws).projectedSpend;
+  const saved = applySaveDraftQuote(ws, null, details, initial, 'uat-vendor').workspace;
+  assert.equal(calculateWorkspaceFinancials(saved).projectedSpend, before);
+  const persisted = JSON.parse(JSON.stringify(saved)) as typeof saved;
+  const reopened = persisted.vendors[0]!.draftQuote!;
+  const blocked = calculateQuoteFinancials(reopened, events, [selected.id]);
+  assert.equal(blocked.effectiveGuestCountUsed, 120);
+  assert.equal(blocked.unresolvedPricingRuleCount, 1);
+  assert.equal(blocked.unresolvedMandatoryFeesCount, 1);
+  assert.equal(applyApproveQuote(persisted, 'uat-vendor', details, reopened, 'uat-vendor').approved, false);
+
+  const corrected = {
+    ...reopened,
+    lineItems: reopened.lineItems.map((line) => line.id === 'bar'
+      ? applyReviewedLinePricing(line, { unitPrice: 400 }) : line),
+    unconfirmedFees: reopened.unconfirmedFees.map((fee) => ({ ...fee, status: 'waived_or_included' as const, confirmedAmount: 0 })),
+  };
+  const result = calculateQuoteFinancials(corrected, events, [selected.id]);
+  const fresh = {
+    ...corrected,
+    lineItems: corrected.lineItems.map((line) => line.id === 'dinner' ? { ...line, eventId: selected.id } : line),
+  };
+  assert.equal(result.effectiveGuestCountUsed, 120);
+  assert.equal(result.estimatedAllInTotal, 13_761.14);
+  assert.deepEqual(result, calculateQuoteFinancials(fresh, events, [selected.id]));
+  assert.equal(result.canApprove, true);
+  const overCap = calculateQuoteFinancials(corrected, [{ ...events[0]!, guestCount: 131 }, events[1]!], [selected.id]);
+  assert.equal(overCap.canApprove, false);
+  const multiEvent = calculateQuoteFinancials(corrected, events, [selected.id, old.id]);
+  assert.equal(multiEvent.unresolvedPricingRuleCount, 1, 'multi-event lines keep their explicit scope');
+
+  const resaved = applySaveDraftQuote(persisted, 'uat-vendor', details, corrected, 'uat-vendor').workspace;
+  assert.equal(calculateWorkspaceFinancials(resaved).projectedSpend, before);
+  const approved = applyApproveQuote(resaved, 'uat-vendor', { ...details, isPreferred: true }, corrected, 'uat-vendor');
+  assert.equal(approved.approved, true, approved.blockingReasons.join(', '));
+  assert.equal(approved.workspace.vendors[0]?.quotes.length, 1);
+  assert.equal(calculateWorkspaceFinancials(approved.workspace).projectedSpend, before + 13_761.14);
+  const reloaded = JSON.parse(JSON.stringify(approved.workspace));
+  assert.equal(reloaded.vendors[0].quotes.length, 1);
+  assert.equal(calculateWorkspaceFinancials(reloaded).projectedSpend, before + 13_761.14);
+
+  const competitor = { ...approved.workspace.vendors[0]!, id: 'competitor', name: 'Existing preferred venue' };
+  const withCompetitor = { ...resaved, vendors: [...resaved.vendors, competitor] };
+  const second = applyApproveQuote(withCompetitor, 'uat-vendor', { ...details, isPreferred: true }, corrected, 'uat-vendor');
+  assert.equal(second.approved, true);
+  assert.equal(second.workspace.vendors.find((vendor) => vendor.id === 'uat-vendor')?.isPreferred, false);
+  assert.equal(calculateWorkspaceFinancials(second.workspace).projectedSpend, 13_761.14);
+});
+
+test('reviewed fee amount preserves unresolved relationships and recovers complete capped bases', () => {
+  const base = { id: 'bar', label: 'Bartender', pricingModel: 'flat' as const,
+    unitPrice: 0, extraGuestTreatment: 'unresolved' as const };
+  assert.equal(applyReviewedLinePricing(base, { label: 'Bartending' }).extraGuestTreatment, 'unresolved');
+  assert.equal(applyReviewedLinePricing(base, { unitPrice: -400 }).extraGuestTreatment, 'unresolved');
+  assert.equal(applyReviewedLinePricing({ ...base, guestThreshold: 130 }, { unitPrice: 400 }).extraGuestTreatment, 'unresolved');
+  assert.equal(applyReviewedLinePricing({ ...base, guestThreshold: 130 }, {
+    unitPrice: 400, guestPricingGroup: 'bar',
+  }).extraGuestTreatment, undefined);
+  assert.equal(applyReviewedLinePricing({ ...base, pricingModel: 'per_extra_guest', guestThreshold: 130 }, {
+    unitPrice: 400,
+  }).extraGuestTreatment, 'unresolved');
 });

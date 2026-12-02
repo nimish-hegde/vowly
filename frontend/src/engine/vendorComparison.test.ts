@@ -454,3 +454,69 @@ test('itemized overtime, AV and staffing stay separate from base and preserve to
     assert.deepEqual(state, before);
   }
 });
+
+test('comparison allocates explicit gratuity, computed gratuity and tax exactly once', async (t) => {
+  const dinner = { id: 'dinner', label: 'Dinner', pricingModel: 'per_person' as const, unitPrice: 80, isFoodItem: true };
+  const gratuity = { id: 'tip', label: 'Gratuity', pricingModel: 'flat' as const, unitPrice: 1728 };
+  const tax = { id: 'hst', label: 'HST', pricingModel: 'flat' as const, unitPrice: 1583.14 };
+  for (const scenario of [
+    { name: 'explicit gratuity and computed HST', lines: [dinner, gratuity], status: 'included', base: '9,600.00', tip: '1,728.00', total: '13,761.14' },
+    { name: 'computed gratuity and HST', lines: [dinner], status: 'excluded', base: '9,600.00', tip: '1,728.00', total: '13,761.14' },
+    { name: 'explicit gratuity and explicit HST', lines: [dinner, gratuity, tax], status: 'included', base: '9,600.00', tip: '1,728.00', total: '13,761.14' },
+    { name: 'gratuity bundled into base', lines: [{ ...dinner, unitPrice: 94.4 }], status: 'included', base: '11,328.00', tip: 'Included', total: '13,761.14' },
+  ] as const) {
+    await t.test(scenario.name, () => {
+      const q = quote('synthetic-uat', {
+        lineItems: [...scenario.lines, { id: 'av', label: 'AV equipment', pricingModel: 'flat', unitPrice: 450 }],
+        gratuityStatus: scenario.status, gratuityPercent: 18, gratuityBasis: 'food_subtotal',
+        taxHandling: 'excluded_plus_hst', taxPercent: 13,
+        unconfirmedFees: [{ id: 'bar', label: 'Bartender', description: '', mandatory: true,
+          status: 'confirmed_amount', confirmedAmount: 400 }],
+      });
+      const v = vendor('venue-uat', 'venue', q);
+      const { rows, calc } = option(buildVendorComparison(workspace(v), {
+        category: 'venue', eventId: reception, guestCount: 120,
+      }).entries, v.id);
+      assert.equal(calc.estimatedAllInTotal, 13_761.14);
+      assert.ok(rows.base.text.includes(scenario.base), rows.base.text);
+      assert.ok(rows.gratuity.text.includes(scenario.tip), rows.gratuity.text);
+      assert.ok(rows.tax.text.includes('1,583.14'), rows.tax.text);
+      assert.ok(rows.total.text.includes(scenario.total), rows.total.text);
+      assert.match(rows.extras.text, /AV equipment.*450\.00/);
+      assert.match(rows.extras.text, /Bartender.*400\.00/);
+      assert.doesNotMatch(rows.extras.text, /Gratuity|HST/);
+    });
+  }
+});
+
+test('unpriced explicitly stated gratuity stays TBD in comparison', () => {
+  const v = vendor('unpriced-tip', 'venue', quote('unpriced-tip', {
+    lineItems: [
+      { id: 'food', label: 'Dinner', pricingModel: 'flat', unitPrice: 1000 },
+      { id: 'tip', label: 'Gratuity', pricingModel: 'percentage', unitPrice: 18, percentageBasis: 'unknown' },
+    ],
+  }));
+  const { rows } = option(buildVendorComparison(workspace(v), {
+    category: 'venue', eventId: reception, guestCount: 120,
+  }).entries, v.id);
+  assert.match(rows.base.text, /1,000\.00/);
+  assert.match(rows.gratuity.text, /TBD/);
+  assert.equal(rows.total.detail, 'Incomplete · known costs');
+});
+
+test('a combined tax and gratuity charge appears once in comparison extras', () => {
+  const v = vendor('combined-charge', 'venue', quote('combined-charge', {
+    lineItems: [
+      { id: 'food', label: 'Dinner', pricingModel: 'flat', unitPrice: 1000 },
+      { id: 'combined', label: 'Tax and gratuity', pricingModel: 'flat', unitPrice: 180 },
+    ],
+  }));
+  const { rows, calc } = option(buildVendorComparison(workspace(v), {
+    category: 'venue', eventId: reception, guestCount: 120,
+  }).entries, v.id);
+  assert.match(rows.base.text, /1,000\.00/);
+  assert.match(rows.extras.text, /Tax and gratuity.*180\.00/);
+  assert.equal(rows.gratuity.text, 'See combined charge in extras');
+  assert.equal(rows.tax.text, 'See combined charge in extras');
+  assert.equal(calc.estimatedAllInTotal, 1180);
+});

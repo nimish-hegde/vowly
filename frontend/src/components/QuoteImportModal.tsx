@@ -19,6 +19,7 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import {
+  applyReviewedLinePricing,
   calculateQuoteFinancials,
   CATEGORY_META,
   formatCurrency,
@@ -526,7 +527,7 @@ export function QuoteImportModal({
 
   const primarySelectedEvent = useMemo(() => {
     if (onCompleteForOnboarding) return onboardingEventsPreview[0];
-    return activeWorkspace.events.find((e) => selectedEventIds.includes(e.id));
+    return activeWorkspace.events.find((e) => e.id === selectedEventIds[0]);
   }, [
     onCompleteForOnboarding,
     onboardingEventsPreview,
@@ -973,7 +974,7 @@ export function QuoteImportModal({
   };
 
   const updateQuoteLineItem = (id: string, patch: Partial<QuoteLineItem>) => {
-    const updateLine = (item: QuoteLineItem) => item.id === id ? { ...item, ...patch } : item;
+    const updateLine = (item: QuoteLineItem) => item.id === id ? applyReviewedLinePricing(item, patch) : item;
     updateQuote((q) => ({
       ...q,
       lineItems: q.lineItems.map(updateLine),
@@ -1137,6 +1138,7 @@ export function QuoteImportModal({
     (calc?.unresolvedMandatoryFeesCount ?? 0) +
     (calc?.unresolvedConflictsCount ?? 0) +
     (calc?.unresolvedPercentageCount ?? 0) +
+    (calc?.unresolvedPricingRuleCount ?? 0) +
     legacyOvertimeItems.length +
     (draftQuote?.sourceWarnings &&
     draftQuote.sourceWarnings.length > 0 &&
@@ -2311,7 +2313,7 @@ export function QuoteImportModal({
                     {/* Unconfirmed Mandatory Fees (quote-wide + selected package) */}
                     {draftQuote.unconfirmedFees
                       .filter(
-                        (fee) => !fee.packageId || fee.packageId === draftQuote.selectedPackageId
+                        (fee) => !fee.packageId || fee.packageId === selectedPackage?.id
                       )
                       .map((fee) => (
                       <div
@@ -2564,10 +2566,12 @@ export function QuoteImportModal({
                                 </div>
                               )}
                             </div>
-                            <div className="font-num font-semibold text-[#22201D] whitespace-nowrap">
+                            <div className={row.amount === null
+                              ? 'max-w-[45%] wrap-anywhere text-right text-xs font-semibold text-[#9A4A06]'
+                              : 'font-num font-semibold text-[#22201D] whitespace-nowrap'}>
                               {row.amount !== null
                                 ? formatCurrency(row.amount, calc.currencyLabel, { decimals: 2 })
-                                : 'Needs basis'}
+                                : row.pricingRuleNote ?? 'Needs basis'}
                             </div>
                           </div>
                         );
@@ -2751,19 +2755,12 @@ export function QuoteImportModal({
                             />
                             <select
                               value={item.pricingModel}
-                              onChange={(e) =>
-                                updateQuote((q) => ({
-                                  ...q,
-                                  lineItems: q.lineItems.map((li) =>
-                                    li.id === item.id
-                                      ? {
-                                          ...li,
-                                          pricingModel: e.target.value as LineItemPricingModel,
-                                        }
-                                      : li
-                                  ),
-                                }))
-                              }
+                              onChange={(e) => {
+                                const pricingModel = e.target.value as LineItemPricingModel;
+                                updateQuoteLineItem(item.id, item.pricingModel === 'per_extra_guest' && pricingModel === 'flat'
+                                  ? { pricingModel, guestPricingGroup: undefined, guestThreshold: undefined, extraGuestTreatment: undefined }
+                                  : { pricingModel });
+                              }}
                               className="sm:col-span-4 rounded-lg border border-[#E5DED2] bg-white px-2 py-1.5 text-xs"
                             >
                               {(Object.keys(PRICING_MODEL_LABELS) as LineItemPricingModel[]).map(
@@ -2778,18 +2775,16 @@ export function QuoteImportModal({
                               type="number"
                               value={item.manualAmountPending ? '' : item.unitPrice}
                               onChange={(e) => {
-                                const val = parseFloat(e.target.value);
+                                const val = e.target.valueAsNumber;
+                                if (Number.isFinite(val)) {
+                                  updateQuoteLineItem(item.id, { unitPrice: val, manualAmountPending: undefined });
+                                  return;
+                                }
                                 updateQuote((q) => ({
                                   ...q,
-                                  lineItems: q.lineItems.map((li) =>
-                                    li.id === item.id
-                                      ? {
-                                          ...li,
-                                          unitPrice: Number.isNaN(val) ? 0 : val,
-                                          manualAmountPending: q.manualEntry && Number.isNaN(val) ? true : undefined,
-                                        }
-                                      : li
-                                  ),
+                                  lineItems: q.lineItems.map((li) => li.id === item.id
+                                    ? { ...li, unitPrice: 0, manualAmountPending: q.manualEntry || undefined }
+                                    : li),
                                 }));
                               }}
                               className="sm:col-span-3 rounded-lg border border-[#E5DED2] bg-white px-2.5 py-1.5 text-right font-num text-xs font-semibold"
@@ -2921,9 +2916,16 @@ export function QuoteImportModal({
                                   />
                                 </label>
                               )}
-                              <GuestTierFields item={item} onChange={(patch) => updateQuote((q) => ({
-                                ...q, lineItems: q.lineItems.map((line) => line.id === item.id ? { ...line, ...patch } : line),
-                              }))} />
+                              <GuestTierFields item={item} onChange={(patch) => updateQuoteLineItem(item.id, patch)} />
+                              {item.pricingModel === 'flat' && item.extraGuestTreatment === 'unresolved' &&
+                                (item.guestThreshold !== undefined || item.guestPricingGroup !== undefined) && (
+                                <button type="button" className="font-semibold text-[#486755] hover:underline"
+                                  onClick={() => updateQuoteLineItem(item.id, {
+                                    guestPricingGroup: undefined, guestThreshold: undefined, extraGuestTreatment: undefined,
+                                  })}>
+                                  Use as a fixed charge without a guest cap
+                                </button>
+                              )}
                               {item.pricingModel === 'hourly' && (
                                 <div className="flex flex-wrap items-center gap-3">
                                   <label className="inline-flex items-center gap-1.5">

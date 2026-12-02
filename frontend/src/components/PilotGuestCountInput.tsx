@@ -23,7 +23,7 @@ export function PilotGuestCountInput({ event, label, stepper = false }: {
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {stepper && <button type="button" className={stepClass} onClick={() => step(-10)} aria-label="Decrease guests by 10">-10</button>}
         <input
           type="text"

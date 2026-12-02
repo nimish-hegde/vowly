@@ -33,6 +33,22 @@ export const EXTRA_GUEST_TREATMENTS = ['replacement', 'additive', 'restatement',
 export type ExtraGuestTreatment = (typeof EXTRA_GUEST_TREATMENTS)[number];
 export const GUEST_PRICING_GROUP_PATTERN = /^[a-z0-9][a-z0-9_-]{0,59}$/;
 
+export function hasCompleteCappedBase(item: Pick<LineItem, 'pricingType' | 'amount' | 'guestPricingGroup' | 'guestThreshold' | 'minGuests'>): boolean {
+  return (item.pricingType === 'flat' || item.pricingType === 'per_person') &&
+    typeof item.guestPricingGroup === 'string' && GUEST_PRICING_GROUP_PATTERN.test(item.guestPricingGroup) &&
+    typeof item.guestThreshold === 'number' && Number.isSafeInteger(item.guestThreshold) &&
+    item.guestThreshold > 0 && (item.minGuests ?? 0) <= item.guestThreshold &&
+    typeof item.amount === 'number' && Number.isFinite(item.amount) && item.amount >= 0;
+}
+
+export function isGratuityChargeLabel(label: string): boolean {
+  return /\b(gratuity|tip|service\s*charge)\b/i.test(label);
+}
+
+export function isTaxChargeLabel(label: string): boolean {
+  return /\b(hst|gst|pst|sales\s*tax|tax)\b/i.test(label);
+}
+
 export interface GuestPricingFacts {
   /** Quote-local identifier shared by the base and its extra-guest charge. */
   guestPricingGroup?: string;
@@ -619,7 +635,7 @@ function isConditionalOvertimeItem(
 
 function isDuplicateGratuityPercentageItem(item: LineItem, quote: QuoteFacts): boolean {
   if (item.pricingType !== 'percentage') return false;
-  if (!/\b(gratuity|tip|service\s*charge)\b/i.test(item.label)) return false;
+  if (!isGratuityChargeLabel(item.label)) return false;
   if (quote.gratuityStatus !== 'excluded') return false;
   if (quote.gratuityPercent === undefined || quote.gratuityPercent === null) return false;
   const rate = item.percentageRate ?? item.amount;
@@ -976,7 +992,7 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
     ? quote.gratuityPercent : selectedPackage.gratuityPercent;
   const gratuityBasis = selectedPackage?.gratuityBasis ?? quote.gratuityBasis ?? 'entire_subtotal';
   const hasGratuityLine = activeItems.some((item) => !isOptionalItem(item) &&
-    !isDuplicateGratuityPercentageItem(item, quote) && /\b(gratuity|tip|service\s*charge)\b/i.test(item.label));
+    !isDuplicateGratuityPercentageItem(item, quote) && isGratuityChargeLabel(item.label));
   let gratuityAmount: number | null = 0;
   let gratuityBasisLabel: string | undefined;
   if (!hasGratuityLine) {
@@ -995,7 +1011,7 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
 
   const taxStatus = ctx.payment?.taxStatus ?? selectedPackage?.taxStatus ?? quote.taxStatus;
   const taxPercent = selectedPackage?.taxPercent === undefined ? quote.taxPercent : selectedPackage.taxPercent;
-  const hasTaxLine = activeItems.some((item) => !isOptionalItem(item) && /\b(hst|gst|pst|sales\s*tax|tax)\b/i.test(item.label));
+  const hasTaxLine = activeItems.some((item) => !isOptionalItem(item) && isTaxChargeLabel(item.label));
   const taxNotStated = !hasTaxLine && taxStatus === 'unknown';
   const taxApplies = !hasTaxLine && (taxStatus === 'excluded' || taxStatus === 'assumed');
   const defaultTax = taxPercent === undefined || taxStatus === 'assumed' ? workspace?.taxPercent : undefined;

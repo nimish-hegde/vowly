@@ -14,7 +14,7 @@ import type {
 
 import { findAmbiguousLegacyOvertimeItems } from './legacyOvertimeReview.ts';
 import { hasIncompleteManualPricing } from './manualQuoteDraft.ts';
-import { calculateQuote, roundMoney, type LineItem, type PackageOption, type PricingType, type TaxStatus } from '../../../shared/finance/calculator.ts';
+import { calculateQuote, hasCompleteCappedBase, roundMoney, type LineItem, type PackageOption, type PricingType, type TaxStatus } from '../../../shared/finance/calculator.ts';
 
 export const ONTARIO_HST_RATE = 0.13;
 
@@ -42,6 +42,7 @@ export interface LineItemBreakdown {
   isThirdParty?: boolean;
   thirdPartyProvider?: string;
   unresolvedBasis?: boolean;
+  pricingRuleNote?: string;
   conditionalOvertime?: boolean;
   billableHours?: number;
   includedServiceHours?: number;
@@ -334,6 +335,20 @@ function normalizeLine(item: QuoteLineItem): LineItem {
   };
 }
 
+export function applyReviewedLinePricing(item: QuoteLineItem, patch: Partial<QuoteLineItem>): QuoteLineItem {
+  const updated = { ...item, ...patch };
+  if (updated.extraGuestTreatment !== 'unresolved' || updated.manualAmountPending) return updated;
+  const pricedStandaloneFixed = patch.unitPrice !== undefined && updated.pricingModel === 'flat' &&
+    updated.guestPricingGroup === undefined && updated.guestThreshold === undefined &&
+    Number.isFinite(updated.unitPrice) && updated.unitPrice >= 0;
+  const editedCappedBase = patch.unitPrice !== undefined || patch.guestPricingGroup !== undefined ||
+    patch.guestThreshold !== undefined || patch.minGuests !== undefined;
+  if (pricedStandaloneFixed || (editedCappedBase && hasCompleteCappedBase(normalizeLine(updated)))) {
+    return { ...updated, extraGuestTreatment: undefined };
+  }
+  return updated;
+}
+
 function formatPricedLine(line: ReturnType<typeof calculateQuote>['lines'][number]): string {
   const { item, units, guestsUsed, minimum, threshold, ratio, includedHours } = line;
   const price = `$${item.amount?.toLocaleString('en-CA') ?? '—'}`;
@@ -386,6 +401,11 @@ export function calculateQuoteFinancials(
   const primaryEventId = vendorEventIds[0];
   const primaryEventGuests = guestCountOverride !== undefined
     ? guestCountOverride : guestMap[primaryEventId];
+  // A quote assigned to one existing event uses that event's saved attendance.
+  // Preserve explicit per-line scoping when multiple events are associated.
+  const singleEventId = vendorEventIds.length === 1 && Object.hasOwn(guestMap, primaryEventId)
+    ? primaryEventId : undefined;
+  const eventScope = (eventId?: string) => eventId === undefined ? undefined : singleEventId ?? eventId;
   const conflicts = new Map(quote.conflicts.map((conflict) => [conflict.targetLineItemId, conflict]));
   const mapLine = (item: QuoteLineItem): LineItem => {
     const conflict = conflicts.get(item.id);
@@ -393,6 +413,7 @@ export function calculateQuoteFinancials(
       ?? conflict?.options[0];
     return {
       ...normalizeLine(item),
+      eventId: eventScope(item.eventId),
       proposedPrice: option ? {
         amount: option.amount,
         pricingType: option.pricingModel ? toPricingType(option.pricingModel) : undefined,
@@ -484,7 +505,7 @@ export function calculateQuoteFinancials(
         guestThreshold: addOn.guestThreshold,
         guestPricingGroup: addOn.guestPricingGroup,
         extraGuestTreatment: addOn.extraGuestTreatment,
-        eventId: addOn.eventId,
+        eventId: eventScope(addOn.eventId),
         packageId: addOn.packageId,
         percentageBasis: addOn.percentageBasis,
         percentageTargetLabels: addOn.percentageTargetLabels,
@@ -510,6 +531,7 @@ export function calculateQuoteFinancials(
       isThirdParty: item.isThirdParty,
       thirdPartyProvider: item.thirdPartyProvider,
       unresolvedBasis: unresolvedBasis || undefined,
+      pricingRuleNote: line.pricingRuleError ? line.note : undefined,
       conditionalOvertime: item.pricingType === 'per_hour' ? line.conditional : undefined,
       billableHours: item.pricingType === 'per_hour' ? line.units : undefined,
       includedServiceHours: item.pricingType === 'per_hour' ? line.includedHours : undefined,
