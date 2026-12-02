@@ -54,6 +54,7 @@ export interface QuoteCalculationResult {
   baseSubtotal: number;
   selectedAddOnsPreTax: number;
   confirmedExtraFeesPreTax: number;
+  confirmedFeeBreakdowns: { id: string; label: string; amount: number }[];
   paymentOptionAdjustment: number;
   preTaxTotal: number;
   gratuityAmount: number;
@@ -165,6 +166,20 @@ const LEGACY_OVERTIME_PATTERN =
 
 const MULTI_TIER_PACKAGE_PATTERN =
   /\b(package|menu|tier|plan|royal|imperial|silver|gold|platinum|diamond|classic|deluxe|premium)\b/i;
+
+export function uniqueQuoteEventId(events: Pick<WeddingEvent, 'id' | 'name'>[], hints: string[]): string | undefined {
+  const normalize = (value: string) => value.toLowerCase().trim().replace(/\s+/g, ' ');
+  const candidates = events.map(({ id, name }) => ({ id, name: normalize(name) }));
+  const matches = hints.map(normalize).filter(Boolean).map((hint) => {
+    const exact = candidates.filter((event) => event.name === hint);
+    const matching = exact.length ? exact : candidates.filter((event) => event.name && (
+      ` ${event.name} `.includes(` ${hint} `) || ` ${hint} `.includes(` ${event.name} `)
+    ));
+    return matching.length === 1 ? matching[0].id : undefined;
+  });
+  const [first] = matches;
+  return first && matches.every((match) => match === first) ? first : undefined;
+}
 
 export function getSelectedPackageOption(quote: Quote): {
   hasMultiplePackages: boolean;
@@ -662,6 +677,10 @@ export function calculateQuoteFinancials(
     baseSubtotal,
     selectedAddOnsPreTax,
     confirmedExtraFeesPreTax,
+    confirmedFeeBreakdowns: quote.unconfirmedFees.flatMap((fee) =>
+      (!fee.packageId || fee.packageId === getSelectedPackageOption(quote).selectedPackage?.id) &&
+      fee.status === 'confirmed_amount' && typeof fee.confirmedAmount === 'number'
+        ? [{ id: fee.id, label: fee.label, amount: fee.confirmedAmount }] : []),
     paymentOptionAdjustment,
     preTaxTotal: result.knownSubtotal,
     gratuityAmount: result.gratuityAmount ?? 0,

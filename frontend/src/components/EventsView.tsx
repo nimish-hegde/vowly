@@ -31,7 +31,7 @@ interface EventsViewProps {
   onEditEvent: (event: WeddingEvent) => void;
   onAddVendorForEvent: (eventId: string) => void;
   onOpenVendor: (vendorId: string) => void;
-  onOpenQuoteImport: (presetId?: string, vendorId?: string) => void;
+  onOpenQuoteImport: (presetId?: string, vendorId?: string, eventId?: string) => void;
   onOpenComparison: (eventId: string) => void;
 }
 
@@ -435,7 +435,7 @@ export function EventsView({
                     </h3>
                     <button
                       type="button"
-                      onClick={() => onOpenQuoteImport()}
+                      onClick={() => onOpenQuoteImport(undefined, undefined, currentEvent.id)}
                       className="inline-flex items-center gap-1.5 text-xs font-medium text-[#486755] hover:underline cursor-pointer"
                     >
                       <FileUp className="w-3.5 h-3.5" />

@@ -1,3 +1,4 @@
+import { pilotConsentKey } from './pilotTextExtraction.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { extractPilotText, getPilotExtractionDisclosure, getPilotRequestStorageKey, isPilotExtractionTextValid, PilotExtractionRetrySafe, updatePilotRequestStorage } from './pilotTextExtraction.ts';
@@ -107,4 +108,15 @@ test('browser retry handles use an input digest and can be resumed without retai
   } finally {
     Reflect.deleteProperty(globalThis, 'sessionStorage');
   }
+});
+
+test('consent is specific to the selected input and can follow its upload selection to completion', () => {
+  const selection = 'pending-file-selection';
+  const checkedWhileUploading = pilotConsentKey('workspace', 'note', selection);
+  assert.equal(pilotConsentKey('workspace', 'note', selection), checkedWhileUploading);
+  assert.notEqual(pilotConsentKey('workspace', 'note', 'replacement-file'), checkedWhileUploading);
+  assert.notEqual(pilotConsentKey('workspace', 'different note', selection), checkedWhileUploading);
+  assert.notEqual(pilotConsentKey('other-workspace', 'note', selection), checkedWhileUploading);
+  assert.notEqual(pilotConsentKey('workspace', 'note', 'text'), checkedWhileUploading);
+  assert.equal(pilotConsentKey('workspace', 'note', undefined), null);
 });

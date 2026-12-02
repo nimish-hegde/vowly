@@ -41,6 +41,7 @@ function VowlyAppContent() {
   // Quote Import & Review Modal state
   const [quoteModalOpen, setQuoteModalOpen] = useState(false);
   const [quotePresetId, setQuotePresetId] = useState<string | undefined>(undefined);
+  const [quoteEventId, setQuoteEventId] = useState<string>();
   const [quoteTargetVendorId, setQuoteTargetVendorId] = useState<string | undefined>(undefined);
   const [resumeDraftVendorId, setResumeDraftVendorId] = useState<string | undefined>(undefined);
   const [editApprovedVendorId, setEditApprovedVendorId] = useState<string | undefined>(undefined);
@@ -63,7 +64,8 @@ function VowlyAppContent() {
   const [partnerModalOpen, setPartnerModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
 
-  const openQuoteImport = (presetId?: string, vendorId?: string) => {
+  const openQuoteImport = (presetId?: string, vendorId?: string, eventId?: string) => {
+    setQuoteEventId(eventId);
     setResumeDraftVendorId(undefined);
     setEditApprovedVendorId(undefined);
     setQuotePresetId(presetId);
@@ -230,6 +232,7 @@ function VowlyAppContent() {
         onClose={() => setQuoteModalOpen(false)}
         initialPresetId={quotePresetId}
         initialVendorId={quoteTargetVendorId}
+        initialEventId={quoteEventId}
         resumeDraftForVendorId={resumeDraftVendorId}
         editApprovedForVendorId={editApprovedVendorId}
       />

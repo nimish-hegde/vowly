@@ -25,6 +25,10 @@ export function updatePilotRequestStorage(key: string | undefined, requestId?: s
   return undefined;
 }
 
+export function pilotConsentKey(workspaceId: string, rawText: string, source: string | undefined): string | null {
+  return source ? JSON.stringify([workspaceId, source, rawText]) : null;
+}
+
 export function isPilotExtractionTextValid(text: string): boolean {
   return Boolean(text.trim()) && new TextEncoder().encode(text).length <= MAX_PILOT_EXTRACTION_BYTES;
 }

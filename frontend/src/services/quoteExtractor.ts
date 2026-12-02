@@ -49,6 +49,7 @@ export interface ExtractionInput {
 
 export interface ExtractedQuoteResult {
   suggestedVendorName: string;
+  suggestedEventNames?: string[];
   vendorNameMissing?: boolean;
   suggestedCategory: VendorCategory;
   suggestedLocation: string;
@@ -1288,7 +1289,7 @@ export function mapBackendExtractionToFrontendResult(
                 : pkg.gratuityStatus === 'excluded'
                   ? null
                   : undefined,
-            gratuityBasis: pkg.gratuityBasis,
+            gratuityBasis: pkg.gratuityBasis ?? (pkg.gratuityStatus !== 'included' && (pkg.gratuityPercent ?? 0) > 0 ? 'unknown' : undefined),
             inclusions: Array.from(new Set(pkgInclusionStrings)),
             structuredInclusions: pkg.inclusions,
             deliveryTerms: pkg.deliveryTerms,
@@ -1358,7 +1359,7 @@ export function mapBackendExtractionToFrontendResult(
           : undefined,
     gratuityStatus: bq.gratuityStatus,
     gratuityPercent: bq.gratuityPercent ?? null,
-    gratuityBasis: bq.gratuityBasis,
+    gratuityBasis: bq.gratuityBasis ?? (bq.gratuityStatus !== 'included' && (bq.gratuityPercent ?? 0) > 0 ? 'unknown' : undefined),
     serviceDurationHours:
       bq.serviceDurationHours ?? bq.photographerDetails?.hoursIncluded,
     extraHourRate: bq.photographerDetails?.extraHourRate,
@@ -1395,6 +1396,7 @@ export function mapBackendExtractionToFrontendResult(
 
   return {
     suggestedVendorName: rawVendorName,
+    suggestedEventNames: bq.events,
     vendorNameMissing,
     suggestedCategory: mapBackendCategory(bq.category),
     suggestedLocation: rawLocation,

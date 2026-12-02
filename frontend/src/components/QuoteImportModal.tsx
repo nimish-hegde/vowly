@@ -27,12 +27,13 @@ import {
   getEffectiveQuoteDeliveryTerms,
   getEffectiveQuoteInclusions,
   getSelectedPackageOption,
+  uniqueQuoteEventId,
   resolveRelativeDeadlineDate,
 } from '../engine/financialCalculator';
 import { findAmbiguousLegacyOvertimeItems } from '../engine/legacyOvertimeReview';
 import { createManualQuoteDraft, hasIncompleteManualPricing } from '../engine/manualQuoteDraft';
 import { buildQuoteRevisionPreview, getApprovedRevisionBaseline } from '../engine/revisionPreview';
-import { extractPilotText, getPilotExtractionStatus, getPilotRequestStorageKey, isPilotExtractionTextValid, PilotExtractionRetrySafe, PilotExtractionUnavailable, updatePilotRequestStorage } from '../services/pilotTextExtraction';
+import { extractPilotText, getPilotExtractionStatus, getPilotRequestStorageKey, isPilotExtractionTextValid, pilotConsentKey, PilotExtractionRetrySafe, PilotExtractionUnavailable, updatePilotRequestStorage } from '../services/pilotTextExtraction';
 import {
   cleanupUnsavedPilotUpload,
   clearPendingPilotUpload,
@@ -76,6 +77,7 @@ interface QuoteImportModalProps {
   onClose: () => void;
   initialPresetId?: string;
   initialVendorId?: string;
+  initialEventId?: string;
   resumeDraftForVendorId?: string;
   editApprovedForVendorId?: string;
   onCompleteForOnboarding?: (payload: {
@@ -214,6 +216,7 @@ export function QuoteImportModal({
   onClose,
   initialPresetId,
   initialVendorId,
+  initialEventId,
   resumeDraftForVendorId,
   editApprovedForVendorId,
   onCompleteForOnboarding,
@@ -230,7 +233,8 @@ export function QuoteImportModal({
   const isExtractingRef = useRef(false);
   const [pilotDisclosure, setPilotDisclosure] = useState<string | null>(null);
   const [pilotAttachmentExtraction, setPilotAttachmentExtraction] = useState(false);
-  const [pilotShareApproved, setPilotShareApproved] = useState(false);
+  const [approvedConsentKey, setApprovedConsentKey] = useState<string | null>(null);
+  const [uploadSelection, setUploadSelection] = useState<string | null>(null);
   const [pilotAttachmentStatus, setPilotAttachmentStatus] = useState<PilotAttachmentStatus | null>(null);
   const [pilotUploadedAttachment, setPilotUploadedAttachment] = useState<PilotQuoteAttachmentRef | null>(null);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
@@ -265,7 +269,6 @@ export function QuoteImportModal({
   const [activeEvidenceId, setActiveEvidenceId] = useState<string | null>(null);
   const [mobilePane, setMobilePane] = useState<'extracted' | 'source'>('extracted');
   const [feeInputs, setFeeInputs] = useState<Record<string, string>>({});
-  const [gratuityPercentInput, setGratuityPercentInput] = useState('');
   const [showLineItemEditor, setShowLineItemEditor] = useState(false);
   const [showVendorDetails, setShowVendorDetails] = useState(false);
   const [vendorNamePromptOpen, setVendorNamePromptOpen] = useState(false);
@@ -288,14 +291,19 @@ export function QuoteImportModal({
   const priorPilotRequest = pilotRequestIds.current.get(pilotInputKey);
   const pilotRequestComplete = priorPilotRequest !== undefined && completedPilotRequests.current.has(priorPilotRequest);
 
-  useEffect(() => setPilotShareApproved(false), [pilotInputKey, sourceType]);
+  const consentSource = sourceType === 'pasted_message' ? 'text'
+    : uploadSelection ?? selectedPilotAttachment?.attachmentId;
+  const consentKey = pilotConsentKey(activeWorkspace.id, rawText, consentSource);
+  const pilotShareApproved = consentKey !== null && consentKey === approvedConsentKey;
+  const canConsent = pilotSourceValid || (uploadingAttachment && Boolean(uploadSelection) &&
+    (rawText === '' || isPilotTextValid));
 
   useEffect(() => {
     if (!isPilot || !isOpen) return;
     const controller = new AbortController();
     setPilotDisclosure(null);
     setPilotAttachmentExtraction(false);
-    setPilotShareApproved(false);
+    setApprovedConsentKey(null);
     setPilotAttachmentStatus(null);
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
     void Promise.all([
@@ -345,6 +353,7 @@ export function QuoteImportModal({
     setNewInclusionText('');
     setNewDeliveryTermText('');
     setPilotUploadedAttachment(null);
+    setUploadSelection(null);
     setUploadingAttachment(false);
     setRemovingPilotUpload(false);
     setDismissCleanupError(null);
@@ -369,11 +378,6 @@ export function QuoteImportModal({
         const cloned = structuredClone(active);
         setDraftQuote({ ...cloned, approvalState: 'draft', revisionDraft: newRevisionDraft(existingVendor, 'manual') });
         setShowRevisionDetails(true);
-        setGratuityPercentInput(
-          cloned.gratuityPercent !== undefined && cloned.gratuityPercent !== null
-            ? String(cloned.gratuityPercent)
-            : ''
-        );
         setShowLineItemEditor(true);
         setStep('review');
         setMobilePane('extracted');
@@ -404,11 +408,6 @@ export function QuoteImportModal({
         setDraftQuote({ ...cloned, revisionDraft });
         setShowRevisionDetails(Boolean(cloned.manualEntry || revisionDraft?.mode === 'manual'));
         setShowLineItemEditor(Boolean(cloned.manualEntry || revisionDraft?.mode === 'manual'));
-        setGratuityPercentInput(
-          cloned.gratuityPercent !== undefined && cloned.gratuityPercent !== null
-            ? String(cloned.gratuityPercent)
-            : ''
-        );
         setStep('review');
         setMobilePane('extracted');
         return;
@@ -419,9 +418,8 @@ export function QuoteImportModal({
     setDraftQuote(null);
     setActiveEvidenceId(null);
     setFeeInputs({});
-    setGratuityPercentInput('');
     setLinkedVendorId(initialVendorId ?? null);
-    setSelectedEventIds(activeWorkspace.vendors.find((vendor) => vendor.id === initialVendorId)?.eventIds ?? []);
+    setSelectedEventIds(activeWorkspace.vendors.find((vendor) => vendor.id === initialVendorId)?.eventIds ?? (initialEventId ? [initialEventId] : []));
     setUploadedAttachment(null);
     setUploadingAttachment(false);
     setRemovingPilotUpload(false);
@@ -441,6 +439,7 @@ export function QuoteImportModal({
       if (pending && alreadyLinked) {
         clearPendingPilotUpload(activeWorkspace.id);
         setPilotUploadedAttachment(null);
+        setUploadSelection(null);
       } else if (pending) {
         setPilotUploadedAttachment(pending);
         setSelectedPresetId(undefined);
@@ -450,9 +449,11 @@ export function QuoteImportModal({
         return;
       } else {
         setPilotUploadedAttachment(null);
+        setUploadSelection(null);
       }
     } else {
       setPilotUploadedAttachment(null);
+      setUploadSelection(null);
     }
 
     if (!isPilot && initialPresetId) {
@@ -470,7 +471,7 @@ export function QuoteImportModal({
     setSourceType('pasted_message');
     setSourceChannel('WhatsApp / Email message');
     setRawText('');
-  }, [isOpen, initialPresetId, initialVendorId, resumeDraftForVendorId, editApprovedForVendorId]);
+  }, [isOpen, initialPresetId, initialVendorId, initialEventId, resumeDraftForVendorId, editApprovedForVendorId]);
 
   const onboardingEventsPreview = useMemo(() => {
     if (!onCompleteForOnboarding) return activeWorkspace.events;
@@ -559,7 +560,8 @@ export function QuoteImportModal({
   if (hasOtherDraft && (!revisionPreview?.duplicate || hasPendingMetadataChange)) {
     revisionBlockers.push('Resume the saved draft before approving a different quote.');
   }
-  const canApproveWithVendor = Boolean(isVendorNameValid && (
+  const eventRequired = !onCompleteForOnboarding && selectedEventIds.length === 0;
+  const canApproveWithVendor = Boolean(isVendorNameValid && !eventRequired && (
     revisionDraft
       ? revisionPreview && (
           (revisionPreview.duplicate && !revisionBlockers.length) || (
@@ -598,6 +600,9 @@ export function QuoteImportModal({
         e.target.value = '';
         return;
       }
+      setApprovedConsentKey(null);
+      const selection = crypto.randomUUID();
+      setUploadSelection(selection);
       setUploadingAttachment(true);
       setDismissCleanupError(null);
       try {
@@ -607,6 +612,7 @@ export function QuoteImportModal({
             attachment: pilotUploadedAttachment,
           });
           if (!cleanup.cleaned) {
+            setUploadSelection(null);
             setUploadError(cleanup.error);
             return;
           }
@@ -622,6 +628,7 @@ export function QuoteImportModal({
         setUploadError(
           err instanceof Error ? err.message : 'Could not upload the selected file.'
         );
+        setUploadSelection(null);
       } finally {
         setUploadingAttachment(false);
         e.target.value = '';
@@ -660,6 +667,7 @@ export function QuoteImportModal({
       });
       if (cleanup.cleaned) {
         setPilotUploadedAttachment(null);
+        setUploadSelection(null);
       } else {
         setUploadError(cleanup.error);
       }
@@ -683,6 +691,7 @@ export function QuoteImportModal({
       });
       if (cleanup.cleaned) {
         setPilotUploadedAttachment(null);
+        setUploadSelection(null);
         onClose();
       } else {
         setDismissCleanupError(cleanup.error);
@@ -707,12 +716,7 @@ export function QuoteImportModal({
     let requestId: string | undefined;
     let storageKey: string | undefined;
 
-    const contextualEvent =
-      activeWorkspace.events.find((e) => selectedEventIds.includes(e.id)) ??
-      activeWorkspace.events.find((e) =>
-        e.name.toLowerCase().includes('reception')
-      ) ??
-      activeWorkspace.events[0];
+    const contextualEvent = activeWorkspace.events.find((event) => event.id === selectedEventIds[0]);
 
     try {
       if (request) {
@@ -754,12 +758,6 @@ export function QuoteImportModal({
       setVendorCategory(result.suggestedCategory);
       setVendorLocation(result.suggestedLocation);
       setIsDemoVenue(result.isDemoVenue);
-      setGratuityPercentInput(
-        result.quote.gratuityPercent !== undefined &&
-          result.quote.gratuityPercent !== null
-          ? String(result.quote.gratuityPercent)
-          : ''
-      );
 
       if (result.extractionMeta) {
         setExtractionMetaLabel(
@@ -829,16 +827,12 @@ export function QuoteImportModal({
           setVendorLocation(result.suggestedLocation || resolvedVendor.location);
         }
         setLinkedVendorId(resolvedVendor.id);
-        setSelectedEventIds(resolvedVendor.eventIds);
+        setSelectedEventIds(resolvedVendor.status === 'Booked' || !selectedEventIds.length
+          ? resolvedVendor.eventIds : selectedEventIds);
       } else {
         setLinkedVendorId(null);
-        const defaultEvt =
-          result.suggestedCategory === 'venue'
-            ? activeWorkspace.events.find((e) =>
-                e.name.toLowerCase().includes('reception')
-              )?.id ?? activeWorkspace.events[0]?.id
-            : activeWorkspace.events[0]?.id;
-        setSelectedEventIds(defaultEvt ? [defaultEvt] : []);
+        const matchedEvent = uniqueQuoteEventId(activeWorkspace.events, result.suggestedEventNames ?? []);
+        if (!selectedEventIds.length) setSelectedEventIds(matchedEvent ? [matchedEvent] : []);
       }
 
       setStep('review');
@@ -912,7 +906,7 @@ export function QuoteImportModal({
     setVendorLocation(linked?.location ?? '');
     setIsDemoVenue(Boolean(linked?.isDemoVenue));
     setLinkedVendorId(linked?.id ?? null);
-    setSelectedEventIds(onCompleteForOnboarding ? [] : linked?.eventIds ?? activeWorkspace.events.slice(0, 1).map((event) => event.id));
+    setSelectedEventIds(onCompleteForOnboarding ? [] : (selectedEventIds.length ? selectedEventIds : linked?.eventIds ?? []));
     setOnboardingEventName('');
     setOnboardingPlannedGuests('');
     setDraftQuote({ ...draft, revisionDraft: newRevisionDraft(linked, 'partial') });
@@ -959,7 +953,6 @@ export function QuoteImportModal({
       setVendorCategory(linkedVendor.category);
       setVendorLocation(linkedVendor.location);
       setSelectedEventIds(linkedVendor.eventIds);
-      setGratuityPercentInput(String(latestApprovedQuote.gratuityPercent ?? ''));
       setFeeInputs({});
       setActiveEvidenceId(null);
     }
@@ -970,7 +963,7 @@ export function QuoteImportModal({
     const vendor = activeWorkspace.vendors.find((candidate) => candidate.id === vendorId && !candidate.archived);
     const nextRevision = newRevisionDraft(vendor, 'partial');
     updateQuote((quote) => ({ ...quote, revisionDraft: nextRevision }));
-    if (vendor) setSelectedEventIds(vendor.eventIds);
+    if (vendor && (vendor.status === 'Booked' || !selectedEventIds.length)) setSelectedEventIds(vendor.eventIds);
   };
 
   const updateQuoteLineItem = (id: string, patch: Partial<QuoteLineItem>) => {
@@ -1004,6 +997,16 @@ export function QuoteImportModal({
         taxPercent: nextPercent !== undefined ? nextPercent : q.taxPercent,
         packages: updatedPackages,
       };
+    });
+  };
+
+  const editGratuity = (patch: Pick<Quote, 'gratuityBasis' | 'gratuityPercent' | 'gratuityStatus'>) => {
+    if (patch.gratuityPercent != null && (!Number.isFinite(patch.gratuityPercent) || patch.gratuityPercent < 0)) return;
+    updateQuote((quote) => {
+      const pkg = getSelectedPackageOption(quote).selectedPackage;
+      return pkg
+        ? { ...quote, packages: quote.packages?.map((option) => option.id === pkg.id ? { ...option, ...patch } : option) }
+        : { ...quote, ...patch };
     });
   };
 
@@ -1129,6 +1132,7 @@ export function QuoteImportModal({
       : null;
 
   const needsAttentionCount =
+    (eventRequired ? 1 : 0) +
     (isVendorNameValid && !vendorNamePromptOpen ? 0 : 1) +
     (draftQuote && hasIncompleteManualPricing(draftQuote) ? 1 : 0) +
     (calc?.unresolvedPackageSelection ? 1 : 0) +
@@ -1298,7 +1302,9 @@ export function QuoteImportModal({
               {(!isPilot || pilotAttachmentStatus?.enabled) && <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  disabled={uploadingAttachment}
                   onClick={() => {
+                    if (sourceType !== 'pasted_message') setApprovedConsentKey(null);
                     setSourceType('pasted_message');
                     setSourceChannel('WhatsApp / Email message');
                     setUploadedAttachment(null);
@@ -1315,7 +1321,9 @@ export function QuoteImportModal({
                 </button>
                 <button
                   type="button"
+                  disabled={uploadingAttachment}
                   onClick={() => {
+                    if (sourceType !== 'screenshot') setApprovedConsentKey(null);
                     setSourceType('screenshot');
                     setSourceChannel('Uploaded Screenshot / Image');
                     setSelectedPresetId(undefined);
@@ -1332,7 +1340,9 @@ export function QuoteImportModal({
                 </button>
                 <button
                   type="button"
+                  disabled={uploadingAttachment}
                   onClick={() => {
+                    if (sourceType !== 'pdf') setApprovedConsentKey(null);
                     setSourceType('pdf');
                     setSourceChannel('Uploaded PDF Quote');
                     setSelectedPresetId(undefined);
@@ -1491,7 +1501,7 @@ export function QuoteImportModal({
                     setRawText(e.target.value);
                     setSelectedPresetId(undefined);
                     if (isPilot) {
-                      setPilotShareApproved(false);
+                      setApprovedConsentKey(null);
                       setExtractError(null);
                     }
                   }}
@@ -1514,11 +1524,11 @@ export function QuoteImportModal({
                           <input
                             type="checkbox"
                             checked={pilotShareApproved}
-                            onChange={(event) => setPilotShareApproved(event.target.checked)}
-                            disabled={!pilotSourceValid}
+                            onChange={(event) => setApprovedConsentKey(event.target.checked ? consentKey : null)}
+                            disabled={!canConsent}
                             className="mt-0.5 accent-[#486755]"
                           />
-                          I agree to send {selectedPilotAttachment ? (rawText.trim() ? 'this file and accompanying text' : 'this file') : 'this pasted text'} for AI extraction.
+                          I agree to send {(selectedPilotAttachment || uploadingAttachment) ? (rawText.trim() ? 'this file and accompanying text' : 'this file') : 'this pasted text'} for AI extraction.
                         </label>
                       </div>
                     )}
@@ -2144,60 +2154,13 @@ export function QuoteImportModal({
                       </div>
                     )}
 
-                    {/* Unresolved Gratuity Percentage / Basis */}
-                    {calc.gratuityUnresolved && (
-                      <div className="rounded-xl bg-white border border-[#E5DED2] p-3 space-y-2">
-                        <div className="text-xs font-semibold text-[#22201D]">
-                          Gratuity is extra, but the percentage or basis is missing
-                        </div>
-                        <p className="text-[11px] text-[#6B655C]">
-                          Confirm the gratuity percentage and what it applies to, or save as a draft until the vendor confirms.
-                        </p>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.5"
-                            placeholder="e.g. 15"
-                            value={gratuityPercentInput}
-                            onChange={(e) => setGratuityPercentInput(e.target.value)}
-                            className="w-24 rounded-lg border border-[#E5DED2] px-2.5 py-1.5 font-num text-xs text-[#22201D]"
-                          />
-                          <span className="text-xs text-[#6B655C]">% of</span>
-                          <select
-                            value={draftQuote.gratuityBasis ?? 'entire_subtotal'}
-                            onChange={(e) =>
-                              updateQuote((q) => ({
-                                ...q,
-                                gratuityBasis: e.target.value as PercentageBasis,
-                              }))
-                            }
-                            className="rounded-lg border border-[#E5DED2] px-2.5 py-1.5 text-xs text-[#22201D]"
-                          >
-                            <option value="food_subtotal">Food subtotal</option>
-                            <option value="entire_subtotal">Entire subtotal</option>
-                          </select>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const parsed = parseFloat(gratuityPercentInput);
-                              if (Number.isNaN(parsed) || parsed < 0) return;
-                              updateQuote((q) => ({
-                                ...q,
-                                gratuityStatus: 'excluded',
-                                gratuityPercent: parsed,
-                                gratuityBasis: q.gratuityBasis ?? 'entire_subtotal',
-                              }));
-                            }}
-                            className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#486755] text-white hover:bg-[#395344] cursor-pointer"
-                          >
-                            Apply gratuity
-                          </button>
-                        </div>
-                      </div>
+                    {eventRequired && (
+                      <button type="button" className="text-xs font-semibold text-[#486755] underline"
+                        onClick={() => setShowVendorDetails(true)}>
+                        Choose an associated event in Vendor details before approving
+                      </button>
                     )}
 
-                    {/* Price Conflicts */}
                     {draftQuote.conflicts.map((conflict) => (
                       <div
                         key={conflict.id}
@@ -2487,6 +2450,54 @@ export function QuoteImportModal({
                   </div>
                 )}
 
+                {(calc.gratuityUnresolved || showLineItemEditor || calc.gratuityAmount > 0 ||
+              (selectedPackage?.gratuityStatus ?? draftQuote.gratuityStatus) === 'excluded') && (
+                  <div className="rounded-xl bg-white border border-[#E5DED2] p-3 space-y-2">
+                    <div className="text-xs font-semibold text-[#22201D]">Gratuity</div>
+                    {calc.gratuityUnresolved && (
+                      <p className="text-[11px] text-[#6B655C]">
+                        Confirm the rate and what it applies to, or save as a draft.
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select aria-label="Gratuity treatment"
+                        value={selectedPackage?.gratuityStatus ?? draftQuote.gratuityStatus ?? 'unknown'}
+                        onChange={(e) => editGratuity({
+                          gratuityStatus: e.target.value as Quote['gratuityStatus'],
+                          ...(e.target.value === 'unknown' ? { gratuityPercent: null } : {}),
+                          ...((selectedPackage?.gratuityBasis ?? draftQuote.gratuityBasis) === undefined
+                            ? { gratuityBasis: 'unknown' } : {}),
+                        })}
+                        className="rounded-lg border border-[#E5DED2] px-2 py-1 text-xs">
+                        <option value="unknown">Not stated</option>
+                        <option value="included">Included</option>
+                        <option value="excluded">Extra</option>
+                      </select>
+                      <label className="text-xs">Gratuity %
+                        <input type="number" min="0" step="any"
+                          value={(selectedPackage?.gratuityPercent === undefined
+                            ? draftQuote.gratuityPercent : selectedPackage.gratuityPercent) ?? ''}
+                          onChange={(e) => editGratuity({
+                            gratuityPercent: e.target.value === '' ? null : e.target.valueAsNumber,
+                            ...((selectedPackage?.gratuityBasis ?? draftQuote.gratuityBasis) === undefined
+                              ? { gratuityBasis: 'unknown' } : {}),
+                          })}
+                          className="ml-1 w-20 rounded-lg border border-[#E5DED2] px-2 py-1 font-num" />
+                      </label>
+                      <label className="text-xs">Gratuity basis
+                        <select value={selectedPackage?.gratuityBasis ?? draftQuote.gratuityBasis ??
+                          (calc.gratuityAmount > 0 ? 'entire_subtotal' : 'unknown')}
+                          onChange={(e) => editGratuity({ gratuityBasis: e.target.value as PercentageBasis })}
+                          className="ml-1 rounded-lg border border-[#E5DED2] px-2 py-1 text-xs">
+                          <option value="unknown">Confirm basis</option>
+                          <option value="food_subtotal">Food subtotal</option>
+                          <option value="entire_subtotal">Entire pre-tax subtotal, including fees</option>
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+                )}
+
                 {/* 3. PRICE & COST BREAKDOWN (Plain language + expandable editor) */}
                 <div className="rounded-2xl bg-white border border-[#E5DED2] p-4 space-y-3">
                   <div className="flex items-center justify-between">
@@ -2577,10 +2588,17 @@ export function QuoteImportModal({
                         );
                       })}
 
+                  {calc.confirmedFeeBreakdowns.map((fee) => (
+                    <div key={fee.id} className="py-2 flex justify-between gap-2 text-xs">
+                      <span>{fee.label} · Confirmed fee</span>
+                      <span className="font-num">{formatCurrency(fee.amount, calc.currencyLabel, { decimals: 2 })}</span>
+                    </div>
+                  ))}
+
                     {calc.gratuityAmount > 0 && (
                       <div className="py-2 flex items-center justify-between text-[#6B655C]">
                         <span>
-                          Gratuity ({draftQuote.gratuityPercent}% of{' '}
+                          Gratuity ({(selectedPackage?.gratuityPercent ?? draftQuote.gratuityPercent) ?? 0}% of{' '}
                           {calc.gratuityBasisLabel ?? 'subtotal'})
                         </span>
                         <span className="font-num font-medium text-[#22201D]">
@@ -2790,6 +2808,21 @@ export function QuoteImportModal({
                               className="sm:col-span-3 rounded-lg border border-[#E5DED2] bg-white px-2.5 py-1.5 text-right font-num text-xs font-semibold"
                             />
                           </div>
+
+                          {(selectedPackage?.gratuityBasis ?? draftQuote.gratuityBasis) === 'food_subtotal' && (
+                            <label className="flex items-center gap-2 text-xs">
+                              Food subtotal
+                              <select value={item.isFoodItem === undefined ? 'auto' : item.isFoodItem ? 'food' : 'other'}
+                                onChange={(e) => updateQuoteLineItem(item.id, {
+                                  isFoodItem: e.target.value === 'auto' ? undefined : e.target.value === 'food',
+                                })}
+                                className="rounded-lg border border-[#E5DED2] bg-white px-2 py-1">
+                                <option value="auto">Use line description</option>
+                                <option value="food">Include this charge</option>
+                                <option value="other">Exclude this charge</option>
+                              </select>
+                            </label>
+                          )}
 
                           {/* Conditional fields by pricing model */}
                           {item.pricingModel === 'guest_ratio' && (
