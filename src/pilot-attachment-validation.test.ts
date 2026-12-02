@@ -1,3 +1,5 @@
+import { createServer } from 'node:net';
+import { createClamdScanner } from './pilot-clamd-scanner.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PDFDocument, PDFName, PDFString } from 'pdf-lib';
@@ -174,4 +176,67 @@ test('fails closed when malware scanner rejects or throws', async () => {
     }),
     /could not be security-checked/,
   );
+});
+
+test('clamd scans the exact validated document with a bounded, fail-closed response', async (t) => {
+  const pdf = await createPdf(1);
+  for (const [name, bytes, reply, outcome] of [
+    ['clean.png', VALID_PNG, 'stream: OK\0', 'clean'],
+    ['clean.jpg', VALID_JPG, 'stream: OK\0', 'clean'],
+    ['clean.pdf', pdf, 'stream: OK\0', 'clean'],
+    ['blocked.pdf', pdf, 'stream: Synthetic.Signature FOUND\0', 'blocked'],
+    ['scanner-error.jpg', VALID_JPG, 'stream: scan failed ERROR\0', 'unavailable'],
+    ['truncated.png', VALID_PNG, 'stream: OK', 'unavailable'],
+    ['ambiguous.png', VALID_PNG, 'stream: OK\0extra', 'unavailable'],
+    ['oversized.png', VALID_PNG, 'x'.repeat(1025), 'unavailable'],
+    ['timeout.pdf', pdf, null, 'unavailable'],
+  ] as const) {
+    await t.test(name, async () => {
+      const command = Buffer.from('zINSTREAM\0');
+      const size = Buffer.alloc(4);
+      size.writeUInt32BE(bytes.length);
+      const expected = Buffer.concat([command, size, bytes, Buffer.alloc(4)]);
+      const received: Buffer[] = [];
+      let length = 0;
+      const server = createServer(socket => {
+        socket.on('data', chunk => {
+          received.push(chunk);
+          length += chunk.length;
+          if (length === expected.length && reply !== null) {
+            socket.write(reply.slice(0, 4));
+            socket.end(reply.slice(4));
+          }
+        });
+      });
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      try {
+        const address = server.address();
+        assert.ok(address && typeof address === 'object');
+        const scanner = createClamdScanner(address.port, reply === null ? 250 : 3000);
+        const validating = validatePilotAttachment(bytes, name, scanner);
+        if (outcome === 'clean') assert.equal((await validating).fileName, name);
+        else await assert.rejects(validating, outcome === 'blocked' ? /did not pass/ : /could not be security-checked/);
+        assert.deepEqual(Buffer.concat(received), expected);
+      } finally {
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
+    });
+  }
+});
+
+test('local ClamAV smoke accepts each supported format and detects the harmless EICAR test string', {
+  skip: !process.env.VOWLY_TEST_CLAMD_PORT,
+}, async () => {
+  const scanner = createClamdScanner(Number(process.env.VOWLY_TEST_CLAMD_PORT));
+  for (const [bytes, name] of [
+    [VALID_PNG, 'quote.png'], [VALID_JPG, 'quote.jpg'], [await createPdf(1), 'quote.pdf'],
+  ] as const) {
+    assert.equal((await validatePilotAttachment(bytes, name, scanner)).fileName, name);
+  }
+  const marker = ['X5O!P%@AP[4', '\\PZX54(P^)7CC)7}', '$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'].join('');
+  const bytes = Buffer.from(marker);
+  const { createHash } = await import('node:crypto');
+  assert.deepEqual(await scanner.scan({
+    bytes, mimeType: 'application/pdf', sha256: createHash('sha256').update(bytes).digest('hex'),
+  }), { clean: false });
 });

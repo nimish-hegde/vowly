@@ -450,6 +450,7 @@ test('pilot attachment uploads default to disabled and enforce workspace isolati
   });
   assert.equal(disabledUpload.status, 503);
 
+  let scannerClean = true;
   // 2. Enabled synthetic storage + workspace isolation check
   const store = new Map<string, { meta: Awaited<ReturnType<PilotAttachments['create']>>; bytes: Buffer }>();
   const records = new Map<string, WorkspaceRecord>([
@@ -471,7 +472,7 @@ test('pilot attachment uploads default to disabled and enforce workspace isolati
     }],
   ]);
   const attachments: PilotAttachments = {
-    scanner: { async scan() { return { clean: true }; } },
+    scanner: { async scan() { return { clean: scannerClean }; } },
     async create(identity, workspaceId, validated, bytes) {
       assert.equal(identity.userId, ownerA);
       const attachmentId = randomUUID();
@@ -552,6 +553,11 @@ test('pilot attachment uploads default to disabled and enforce workspace isolati
   assert.equal((await uploadFile('', wsA, validPng, 'quote.png', 'image/png')).status, 401);
   assert.equal((await uploadFile(cookieA, wsA, validPng, 'quote.png', 'image/png', 'https://evil.example.test')).status, 403);
   assert.equal((await uploadFile(cookieB, wsA, validPng, 'quote.png', 'image/png')).status, 403);
+
+  scannerClean = false;
+  assert.equal((await uploadFile(cookieA, wsA, validPng, 'blocked.png', 'image/png')).status, 422);
+  assert.equal(store.size, 0);
+  scannerClean = true;
 
   const pngRes = await uploadFile(cookieA, wsA, validPng, 'quote.png', 'image/png');
   assert.equal(pngRes.status, 201);

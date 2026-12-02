@@ -1,4 +1,5 @@
 import { createSupabasePilotAuth } from './pilot-auth.ts';
+import { createClamdScanner } from './pilot-clamd-scanner.ts';
 import { createFailClosedAttachmentScanner } from './pilot-attachment-validation.ts';
 import { createSupabasePilotAttachmentObjectStore, createSupabasePilotAttachments } from './pilot-attachments.ts';
 import { createPilotServer } from './pilot-server.ts';
@@ -32,9 +33,7 @@ const workspaces = createSupabasePilotWorkspaces(supabase, key, database);
 const assets = loadPilotAssets(process.env.VOWLY_PILOT_ASSETS ?? 'frontend/dist');
 const provider = createPilotExtractionProvider();
 const extraction = provider ? { provider, ledger: createExtractionLedger(database) } : undefined;
-// Production uploads stay disabled until a real malware scanner is wired and
-// VOWLY_ATTACHMENT_SCANNER_VERIFIED=true is explicitly set.
-const scanner = createFailClosedAttachmentScanner(process.env);
+const scanner = createFailClosedAttachmentScanner(process.env, createClamdScanner());
 const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const attachments = serviceRoleKey
   ? createSupabasePilotAttachments(
