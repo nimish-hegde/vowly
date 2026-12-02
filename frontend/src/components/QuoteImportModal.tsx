@@ -2161,53 +2161,6 @@ export function QuoteImportModal({
                       </button>
                     )}
 
-                    {(calc.gratuityUnresolved || showLineItemEditor || calc.gratuityAmount > 0) && (
-                      <div className="rounded-xl bg-white border border-[#E5DED2] p-3 space-y-2">
-                        <div className="text-xs font-semibold text-[#22201D]">Gratuity</div>
-                        {calc.gratuityUnresolved && (
-                          <p className="text-[11px] text-[#6B655C]">
-                            Confirm the rate and what it applies to, or save as a draft.
-                          </p>
-                        )}
-                        <div className="flex flex-wrap items-center gap-2">
-                          <select aria-label="Gratuity treatment"
-                            value={selectedPackage?.gratuityStatus ?? draftQuote.gratuityStatus ?? 'unknown'}
-                            onChange={(e) => editGratuity({
-                              gratuityStatus: e.target.value as Quote['gratuityStatus'],
-                              ...(e.target.value === 'unknown' ? { gratuityPercent: null } : {}),
-                              ...((selectedPackage?.gratuityBasis ?? draftQuote.gratuityBasis) === undefined
-                                ? { gratuityBasis: 'unknown' } : {}),
-                            })}
-                            className="rounded-lg border border-[#E5DED2] px-2 py-1 text-xs">
-                            <option value="unknown">Not stated</option>
-                            <option value="included">Included</option>
-                            <option value="excluded">Extra</option>
-                          </select>
-                          <label className="text-xs">Gratuity %
-                            <input type="number" min="0" step="any"
-                              value={(selectedPackage?.gratuityPercent === undefined
-                                ? draftQuote.gratuityPercent : selectedPackage.gratuityPercent) ?? ''}
-                              onChange={(e) => editGratuity({
-                                gratuityPercent: e.target.value === '' ? null : e.target.valueAsNumber,
-                                ...((selectedPackage?.gratuityBasis ?? draftQuote.gratuityBasis) === undefined
-                                  ? { gratuityBasis: 'unknown' } : {}),
-                              })}
-                              className="ml-1 w-20 rounded-lg border border-[#E5DED2] px-2 py-1 font-num" />
-                          </label>
-                          <label className="text-xs">Gratuity basis
-                            <select value={selectedPackage?.gratuityBasis ?? draftQuote.gratuityBasis ??
-                              (calc.gratuityAmount > 0 ? 'entire_subtotal' : 'unknown')}
-                              onChange={(e) => editGratuity({ gratuityBasis: e.target.value as PercentageBasis })}
-                              className="ml-1 rounded-lg border border-[#E5DED2] px-2 py-1 text-xs">
-                              <option value="unknown">Confirm basis</option>
-                              <option value="food_subtotal">Food subtotal</option>
-                              <option value="entire_subtotal">Entire pre-tax subtotal, including fees</option>
-                            </select>
-                          </label>
-                        </div>
-                      </div>
-                    )}
-
                     {draftQuote.conflicts.map((conflict) => (
                       <div
                         key={conflict.id}
@@ -2493,6 +2446,54 @@ export function QuoteImportModal({
                           </button>
                         );
                       })}
+                    </div>
+                  </div>
+                )}
+
+                {(calc.gratuityUnresolved || showLineItemEditor || calc.gratuityAmount > 0 ||
+              (selectedPackage?.gratuityStatus ?? draftQuote.gratuityStatus) === 'excluded') && (
+                  <div className="rounded-xl bg-white border border-[#E5DED2] p-3 space-y-2">
+                    <div className="text-xs font-semibold text-[#22201D]">Gratuity</div>
+                    {calc.gratuityUnresolved && (
+                      <p className="text-[11px] text-[#6B655C]">
+                        Confirm the rate and what it applies to, or save as a draft.
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select aria-label="Gratuity treatment"
+                        value={selectedPackage?.gratuityStatus ?? draftQuote.gratuityStatus ?? 'unknown'}
+                        onChange={(e) => editGratuity({
+                          gratuityStatus: e.target.value as Quote['gratuityStatus'],
+                          ...(e.target.value === 'unknown' ? { gratuityPercent: null } : {}),
+                          ...((selectedPackage?.gratuityBasis ?? draftQuote.gratuityBasis) === undefined
+                            ? { gratuityBasis: 'unknown' } : {}),
+                        })}
+                        className="rounded-lg border border-[#E5DED2] px-2 py-1 text-xs">
+                        <option value="unknown">Not stated</option>
+                        <option value="included">Included</option>
+                        <option value="excluded">Extra</option>
+                      </select>
+                      <label className="text-xs">Gratuity %
+                        <input type="number" min="0" step="any"
+                          value={(selectedPackage?.gratuityPercent === undefined
+                            ? draftQuote.gratuityPercent : selectedPackage.gratuityPercent) ?? ''}
+                          onChange={(e) => editGratuity({
+                            gratuityPercent: e.target.value === '' ? null : e.target.valueAsNumber,
+                            ...((selectedPackage?.gratuityBasis ?? draftQuote.gratuityBasis) === undefined
+                              ? { gratuityBasis: 'unknown' } : {}),
+                          })}
+                          className="ml-1 w-20 rounded-lg border border-[#E5DED2] px-2 py-1 font-num" />
+                      </label>
+                      <label className="text-xs">Gratuity basis
+                        <select value={selectedPackage?.gratuityBasis ?? draftQuote.gratuityBasis ??
+                          (calc.gratuityAmount > 0 ? 'entire_subtotal' : 'unknown')}
+                          onChange={(e) => editGratuity({ gratuityBasis: e.target.value as PercentageBasis })}
+                          className="ml-1 rounded-lg border border-[#E5DED2] px-2 py-1 text-xs">
+                          <option value="unknown">Confirm basis</option>
+                          <option value="food_subtotal">Food subtotal</option>
+                          <option value="entire_subtotal">Entire pre-tax subtotal, including fees</option>
+                        </select>
+                      </label>
                     </div>
                   </div>
                 )}
