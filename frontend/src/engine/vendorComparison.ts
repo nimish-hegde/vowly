@@ -288,8 +288,10 @@ function buildOption(
       excerpt: evidence(selected.addOns.find((item) => item.id === addOn.id)?.evidenceId),
     })),
     ...(calc.paymentOptionAdjustment !== 0 ? [{ text: `Payment option adjustment ${money(calc.paymentOptionAdjustment, currency)}` }] : []),
-    ...scopedFees.filter((fee) => fee.status === 'confirmed_amount' && typeof fee.confirmedAmount === 'number')
-      .map((fee) => ({ text: `${fee.label} ${money(fee.confirmedAmount!, currency)}`, excerpt: evidence(fee.evidenceId) })),
+    ...calc.confirmedFeeBreakdowns.map((fee) => ({
+      text: `${fee.label} ${money(fee.amount, currency)}`,
+      excerpt: evidence(scopedFees.find((source) => source.id === fee.id)?.evidenceId),
+    })),
     ...unpricedFees.map((fee) => ({ text: `${fee.label}: ${UNPRICED_EXTRA}${fee.mandatory ? '' : ' (optional)'}`, excerpt: evidence(fee.evidenceId) })),
     ...combinedLines.filter((line) => line.amount === null).map((line) => ({ text: `${line.label}: ${UNPRICED_EXTRA}` })),
   ];

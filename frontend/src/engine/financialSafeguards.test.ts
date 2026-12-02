@@ -15,6 +15,7 @@ import {
   getEffectiveQuoteInclusions,
   getVendorBookingEligibility,
   normalizeIsoDate,
+  uniqueQuoteEventId,
   resolveRelativeDeadlineDate,
 } from './financialCalculator.ts';
 import { createManualQuoteDraft } from './manualQuoteDraft.ts';
@@ -2575,4 +2576,62 @@ test('reviewed fee amount preserves unresolved relationships and recovers comple
   assert.equal(applyReviewedLinePricing({ ...base, pricingModel: 'per_extra_guest', guestThreshold: 130 }, {
     unitPrice: 400,
   }).extraGuestTreatment, 'unresolved');
+});
+
+test('pilot event matching prefers unique exact names and leaves ambiguity for review', () => {
+  const events = [
+    { id: 'pre', name: 'Pre-Reception' }, { id: 'grand', name: 'Grand Reception' },
+    { id: 'reception', name: 'Reception' },
+  ];
+  assert.equal(uniqueQuoteEventId(events, [' RECEPTION ']), 'reception');
+  assert.equal(uniqueQuoteEventId(events, ['Grand   Reception']), 'grand');
+  assert.equal(uniqueQuoteEventId(events.slice(0, 2), ['Reception']), 'grand');
+  assert.equal(uniqueQuoteEventId([...events, { id: 'second', name: 'Reception' }], ['Reception']), undefined);
+  assert.equal(uniqueQuoteEventId(events, ['Reception', 'Grand Reception']), undefined);
+  assert.equal(uniqueQuoteEventId(events, ['Cocktail hour']), undefined);
+  assert.equal(uniqueQuoteEventId(events, []), undefined);
+});
+
+test('confirmed fees reconcile with both explicit gratuity bases and an unknown basis stays blocked', () => {
+  const ws = createDemoWorkspace();
+  const event = { ...ws.events[0], guestCount: 120 };
+  const payload = {
+    quote: {
+      vendorName: 'Synthetic venue', category: 'venue', events: ['Reception'],
+      currency: 'CAD', taxStatus: 'excluded', taxPercent: 13, gratuityStatus: 'excluded', gratuityPercent: 18,
+      quoteKind: 'personalized',
+      lineItems: [{ label: 'Dinner', pricingType: 'per_person', amount: 80, isFoodItem: true, sourceExcerpt: 'Dinner $80 per person' }],
+      openQuestions: [],
+    },
+  } as const;
+  const input = { sourceType: 'pasted_message' as const, sourceChannel: 'Email', rawText: 'Dinner $80 per person; 18% gratuity plus 13% tax.' };
+  const imported = mapBackendExtractionToFrontendResult({ session: { draftQuote: payload.quote } } as unknown as Parameters<typeof mapBackendExtractionToFrontendResult>[0], input);
+  assert.deepEqual(imported.suggestedEventNames, ['Reception']);
+  const quote = {
+    ...imported.quote,
+    unconfirmedFees: [
+      { id: 'bar', label: 'Bartender', description: '', status: 'confirmed_amount' as const, mandatory: true, confirmedAmount: 400 },
+      { id: 'av', label: 'AV', description: '', status: 'confirmed_amount' as const, mandatory: true, confirmedAmount: 450 },
+    ],
+  };
+  const calculate = (candidate: Quote) => calculateQuoteFinancials(candidate, [event], [event.id]);
+  assert.equal(quote.gratuityBasis, 'unknown');
+  assert.equal(calculate(quote).canApprove, false);
+  assert.equal(calculate(quote).gratuityUnresolved, true);
+  for (const [basis, total] of [['food_subtotal', 13761.14], ['entire_subtotal', 13934.03]] as const) {
+    const resolved = { ...quote, gratuityBasis: basis };
+    const result = calculate(resolved);
+    assert.equal(result.estimatedAllInTotal, total);
+    assert.equal(result.canApprove, true);
+    assert.deepEqual(result.confirmedFeeBreakdowns, [
+      { id: 'bar', label: 'Bartender', amount: 400 }, { id: 'av', label: 'AV', amount: 450 },
+    ]);
+    assert.equal(result.confirmedFeeBreakdowns.reduce((sum, fee) => sum + fee.amount, 0), result.confirmedExtraFeesPreTax);
+    const manual = makeCleanQuote({
+      ...resolved, manualEntry: true, sourceText: '', lineItems: resolved.lineItems.map((line) => ({
+        ...line, sourceExcerpt: undefined, evidenceId: undefined,
+      })),
+    });
+    assert.equal(calculate(manual).estimatedAllInTotal, total);
+  }
 });

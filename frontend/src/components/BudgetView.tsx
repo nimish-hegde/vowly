@@ -8,6 +8,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  calculateQuoteFinancials,
   CATEGORY_META,
   formatCurrency,
   formatShortCad,
@@ -141,6 +142,7 @@ export function BudgetView({
       ? activeWorkspace.vendors.find((v) => v.id === row.vendorId)
       : undefined;
     const activeQuote = vendor ? getVendorActiveQuote(vendor) : undefined;
+    const quotePricing = activeQuote && vendor ? calculateQuoteFinancials(activeQuote, activeWorkspace.events, vendor.eventIds) : undefined;
     const manualExpense = row.manualExpenseId
       ? activeWorkspace.manualExpenses.find((m) => m.id === row.manualExpenseId)
       : undefined;
@@ -256,6 +258,13 @@ export function BudgetView({
             )}
           </div>
         </div>
+
+        {quotePricing?.confirmedFeeBreakdowns.map((fee) => (
+          <div key={fee.id} className="flex justify-between gap-2">
+            <span>{fee.label} · Confirmed quote fee</span>
+            <span className="font-num">{formatCurrency(fee.amount, quotePricing.currencyLabel, { decimals: 2 })}</span>
+          </div>
+        ))}
 
         {/* Optional Add-Ons */}
         {row.addOns && row.addOns.length > 0 && vendor && activeQuote && (

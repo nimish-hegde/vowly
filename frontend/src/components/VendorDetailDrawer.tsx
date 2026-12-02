@@ -642,6 +642,13 @@ export function VendorDetailDrawer({
                     ))}
                   </div>
 
+                  {calc.confirmedFeeBreakdowns.map((fee) => (
+                    <div key={fee.id} className="py-2 flex justify-between gap-2 text-xs">
+                      <span>{fee.label} · Confirmed fee</span>
+                      <span className="font-num">{formatCurrency(fee.amount, calc.currencyLabel, { decimals: 2 })}</span>
+                    </div>
+                  ))}
+
                   {/* Optional Add-Ons with Tax-Inclusive Change */}
                   {calc.addOnImpacts.length > 0 && (
                     <div className="pt-3 border-t border-[#F0EAE0] space-y-2">
