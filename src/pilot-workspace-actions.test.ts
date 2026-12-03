@@ -279,3 +279,34 @@ test('older and shared attachment references can be removed on active and archiv
     assert.deepEqual(output.payments, input.payments);
   }
 });
+
+test('pilot confirmBooking blocks per-guest quotes until event guest attendance is set and permits flat-only quotes', () => {
+  const evt = {
+    id: 'evt-tbd', name: 'Reception', date: '', dateDisplay: 'Date TBD', time: '',
+    location: '', guestCount: null, status: 'Early planning', budgetAllowance: null, tone: 'sage',
+  };
+  const scoped = { ...details, eventIds: [evt.id] };
+  const perGuest = {
+    ...approvedQuote(),
+    taxHandling: 'included',
+    lineItems: [
+      { id: 'li-pg', label: 'Dinner', pricingModel: 'per_person', unitPrice: 80 },
+      { id: 'li-room', label: 'Room fee', pricingModel: 'flat', unitPrice: 300 },
+    ],
+  };
+  const ws = apply(apply(workspace(), 'upsertEvent', evt), 'approveQuote', null, scoped, perGuest, null, 'ven-pg');
+  assert.throws(() => apply(ws, 'confirmBooking', { vendorId: 'ven-pg', contractTotal: 300, milestones: [] }), /guest count/i);
+
+  const ws10 = apply(ws, 'upsertEvent', { ...evt, guestCount: 10 });
+  const booked10 = apply(ws10, 'confirmBooking', {
+    vendorId: 'ven-pg', contractTotal: 1100, milestones: [{ label: 'Full', amount: 1100, dueDate: null }],
+  });
+  assert.equal(booked10.vendors[0]?.bookedContractTotal, 1100);
+
+  const flatOnly = { ...perGuest, id: 'q-flat', lineItems: [perGuest.lineItems[1]!] };
+  const wsFlat = apply(apply(workspace(), 'upsertEvent', evt), 'approveQuote', null, scoped, flatOnly, null, 'ven-flat');
+  const bookedFlat = apply(wsFlat, 'confirmBooking', {
+    vendorId: 'ven-flat', contractTotal: 300, milestones: [{ label: 'Full', amount: 300, dueDate: null }],
+  });
+  assert.equal(bookedFlat.vendors[0]?.bookedContractTotal, 300);
+});
