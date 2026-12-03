@@ -112,6 +112,10 @@ export interface QuoteCalculationResult {
   } | null;
 }
 
+function currencyPrefix(currency?: string): string {
+  return !currency || currency === 'UNKNOWN' || currency === 'Currency TBD' ? '' : `${currency} `;
+}
+
 export function formatCurrency(
   amount: number | null | undefined,
   currency: string = 'CAD',
@@ -121,7 +125,7 @@ export function formatCurrency(
     return 'Unpriced / TBD';
   }
   const decimals = options?.decimals ?? 0;
-  const code = currency === 'UNKNOWN' ? '' : `${currency} `;
+  const code = currencyPrefix(currency);
   const formatted = new Intl.NumberFormat('en-CA', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
@@ -130,15 +134,22 @@ export function formatCurrency(
   return `${sign}${code}$${formatted}`;
 }
 
-export function formatShortCad(amount: number | null | undefined): string {
+export function formatShortCurrency(
+  amount: number | null | undefined,
+  currency?: string
+): string {
   if (amount === null || amount === undefined || Number.isNaN(amount)) {
     return 'TBD';
   }
   const sign = amount < 0 ? '-' : '';
   const abs = Math.abs(amount);
-  return `${sign}$${new Intl.NumberFormat('en-CA', {
+  return `${sign}${currencyPrefix(currency)}$${new Intl.NumberFormat('en-CA', {
     maximumFractionDigits: 0,
   }).format(Math.round(abs))}`;
+}
+
+export function formatShortCad(amount: number | null | undefined): string {
+  return formatShortCurrency(amount);
 }
 
 export function formatSignedCad(delta: number): string {
@@ -148,6 +159,11 @@ export function formatSignedCad(delta: number): string {
   return `${sign}$${new Intl.NumberFormat('en-CA', {
     maximumFractionDigits: 0,
   }).format(Math.abs(rounded))}`;
+}
+
+export function formatSignedCurrency(delta: number, currency?: string): string {
+  const suffix = currency && currency !== 'UNKNOWN' && currency !== 'Currency TBD' ? ` ${currency}` : '';
+  return `${formatSignedCad(delta)}${suffix}`;
 }
 
 function getEventGuestCountMap(events: WeddingEvent[]): Record<string, number | null> {

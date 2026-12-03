@@ -11,7 +11,7 @@ import {
   calculateQuoteFinancials,
   CATEGORY_META,
   formatCurrency,
-  formatShortCad,
+  formatShortCurrency,
   getVendorActiveQuote,
 } from '../engine/financialCalculator';
 import { useWorkspace } from '../store/workspaceStore';
@@ -159,7 +159,7 @@ export function BudgetView({
             <div className="text-[11px] text-[#6B655C]">Allowance</div>
             <div className="font-num font-medium text-[#22201D] mt-0.5">
               {row.budgetAllowance !== null
-                ? formatShortCad(row.budgetAllowance)
+                ? formatShortCurrency(row.budgetAllowance, activeWorkspace.currency)
                 : '—'}
             </div>
           </div>
@@ -167,20 +167,20 @@ export function BudgetView({
             <div className="text-[11px] text-[#6B655C]">Booked</div>
             <div className="font-num font-medium text-[#22201D] mt-0.5">
               {row.committedAmount > 0
-                ? formatShortCad(row.committedAmount)
+                ? formatShortCurrency(row.committedAmount, activeWorkspace.currency)
                 : '—'}
             </div>
           </div>
           <div>
             <div className="text-[11px] text-[#6B655C]">Paid</div>
             <div className="font-num font-medium text-[#234733] mt-0.5">
-              {row.paidAmount > 0 ? formatShortCad(row.paidAmount) : '—'}
+              {row.paidAmount > 0 ? formatShortCurrency(row.paidAmount, activeWorkspace.currency) : '—'}
             </div>
           </div>
           <div>
             <div className="text-[11px] text-[#6B655C]">Owed on booking</div>
             <div className="font-num font-medium text-[#22201D] mt-0.5">
-              {row.committedAmount > 0 ? formatShortCad(bookingOwed) : '—'}
+              {row.committedAmount > 0 ? formatShortCurrency(bookingOwed, activeWorkspace.currency) : '—'}
             </div>
           </div>
           <div>
@@ -297,7 +297,7 @@ export function BudgetView({
                 </span>
                 <span className="font-num font-medium text-[#42306B] whitespace-nowrap shrink-0">
                   {addon.selected ? '-' : '+'}
-                  {formatShortCad(addon.impactWithTax)} incl. HST
+                  {formatShortCurrency(addon.impactWithTax, activeWorkspace.currency)} incl. HST
                 </span>
               </label>
             ))}
@@ -344,7 +344,7 @@ export function BudgetView({
         <div className="rounded-2xl bg-white border border-[#E5DED2] p-4">
           <div className="text-xs text-[#6B655C]">Projected spend</div>
           <div className="mt-1 font-num text-xl font-semibold text-[#22201D]">
-            {formatShortCad(financials.projectedSpend)}
+            {formatShortCurrency(financials.projectedSpend, activeWorkspace.currency)}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#6B655C]">
             {financials.unpricedExpenseCount > 0 && (
@@ -412,10 +412,10 @@ export function BudgetView({
                     : 'text-[#234733]'
                 }`}
               >
-                {formatShortCad(financials.remainingBudget)}
+                {formatShortCurrency(financials.remainingBudget, activeWorkspace.currency)}
               </div>
               <div className="mt-1 text-[11px] text-[#6B655C]">
-                Target {formatShortCad(financials.budgetTarget)} − Projected
+                Target {formatShortCurrency(financials.budgetTarget, activeWorkspace.currency)} − Projected
               </div>
             </>
           ) : (
@@ -437,17 +437,17 @@ export function BudgetView({
         <div className="rounded-2xl bg-white border border-[#E5DED2] p-4">
           <div className="text-xs text-[#6B655C]">Booked contracts</div>
           <div className="mt-1 font-num text-xl font-semibold text-[#22201D]">
-            {formatShortCad(financials.committedSpend)}
+            {formatShortCurrency(financials.committedSpend, activeWorkspace.currency)}
           </div>
           <div className="mt-1 text-[11px] text-[#234733]">
-            {formatShortCad(financials.paidToDate)} paid to date
+            {formatShortCurrency(financials.paidToDate, activeWorkspace.currency)} paid to date
           </div>
         </div>
 
         <div className="rounded-2xl bg-white border border-[#E5DED2] p-4">
           <div className="text-xs text-[#6B655C]">Owed on bookings</div>
           <div className="mt-1 font-num text-xl font-semibold text-[#22201D]">
-            {formatShortCad(financials.remainingToPay)}
+            {formatShortCurrency(financials.remainingToPay, activeWorkspace.currency)}
           </div>
           <div className="mt-1 text-[11px] text-[#6B655C]">
             Booked minus paid (separate from headroom)
@@ -479,7 +479,7 @@ export function BudgetView({
                     key={cat.category}
                     style={{ width: `${Math.max(cat.sharePercent, 2)}%` }}
                     className={(PASTEL_TONES[cat.tone] ?? PASTEL_TONES.sage).barFill}
-                    title={`${cat.label}: ${formatShortCad(cat.projected)}`}
+                    title={`${cat.label}: ${formatShortCurrency(cat.projected, activeWorkspace.currency)}`}
                   />
                 ))}
               </div>
@@ -498,7 +498,7 @@ export function BudgetView({
                       <span className="truncate text-[#22201D]">{cat.label}</span>
                     </span>
                     <span className="font-num font-medium text-[#22201D] shrink-0">
-                      {formatShortCad(cat.projected)} ({cat.sharePercent}%)
+                      {formatShortCurrency(cat.projected, activeWorkspace.currency)} ({cat.sharePercent}%)
                     </span>
                   </div>
                 ))}
@@ -571,7 +571,7 @@ export function BudgetView({
             <tr className="bg-[#F6F2EA] border-b border-[#E5DED2] text-[11px] font-semibold text-[#6B655C]">
               <th className="py-3 px-4 w-[44%]">Expense / vendor</th>
               <th className="py-3 px-3 w-[22%]">Event</th>
-              <th className="py-3 px-3 w-[18%] text-right">Projected CAD</th>
+              <th className="py-3 px-3 w-[18%] text-right">Projected {activeWorkspace.currency}</th>
               <th className="py-3 px-4 w-[16%] text-right">Status</th>
             </tr>
           </thead>
@@ -788,7 +788,7 @@ export function BudgetView({
                       }`}
                     >
                       {row.projectedCost !== null
-                        ? formatShortCad(row.projectedCost)
+                        ? formatCurrency(row.projectedCost, activeWorkspace.currency)
                         : 'Unpriced'}
                     </div>
                     {row.projectedCost !== null && !row.isEstimateComplete && (

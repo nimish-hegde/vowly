@@ -17,8 +17,8 @@ import {
   calculateQuoteFinancials,
   CATEGORY_META,
   formatCurrency,
-  formatShortCad,
-  formatSignedCad,
+  formatShortCurrency,
+  formatSignedCurrency,
   getEffectiveQuoteDeliveryTerms,
   getEffectiveQuoteInclusions,
   getVendorActiveQuote,
@@ -348,7 +348,7 @@ export function VendorDetailDrawer({
                   lastDelta > 0 ? 'text-[#9A4A06]' : 'text-[#234733]'
                 }`}
               >
-                {formatSignedCad(lastDelta)} CAD
+                {formatSignedCurrency(lastDelta, calc?.currencyLabel ?? activeWorkspace.currency)}
               </span>
             )}
           </div>
@@ -359,7 +359,7 @@ export function VendorDetailDrawer({
                 {calc.taxNotStated
                   ? 'Tax not stated · excluded'
                   : calc.taxRate > 0
-                    ? `Tax ${Math.round(calc.taxRate * 100)}%${calc.hstAssumed ? ' est.' : ''} · ${formatShortCad(calc.taxAmount)}`
+                    ? `Tax ${Math.round(calc.taxRate * 100)}%${calc.hstAssumed ? ' est.' : ''} · ${formatShortCurrency(calc.taxAmount, calc.currencyLabel)}`
                     : calc.taxStatusLabel}
               </span>
             )}
@@ -741,7 +741,7 @@ export function VendorDetailDrawer({
                           <div className="text-right shrink-0">
                             <div className="font-num text-xs font-semibold text-[#22201D]">
                               {addon.selected ? '-' : '+'}
-                              {formatShortCad(addon.impactWithTax)}
+                              {formatShortCurrency(addon.impactWithTax, calc.currencyLabel)}
                             </div>
                             <div className="text-[10px] text-[#6B655C]">
                               incl. HST
@@ -758,14 +758,14 @@ export function VendorDetailDrawer({
                       <span className="text-[#6B655C]">
                         Brochure ref:{' '}
                         <span className="font-num line-through">
-                          {formatShortCad(calc.brochureSavings.brochurePreTax)}
+                          {formatShortCurrency(calc.brochureSavings.brochurePreTax, calc.currencyLabel)}
                         </span>{' '}
                         + HST
                       </span>
                       {calc.brochureSavings.comparable &&
                         calc.brochureSavings.savingsWithTax > 0 && (
                           <span className="font-semibold text-[#234733]">
-                            Saves {formatShortCad(calc.brochureSavings.savingsWithTax)}{' '}
+                            Saves {formatShortCurrency(calc.brochureSavings.savingsWithTax, calc.currencyLabel)}{' '}
                             incl. HST (not double-counted)
                           </span>
                         )}

@@ -16,8 +16,8 @@ import {
   CATEGORY_META,
   explainEventGuestCountImpact,
   formatCurrency,
-  formatShortCad,
-  formatSignedCad,
+  formatShortCurrency,
+  formatSignedCurrency,
   getVendorActiveQuote,
 } from '../engine/financialCalculator';
 import { useWorkspace } from '../store/workspaceStore';
@@ -232,7 +232,7 @@ export function EventsView({
                     <span className="text-right">
                       <span className="font-num font-semibold text-[#22201D]">
                         {sum && sum.directProjected > 0
-                          ? formatShortCad(sum.directProjected)
+                          ? formatShortCurrency(sum.directProjected, activeWorkspace.currency)
                           : 'TBD'}
                       </span>
                       {sum && sum.incompleteEstimateCount > 0 && (
@@ -409,7 +409,7 @@ export function EventsView({
                                   : 'text-[#6B655C]'
                             }`}
                           >
-                            {formatSignedCad(guestImpact.signedDelta)} CAD
+                            {formatSignedCurrency(guestImpact.signedDelta, activeWorkspace.currency)}
                           </div>
                         </div>
                       </div>
@@ -564,7 +564,7 @@ export function EventsView({
                                     vendor.bookedContractTotal
                                       ? formatCurrency(
                                           vendor.bookedContractTotal,
-                                          activeWorkspace.currency
+                                          calc?.currencyLabel ?? activeWorkspace.currency
                                         )
                                       : calc
                                         ? formatCurrency(
@@ -625,7 +625,7 @@ export function EventsView({
                             <div className="text-right shrink-0">
                               <div className="font-num text-sm font-semibold text-[#22201D]">
                                 {calc
-                                  ? formatShortCad(calc.estimatedAllInTotal)
+                                  ? formatShortCurrency(calc.estimatedAllInTotal, calc.currencyLabel)
                                   : 'No quote'}
                               </div>
                               <div className="text-[11px] text-[#6B655C]">
