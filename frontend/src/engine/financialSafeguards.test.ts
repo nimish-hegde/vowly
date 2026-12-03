@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createDemoWorkspace } from '../data/demoWorkspace.ts';
 import {
+  applyMultiMilestoneEdits,
   applyReviewedLinePricing,
   buildBookingMilestones,
+  buildInitialMultiMilestoneEdits,
   calculateQuoteFinancials,
   calculateVendorComparison,
   calculateWorkspaceFinancials,
@@ -3168,4 +3170,154 @@ test('payment schedule accuracy: relative deadlines are order-independent and re
     taxReconciled.map((m) => m.dueDate),
     ['2027-01-15', '2027-03-15', '2027-05-15']
   );
+});
+
+test('payment schedule accuracy: already-paid installments can be zeroed/omitted cleanly including fully-paid contracts', () => {
+  const ws = createDemoWorkspace();
+  const threeInstallmentQuote = makeCleanQuote({
+    paymentMilestones: [
+      { label: 'Booking Deposit', amount: 100, dueDate: '2027-01-15' },
+      { label: 'Spring Installment', amount: 400, dueDate: '2027-03-15' },
+      { label: 'Final Balance', amount: 500, dueDate: '2027-05-15' },
+    ],
+  });
+  const derived = deriveBookingScheduleDefaults(threeInstallmentQuote, ws.events, [ws.events[0].id], 1000);
+
+  // 1. $100 already paid on $100/$400/$500 auto-zeros the deposit and retains $400 + $500 unchanged
+  const initialPartialPaid = buildInitialMultiMilestoneEdits(derived.milestones, 100);
+  assert.deepEqual(
+    initialPartialPaid.map((e) => e.amount),
+    ['0', '400', '500']
+  );
+  const resolvedPartialPaid = applyMultiMilestoneEdits(derived.milestones, initialPartialPaid, 100);
+  const partialPaidMilestones = buildBookingMilestones({
+    contractTotal: 1000,
+    existingPaidAmount: 100,
+    depositAmount: 0,
+    depositDate: '',
+    depositPayer: 'Meera & Kabir',
+    coupleNames: ws.coupleNames,
+    balanceHasKnownDate: true,
+    balanceDueDate: '2027-05-15',
+    balanceRelativeLabel: '',
+    balancePayer: 'Unassigned',
+    explicitMilestones: resolvedPartialPaid,
+    defaultPayer: 'Meera & Kabir',
+  });
+  assert.deepEqual(
+    partialPaidMilestones.map((m) => ({ label: m.label, amount: m.amount, dueDate: m.dueDate })),
+    [
+      { label: 'Spring Installment', amount: 400, dueDate: '2027-03-15' },
+      { label: 'Final Balance', amount: 500, dueDate: '2027-05-15' },
+    ]
+  );
+
+  // Clearing an already-quoted milestone when prior payments exist also omits it as 0;
+  // leaving a null-amount milestone blank when nothing is paid stays null (blocked).
+  const clearedCovered = applyMultiMilestoneEdits(
+    derived.milestones,
+    initialPartialPaid.map((e, idx) => (idx === 0 ? { ...e, amount: '' } : e)),
+    100
+  );
+  assert.equal(clearedCovered[0].amount, 0);
+
+  const missingQuote = makeCleanQuote({
+    paymentMilestones: [
+      { label: 'Deposit', dueDate: '2027-01-15' },
+      { label: 'Midterm', amount: 400, dueDate: '2027-03-15' },
+      { label: 'Final', amount: 500, dueDate: '2027-05-15' },
+    ],
+  });
+  const missingDerived = deriveBookingScheduleDefaults(missingQuote, ws.events, [ws.events[0].id], 1000);
+  const unresolvedEdits = buildInitialMultiMilestoneEdits(missingDerived.milestones, 0);
+  assert.equal(applyMultiMilestoneEdits(missingDerived.milestones, unresolvedEdits, 0)[0].amount, null);
+
+  // 2. Confirm booking with $100 pre-existing Paid payment preserves paid history + adds only the 2 remaining installments
+  const baseVendor = ws.vendors.find((v) => v.status !== 'Booked' && getVendorBookingEligibility(v, ws.events, ws.currency).canBook)!;
+  const wsWithPaidDeposit = {
+    ...ws,
+    payments: [
+      ...ws.payments,
+      {
+        id: 'pay-prepaid-deposit',
+        vendorId: baseVendor.id,
+        vendorName: baseVendor.name,
+        label: 'Booking Deposit',
+        amount: 100,
+        dueDate: '2027-01-15',
+        paidDate: '2027-01-10',
+        status: 'Paid' as const,
+        payer: 'Meera & Kabir',
+        paidBy: 'Meera & Kabir',
+        reminderEnabled: false,
+      },
+    ],
+  };
+  const bookedPartial = applyConfirmBooking(wsWithPaidDeposit, {
+    vendorId: baseVendor.id,
+    contractTotal: 1000,
+    milestones: partialPaidMilestones,
+    today: '2026-12-03',
+    timestamp: 5000,
+  });
+  assert.equal(bookedPartial.booked, true);
+  const partialVendorPayments = bookedPartial.workspace.payments.filter((p) => p.vendorId === baseVendor.id);
+  assert.equal(partialVendorPayments.length, 3);
+  assert.equal(partialVendorPayments.filter((p) => p.status === 'Paid').reduce((s, p) => s + p.amount, 0), 100);
+  assert.equal(partialVendorPayments.filter((p) => p.status !== 'Paid').reduce((s, p) => s + p.amount, 0), 900);
+
+  // 3. Fully paid contract ($1,000 paid on $1,000 contract) zeros all milestones, creates 0 new payments, and books cleanly
+  const initialFullyPaid = buildInitialMultiMilestoneEdits(derived.milestones, 1000);
+  assert.deepEqual(
+    initialFullyPaid.map((e) => e.amount),
+    ['0', '0', '0']
+  );
+  const resolvedFullyPaid = applyMultiMilestoneEdits(derived.milestones, initialFullyPaid, 1000);
+  const fullyPaidMilestones = buildBookingMilestones({
+    contractTotal: 1000,
+    existingPaidAmount: 1000,
+    depositAmount: 0,
+    depositDate: '',
+    depositPayer: 'Meera & Kabir',
+    coupleNames: ws.coupleNames,
+    balanceHasKnownDate: true,
+    balanceDueDate: '2027-05-15',
+    balanceRelativeLabel: '',
+    balancePayer: 'Unassigned',
+    explicitMilestones: resolvedFullyPaid,
+    defaultPayer: 'Meera & Kabir',
+  });
+  assert.deepEqual(fullyPaidMilestones, []);
+
+  const wsFullyPaid = {
+    ...ws,
+    payments: [
+      ...ws.payments,
+      {
+        id: 'pay-full-prepaid',
+        vendorId: baseVendor.id,
+        vendorName: baseVendor.name,
+        label: 'Full Prepayment',
+        amount: 1000,
+        dueDate: '2027-01-15',
+        paidDate: '2027-01-10',
+        status: 'Paid' as const,
+        payer: 'Meera & Kabir',
+        paidBy: 'Meera & Kabir',
+        reminderEnabled: false,
+      },
+    ],
+  };
+  const bookedFull = applyConfirmBooking(wsFullyPaid, {
+    vendorId: baseVendor.id,
+    contractTotal: 1000,
+    milestones: fullyPaidMilestones,
+    today: '2026-12-03',
+    timestamp: 6000,
+  });
+  assert.equal(bookedFull.booked, true);
+  const fullVendorPayments = bookedFull.workspace.payments.filter((p) => p.vendorId === baseVendor.id);
+  assert.equal(fullVendorPayments.length, 1);
+  assert.equal(fullVendorPayments[0].status, 'Paid');
+  assert.equal(fullVendorPayments[0].amount, 1000);
 });

@@ -1,13 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Check, X } from 'lucide-react';
 import {
+  applyMultiMilestoneEdits,
   buildBookingMilestones,
+  buildInitialMultiMilestoneEdits,
   calculateQuoteFinancials,
   DEFAULT_DEPOSIT_ALREADY_PAID,
   deriveBookingScheduleDefaults,
   formatCurrency,
   getVendorActiveQuote,
   getVendorBookingEligibility,
+  type MultiMilestoneEditState,
 } from '../engine/financialCalculator';
 import { useWorkspace } from '../store/workspaceStore';
 import { DemoDataNote } from './DemoLabel';
@@ -51,14 +54,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
   const [depositPayer, setDepositPayer] = useState<string>('Unassigned');
   const [balancePayer, setBalancePayer] = useState<string>('Unassigned');
   const [selectedAnchorEventId, setSelectedAnchorEventId] = useState<string>('');
-  const [multiMilestoneEdits, setMultiMilestoneEdits] = useState<
-    Array<{
-      amount: string;
-      hasKnownDate: boolean;
-      dueDate: string;
-      relativeLabel: string;
-    }>
-  >([]);
+  const [multiMilestoneEdits, setMultiMilestoneEdits] = useState<MultiMilestoneEditState[]>([]);
 
   const existingPaidAmount = vendor
     ? activeWorkspace.payments
@@ -90,12 +86,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
     setBalancePayer('Unassigned');
     setSelectedAnchorEventId('');
     setMultiMilestoneEdits(
-      schedule.milestones.map((m) => ({
-        amount: m.amount !== null && m.amount > 0 ? String(m.amount) : '',
-        hasKnownDate: m.hasKnownDate,
-        dueDate: m.dueDate,
-        relativeLabel: m.relativeLabel,
-      }))
+      buildInitialMultiMilestoneEdits(schedule.milestones, existingPaidAmount)
     );
   }, [vendor?.id]);
 
@@ -111,18 +102,11 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
     totalNum > 0 ? totalNum : defaultTotal,
     selectedAnchorEventId || undefined
   );
-  const effectiveMultiMilestones = derivedSchedule.milestones.map((m, idx) => {
-    const edit = multiMilestoneEdits[idx];
-    if (!edit) return m;
-    const parsed = parseFloat(edit.amount);
-    return {
-      ...m,
-      amount: Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 100) / 100 : null,
-      hasKnownDate: edit.hasKnownDate,
-      dueDate: edit.hasKnownDate ? edit.dueDate : '',
-      relativeLabel: edit.hasKnownDate ? '' : edit.relativeLabel,
-    };
-  });
+  const effectiveMultiMilestones = applyMultiMilestoneEdits(
+    derivedSchedule.milestones,
+    multiMilestoneEdits,
+    existingPaidAmount
+  );
   const schedulableTotal = Math.max(0, Math.round((totalNum - existingPaidAmount) * 100) / 100);
   const depositNum = Math.min(schedulableTotal, Math.max(0, parseFloat(depositAmount) || 0));
   const remainingNum = Math.max(0, Math.round((schedulableTotal - depositNum) * 100) / 100);
@@ -135,7 +119,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
   }
   if (derivedSchedule.hasMultiMilestoneSchedule) {
     const allExplicitAmounts = effectiveMultiMilestones.every(
-      (m) => m.amount !== null && m.amount > 0
+      (m) => m.amount !== null && Number.isFinite(m.amount) && m.amount >= 0
     );
     const milestonesCents = effectiveMultiMilestones.reduce(
       (sum, m) => sum + Math.round((m.amount ?? 0) * 100),
@@ -144,11 +128,11 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
     const schedulableCents = Math.round(schedulableTotal * 100);
     if (!allExplicitAmounts) {
       scheduleBlockingReasons.push(
-        `Enter a positive amount for all ${effectiveMultiMilestones.length} payment milestones to reconcile the schedule.`
+        `Enter a valid non-negative amount (0 or greater) for all ${effectiveMultiMilestones.length} payment milestones to reconcile the schedule.`
       );
     } else if (milestonesCents !== schedulableCents) {
       scheduleBlockingReasons.push(
-        `The ${effectiveMultiMilestones.length} milestone amounts total ${formatCurrency(milestonesCents / 100, activeWorkspace.currency, { decimals: 2 })}, which must equal the remaining schedulable total (${formatCurrency(schedulableCents / 100, activeWorkspace.currency, { decimals: 2 })}). Adjust the installment amounts below to reconcile.`
+        `The ${effectiveMultiMilestones.length} milestone amounts total ${formatCurrency(milestonesCents / 100, activeWorkspace.currency, { decimals: 2 })}, which must equal the remaining schedulable total (${formatCurrency(schedulableCents / 100, activeWorkspace.currency, { decimals: 2 })}). Adjust the installment amounts below (set already-paid milestones to 0) to reconcile.`
       );
     }
   }
@@ -169,9 +153,10 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
     setBalanceHasKnownDate(nextSchedule.balanceHasKnownDate);
     setBalanceDueDate(nextSchedule.balanceDueDate);
     setBalanceRelativeLabel(nextSchedule.balanceRelativeLabel);
+    const defaults = buildInitialMultiMilestoneEdits(nextSchedule.milestones, existingPaidAmount);
     setMultiMilestoneEdits((prev) =>
       nextSchedule.milestones.map((m, idx) => ({
-        amount: prev[idx]?.amount ?? (m.amount !== null && m.amount > 0 ? String(m.amount) : ''),
+        amount: prev[idx]?.amount ?? defaults[idx]?.amount ?? '',
         hasKnownDate: m.usesRelativeDeadline ? m.hasKnownDate : (prev[idx]?.hasKnownDate ?? m.hasKnownDate),
         dueDate: m.usesRelativeDeadline ? m.dueDate : (prev[idx]?.dueDate ?? m.dueDate),
         relativeLabel: m.usesRelativeDeadline ? m.relativeLabel : (prev[idx]?.relativeLabel ?? m.relativeLabel),
@@ -353,7 +338,14 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
                       className="rounded-lg bg-white border border-[#E5DED2] px-3 py-2 text-xs space-y-2"
                     >
                       <div className="flex items-center justify-between gap-3">
-                        <div className="font-medium text-[#22201D]">{m.label}</div>
+                        <div className="font-medium text-[#22201D]">
+                          {m.label}
+                          {m.amount === 0 && (
+                            <span className="ml-1.5 text-[10px] font-normal text-[#6B655C]">
+                              (covered — omitted)
+                            </span>
+                          )}
+                        </div>
                         <div className="flex items-center gap-1.5 shrink-0">
                           <span className="text-[11px] text-[#6B655C]">{activeWorkspace.currency}</span>
                           <input

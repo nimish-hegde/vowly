@@ -1228,6 +1228,73 @@ export interface BuildBookingMilestonesInput {
   defaultPayer?: string;
 }
 
+export interface MultiMilestoneEditState {
+  amount: string;
+  hasKnownDate: boolean;
+  dueDate: string;
+  relativeLabel: string;
+}
+
+/**
+ * Initializes editable multi-milestone booking fields while automatically deducting
+ * any already-paid vendor amount from the earliest milestones so remaining unpaid
+ * installments stay intact without forcing manual rework.
+ */
+export function buildInitialMultiMilestoneEdits(
+  milestones: DerivedScheduleMilestone[],
+  existingPaidAmount: number
+): MultiMilestoneEditState[] {
+  let remainingPaidCents = Math.max(0, Math.round(existingPaidAmount * 100));
+  return milestones.map((m) => {
+    let initialAmount = '';
+    if (m.amount !== null && m.amount > 0) {
+      const milestoneCents = Math.round(m.amount * 100);
+      const coveredCents = Math.min(milestoneCents, remainingPaidCents);
+      remainingPaidCents -= coveredCents;
+      initialAmount = String((milestoneCents - coveredCents) / 100);
+    }
+    return {
+      amount: initialAmount,
+      hasKnownDate: m.hasKnownDate,
+      dueDate: m.dueDate,
+      relativeLabel: m.relativeLabel,
+    };
+  });
+}
+
+/**
+ * Applies user edits to derived multi-milestone defaults. Zeroed (or cleared when prior
+ * payments exist) milestones remain valid at 0 so they are excluded from new payments.
+ */
+export function applyMultiMilestoneEdits(
+  milestones: DerivedScheduleMilestone[],
+  edits: MultiMilestoneEditState[],
+  existingPaidAmount: number
+): DerivedScheduleMilestone[] {
+  return milestones.map((m, idx) => {
+    const edit = edits[idx];
+    if (!edit) return m;
+    const trimmed = edit.amount.trim();
+    let amount: number | null;
+    if (trimmed === '') {
+      amount = existingPaidAmount > 0 && m.amount !== null ? 0 : null;
+    } else {
+      const parsed = Number(trimmed);
+      amount =
+        Number.isFinite(parsed) && parsed >= 0
+          ? Math.round(parsed * 100) / 100
+          : null;
+    }
+    return {
+      ...m,
+      amount,
+      hasKnownDate: edit.hasKnownDate,
+      dueDate: edit.hasKnownDate ? edit.dueDate : '',
+      relativeLabel: edit.hasKnownDate ? '' : edit.relativeLabel,
+    };
+  });
+}
+
 export function buildBookingMilestones(
   input: BuildBookingMilestonesInput
 ): Array<
@@ -1238,22 +1305,24 @@ export function buildBookingMilestones(
 
   if (input.explicitMilestones && input.explicitMilestones.length > 0) {
     const validAmounts = input.explicitMilestones.every(
-      (m) => m.amount !== null && Number.isFinite(m.amount) && m.amount > 0
+      (m) => m.amount !== null && Number.isFinite(m.amount) && m.amount >= 0
     );
     const explicitCents = input.explicitMilestones.reduce(
       (sum, m) => sum + Math.round((m.amount ?? 0) * 100),
       0
     );
     if (validAmounts && explicitCents === Math.round(schedulableTotal * 100)) {
-      return input.explicitMilestones.map((m) => ({
-        label: m.label,
-        amount: m.amount as number,
-        dueDate: m.hasKnownDate ? m.dueDate || null : null,
-        relativeDueLabel: m.hasKnownDate ? undefined : m.relativeLabel || 'Date TBD',
-        status: m.hasKnownDate && m.dueDate ? 'Upcoming' : 'Date TBD',
-        payer: input.defaultPayer || 'Unassigned',
-        reminderEnabled: m.hasKnownDate && Boolean(m.dueDate),
-      }));
+      return input.explicitMilestones
+        .filter((m) => (m.amount ?? 0) > 0)
+        .map((m) => ({
+          label: m.label,
+          amount: m.amount as number,
+          dueDate: m.hasKnownDate ? m.dueDate || null : null,
+          relativeDueLabel: m.hasKnownDate ? undefined : m.relativeLabel || 'Date TBD',
+          status: m.hasKnownDate && m.dueDate ? 'Upcoming' : 'Date TBD',
+          payer: input.defaultPayer || 'Unassigned',
+          reminderEnabled: m.hasKnownDate && Boolean(m.dueDate),
+        }));
     }
   }
 
