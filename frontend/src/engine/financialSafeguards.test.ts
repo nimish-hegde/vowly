@@ -2928,3 +2928,45 @@ test('competing preferred vendors cannot duplicate booked obligations across tra
   const legacySummary = calculateWorkspaceFinancials(preferredOverLegacyUsd.workspace);
   assert.deepEqual([legacySummary.projectedSpend, legacySummary.committedSpend, legacySummary.paidToDate], [250, 0, 0]);
 });
+
+test('package-only quotes with manualEntry pass when a valid priced package is selected and block incomplete states', () => {
+  const mapped = mapBackendExtractionToFrontendResult(
+    {
+      session: {
+        id: 's-pkg-only',
+        draftQuote: {
+          vendorName: 'Package Only Studio',
+          category: 'photography',
+          events: ['Reception'],
+          quoteKind: 'initial',
+          currency: 'CAD',
+          taxStatus: 'included',
+          taxPercent: null,
+          gratuityStatus: 'included',
+          gratuityPercent: null,
+          gratuityBasis: 'unknown',
+          packages: [
+            { id: 'pkg-500', name: 'Essential', pricingType: 'flat', amount: 500, inclusions: [], sourceExcerpt: 'Essential package CAD $500' },
+            { id: 'pkg-900', name: 'Full', pricingType: 'flat', amount: 900, inclusions: [], sourceExcerpt: 'Full package CAD $900' },
+          ],
+          lineItems: [],
+          openQuestions: [],
+        },
+      },
+    },
+    { sourceType: 'pasted_message', sourceChannel: 'Email', rawText: 'Essential package CAD $500 or Full package CAD $900, tax included.' },
+  );
+  const manualMarked: Quote = { ...mapped.quote, manualEntry: true };
+  assert.equal(calculateQuoteFinancials(manualMarked, [], []).canApprove, false);
+  const selected = { ...manualMarked, selectedPackageId: 'pkg-500' };
+  const calc = calculateQuoteFinancials(selected, [], []);
+  assert.equal(calc.canApprove, true);
+  assert.equal(calc.estimatedAllInTotal, 500);
+  const unpricedPkg = {
+    ...selected,
+    packages: [{ id: 'pkg-tbd', name: 'TBD', pricingModel: 'unknown' as const, unitPrice: null, inclusions: [] }],
+    selectedPackageId: 'pkg-tbd',
+  };
+  assert.equal(calculateQuoteFinancials(unpricedPkg, [], []).canApprove, false);
+  assert.equal(calculateQuoteFinancials({ ...selected, packages: [{ ...selected.packages![0]!, name: '  ' }], selectedPackageId: 'pkg-500' }, [], []).canApprove, false);
+});
