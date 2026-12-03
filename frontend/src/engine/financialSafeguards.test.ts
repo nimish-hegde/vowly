@@ -3004,3 +3004,143 @@ test('currency formatting helpers reflect CAD, USD, and UNKNOWN without defaulti
   assert.equal(formatSignedCurrency(0, 'USD'), '$0 USD');
   assert.equal(formatSignedCurrency(0, 'Currency TBD'), '$0');
 });
+
+test('payment schedule accuracy: preserves 1-, 2-, and 3-installment schedules ($100/$400/$500) and package terms', () => {
+  const ws = createDemoWorkspace();
+
+  // 1. 3-installment quote ($100 Jan, $400 Mar, $500 May) must preserve all 3 milestones (never $100 + $900)
+  const threeInstallmentQuote = makeCleanQuote({
+    paymentMilestones: [
+      { label: 'Booking Deposit', amount: 100, dueDate: '2027-01-15' },
+      { label: 'Spring Installment', amount: 400, dueDate: '2027-03-15' },
+      { label: 'Final Balance', amount: 500, dueDate: '2027-05-15' },
+    ],
+  });
+  const threeSchedule = deriveBookingScheduleDefaults(threeInstallmentQuote, ws.events, [ws.events[0].id], 1000);
+  assert.equal(threeSchedule.hasMultiMilestoneSchedule, true);
+  assert.equal(threeSchedule.milestones.length, 3);
+  assert.deepEqual(
+    threeSchedule.milestones.map((m) => ({ label: m.label, amount: m.amount, dueDate: m.dueDate })),
+    [
+      { label: 'Booking Deposit', amount: 100, dueDate: '2027-01-15' },
+      { label: 'Spring Installment', amount: 400, dueDate: '2027-03-15' },
+      { label: 'Final Balance', amount: 500, dueDate: '2027-05-15' },
+    ]
+  );
+
+  const builtThree = buildBookingMilestones({
+    contractTotal: 1000,
+    depositAmount: threeSchedule.depositAmount,
+    depositDate: threeSchedule.depositDate,
+    depositPayer: 'Meera & Kabir',
+    coupleNames: ws.coupleNames,
+    balanceHasKnownDate: threeSchedule.balanceHasKnownDate,
+    balanceDueDate: threeSchedule.balanceDueDate,
+    balanceRelativeLabel: threeSchedule.balanceRelativeLabel,
+    balancePayer: 'Unassigned',
+    explicitMilestones: threeSchedule.milestones,
+    defaultPayer: 'Meera & Kabir',
+  });
+  assert.equal(builtThree.length, 3);
+  assert.deepEqual(
+    builtThree.map((m) => ({ label: m.label, amount: m.amount, dueDate: m.dueDate, status: m.status })),
+    [
+      { label: 'Booking Deposit', amount: 100, dueDate: '2027-01-15', status: 'Upcoming' },
+      { label: 'Spring Installment', amount: 400, dueDate: '2027-03-15', status: 'Upcoming' },
+      { label: 'Final Balance', amount: 500, dueDate: '2027-05-15', status: 'Upcoming' },
+    ]
+  );
+
+  // 2. 1- and 2-installment workflows continue to work as before
+  const oneInstallmentQuote = makeCleanQuote({
+    paymentMilestones: [{ label: 'Full Payment', amount: 1000, dueDate: '2027-04-01' }],
+  });
+  const oneSchedule = deriveBookingScheduleDefaults(oneInstallmentQuote, ws.events, [ws.events[0].id], 1000);
+  assert.equal(oneSchedule.hasMultiMilestoneSchedule, false);
+  assert.equal(oneSchedule.milestones.length, 1);
+
+  const twoInstallmentQuote = makeCleanQuote({
+    paymentMilestones: [
+      { label: 'Deposit', amount: 250, dueDate: '2027-01-10' },
+      { label: 'Balance', amount: 750, dueDate: '2027-06-10' },
+    ],
+  });
+  const twoSchedule = deriveBookingScheduleDefaults(twoInstallmentQuote, ws.events, [ws.events[0].id], 1000);
+  assert.equal(twoSchedule.hasMultiMilestoneSchedule, false);
+  assert.equal(twoSchedule.depositAmount, 250);
+  assert.equal(twoSchedule.depositDate, '2027-01-10');
+  assert.equal(twoSchedule.balanceDueDate, '2027-06-10');
+
+  // 3. Selected-package payment terms override quote-level milestones
+  const pkgQuote = makeCleanQuote({
+    selectedPackageId: 'pkg-gold',
+    packages: [
+      {
+        id: 'pkg-gold',
+        name: 'Gold',
+        pricingModel: 'flat',
+        unitPrice: 1200,
+        inclusions: [],
+        paymentMilestones: [
+          { label: 'Retainer', amount: 200, dueDate: '2027-02-01' },
+          { label: 'Midterm', amount: 500, dueDate: '2027-04-01' },
+          { label: 'Final', amount: 500, dueDate: '2027-06-01' },
+        ],
+      },
+    ],
+    paymentMilestones: [{ label: 'Quote Deposit', amount: 100, dueDate: '2027-01-01' }],
+  });
+  const pkgSchedule = deriveBookingScheduleDefaults(pkgQuote, ws.events, [ws.events[0].id], 1200);
+  assert.equal(pkgSchedule.hasMultiMilestoneSchedule, true);
+  assert.equal(pkgSchedule.milestones.length, 3);
+  assert.equal(pkgSchedule.milestones[0].label, 'Retainer');
+  assert.equal(pkgSchedule.milestones[1].amount, 500);
+});
+
+test('payment schedule accuracy: relative deadlines are order-independent and require confirmation on ambiguous anchors', () => {
+  const ws = createDemoWorkspace();
+  const evtA = { ...ws.events[0], id: 'evt-ceremony', name: 'Ceremony', date: '2027-08-14' };
+  const evtB = { ...ws.events[0], id: 'evt-reception', name: 'Reception', date: '2027-08-15' };
+
+  const relativeQuote = makeCleanQuote({
+    paymentMilestones: [
+      { label: 'Deposit', amount: 300, relativeDeadlineText: 'Due upon signing' },
+      { label: 'Final Balance', amount: 700, relativeDaysBeforeEvent: 30 },
+    ],
+  });
+
+  // Unambiguous single linked event resolves identically regardless of events array order
+  const singleFwd = deriveBookingScheduleDefaults(relativeQuote, [evtA, evtB], ['evt-reception'], 1000);
+  const singleRev = deriveBookingScheduleDefaults(relativeQuote, [evtB, evtA], ['evt-reception'], 1000);
+  assert.equal(singleFwd.requiresEventAnchorSelection, false);
+  assert.equal(singleFwd.balanceHasKnownDate, true);
+  assert.equal(singleFwd.balanceDueDate, '2027-07-16');
+  assert.deepEqual(singleRev, singleFwd);
+
+  // Ambiguous multi-event anchor must NOT pick the first event; reordering events must produce identical unresolved output
+  const multiFwd = deriveBookingScheduleDefaults(relativeQuote, [evtA, evtB], ['evt-ceremony', 'evt-reception'], 1000);
+  const multiRev = deriveBookingScheduleDefaults(relativeQuote, [evtB, evtA], ['evt-ceremony', 'evt-reception'], 1000);
+  assert.equal(multiFwd.requiresEventAnchorSelection, true);
+  assert.equal(multiFwd.balanceHasKnownDate, false);
+  assert.equal(multiFwd.balanceDueDate, '');
+  assert.deepEqual(multiRev, multiFwd);
+
+  // Explicit anchor selection resolves deterministically regardless of events array order
+  const chosenFwd = deriveBookingScheduleDefaults(relativeQuote, [evtA, evtB], ['evt-ceremony', 'evt-reception'], 1000, 'evt-ceremony');
+  const chosenRev = deriveBookingScheduleDefaults(relativeQuote, [evtB, evtA], ['evt-ceremony', 'evt-reception'], 1000, 'evt-ceremony');
+  assert.equal(chosenFwd.requiresEventAnchorSelection, false);
+  assert.equal(chosenFwd.balanceHasKnownDate, true);
+  assert.equal(chosenFwd.balanceDueDate, '2027-07-15');
+  assert.deepEqual(chosenRev, chosenFwd);
+
+  // Multi-event vendor with explicit calendar dates does NOT require event anchor selection
+  const explicitDateQuote = makeCleanQuote({
+    paymentMilestones: [
+      { label: 'Deposit', amount: 300, dueDate: '2027-01-15' },
+      { label: 'Final Balance', amount: 700, dueDate: '2027-05-15' },
+    ],
+  });
+  const explicitMulti = deriveBookingScheduleDefaults(explicitDateQuote, [evtA, evtB], ['evt-ceremony', 'evt-reception'], 1000);
+  assert.equal(explicitMulti.requiresEventAnchorSelection, false);
+  assert.equal(explicitMulti.balanceDueDate, '2027-05-15');
+});

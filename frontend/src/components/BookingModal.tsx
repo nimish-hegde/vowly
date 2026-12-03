@@ -50,6 +50,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
   );
   const [depositPayer, setDepositPayer] = useState<string>('Unassigned');
   const [balancePayer, setBalancePayer] = useState<string>('Unassigned');
+  const [selectedAnchorEventId, setSelectedAnchorEventId] = useState<string>('');
 
   const existingPaidAmount = vendor
     ? activeWorkspace.payments
@@ -79,19 +80,72 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
     setBalanceRelativeLabel(schedule.balanceRelativeLabel);
     setDepositPayer(activeWorkspace.coupleNames || 'Unassigned');
     setBalancePayer('Unassigned');
+    setSelectedAnchorEventId('');
   }, [vendor?.id]);
 
   if (!vendor) return null;
 
   const canBook = eligibility?.canBook ?? false;
   const totalNum = parseFloat(contractTotal) || 0;
+  const defaultTotal = vendor.bookedContractTotal ?? calc?.estimatedAllInTotal ?? 0;
+  const derivedSchedule = deriveBookingScheduleDefaults(
+    activeQuote,
+    activeWorkspace.events,
+    vendor.eventIds,
+    totalNum > 0 ? totalNum : defaultTotal,
+    selectedAnchorEventId || undefined
+  );
   const schedulableTotal = Math.max(0, Math.round((totalNum - existingPaidAmount) * 100) / 100);
   const depositNum = Math.min(schedulableTotal, Math.max(0, parseFloat(depositAmount) || 0));
   const remainingNum = Math.max(0, Math.round((schedulableTotal - depositNum) * 100) / 100);
 
+  const scheduleBlockingReasons: string[] = [];
+  if (derivedSchedule.requiresEventAnchorSelection) {
+    scheduleBlockingReasons.push(
+      'Select which linked event date anchors the relative payment deadline before confirming.'
+    );
+  }
+  if (derivedSchedule.hasMultiMilestoneSchedule) {
+    const allExplicitAmounts = derivedSchedule.milestones.every(
+      (m) => m.amount !== null && m.amount > 0
+    );
+    const milestonesCents = derivedSchedule.milestones.reduce(
+      (sum, m) => sum + Math.round((m.amount ?? 0) * 100),
+      0
+    );
+    const schedulableCents = Math.round(schedulableTotal * 100);
+    if (!allExplicitAmounts) {
+      scheduleBlockingReasons.push(
+        `This quote specifies ${derivedSchedule.milestones.length} payment milestones with missing amounts. The booking form cannot represent custom multi-installment schedules without all milestone amounts.`
+      );
+    } else if (milestonesCents !== schedulableCents) {
+      scheduleBlockingReasons.push(
+        `This quote specifies ${derivedSchedule.milestones.length} payment milestones totaling ${formatCurrency(milestonesCents / 100, activeWorkspace.currency, { decimals: 2 })}. Keep the remaining schedulable total at that exact amount to preserve all milestones.`
+      );
+    }
+  }
+  const canConfirmBooking = canBook && totalNum > 0 && scheduleBlockingReasons.length === 0;
+
+  const handleAnchorEventChange = (nextEventId: string) => {
+    setSelectedAnchorEventId(nextEventId);
+    const nextSchedule = deriveBookingScheduleDefaults(
+      activeQuote,
+      activeWorkspace.events,
+      vendor.eventIds,
+      totalNum > 0 ? totalNum : defaultTotal,
+      nextEventId || undefined
+    );
+    setDepositHasKnownDate(nextSchedule.depositHasKnownDate);
+    setDepositDate(nextSchedule.depositDate);
+    setDepositRelativeLabel(nextSchedule.depositRelativeLabel);
+    setBalanceHasKnownDate(nextSchedule.balanceHasKnownDate);
+    setBalanceDueDate(nextSchedule.balanceDueDate);
+    setBalanceRelativeLabel(nextSchedule.balanceRelativeLabel);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canBook || totalNum <= 0) return;
+    if (!canConfirmBooking) return;
 
     const milestones = buildBookingMilestones({
       contractTotal: totalNum,
@@ -107,6 +161,10 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
       balanceDueDate,
       balanceRelativeLabel,
       balancePayer,
+      explicitMilestones: derivedSchedule.hasMultiMilestoneSchedule
+        ? derivedSchedule.milestones
+        : undefined,
+      defaultPayer: depositPayer,
     });
 
     const saved = confirmBooking({
@@ -159,21 +217,47 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          {!canBook && eligibility && eligibility.blockingReasons.length > 0 && (
+          {(!canBook && eligibility && eligibility.blockingReasons.length > 0) ||
+          scheduleBlockingReasons.length > 0 ? (
             <div className="rounded-xl bg-[#FEF3C7] border border-[#F59E0B]/60 p-3.5 space-y-1">
               <div className="flex items-center gap-2 text-xs font-semibold text-[#92400E]">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 Booking blocked until unresolved items are cleared
               </div>
               <ul className="list-disc pl-5 text-xs text-[#92400E] space-y-0.5">
-                {eligibility.blockingReasons.map((reason) => (
+                {(eligibility?.blockingReasons ?? []).map((reason) => (
+                  <li key={reason}>{reason}</li>
+                ))}
+                {scheduleBlockingReasons.map((reason) => (
                   <li key={reason}>{reason}</li>
                 ))}
               </ul>
             </div>
-          )}
+          ) : null}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {derivedSchedule.candidateAnchorEvents.length > 1 &&
+            derivedSchedule.milestones.some((m) => m.usesRelativeDeadline) && (
+              <div className="rounded-xl bg-[#FAF8F4] border border-[#E5DED2] p-3.5 space-y-2">
+                <label className="block text-xs font-medium text-[#22201D]">
+                  Event date anchor for relative payment deadlines
+                </label>
+                <select
+                  aria-label="Event date anchor"
+                  value={selectedAnchorEventId}
+                  onChange={(e) => handleAnchorEventChange(e.target.value)}
+                  className="w-full rounded-lg border border-[#E5DED2] bg-white px-3 py-1.5 text-xs text-[#22201D]"
+                >
+                  <option value="">Select linked event...</option>
+                  {derivedSchedule.candidateAnchorEvents.map((evt) => (
+                    <option key={evt.id} value={evt.id}>
+                      {evt.name} ({evt.date || 'Date TBD'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+          <div className={`grid grid-cols-1 ${derivedSchedule.hasMultiMilestoneSchedule ? '' : 'sm:grid-cols-2'} gap-4`}>
             <div>
               <label className="block text-xs font-medium text-[#22201D] mb-1">
                 Agreed contract total ({activeWorkspace.currency}, incl. tax)
@@ -188,20 +272,67 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-[#22201D] mb-1">
-                Deposit required ({activeWorkspace.currency})
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                value={depositAmount}
-                onChange={(e) => setDepositAmount(e.target.value)}
-                className="w-full rounded-xl border border-[#E5DED2] px-3 py-2 font-num text-sm font-semibold text-[#22201D] focus:outline-none focus:border-[#486755]"
-              />
-            </div>
+            {!derivedSchedule.hasMultiMilestoneSchedule && (
+              <div>
+                <label className="block text-xs font-medium text-[#22201D] mb-1">
+                  Deposit required ({activeWorkspace.currency})
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={depositAmount}
+                  onChange={(e) => setDepositAmount(e.target.value)}
+                  className="w-full rounded-xl border border-[#E5DED2] px-3 py-2 font-num text-sm font-semibold text-[#22201D] focus:outline-none focus:border-[#486755]"
+                />
+              </div>
+            )}
           </div>
 
+          {derivedSchedule.hasMultiMilestoneSchedule ? (
+            <div className="rounded-xl bg-[#FAF8F4] border border-[#E5DED2] p-3.5 space-y-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-[#22201D]">
+                  Quoted payment schedule ({derivedSchedule.milestones.length} milestones)
+                </span>
+                <span className="text-[11px] text-[#6B655C]">New payments start unpaid</span>
+              </div>
+              <div className="space-y-1.5">
+                {derivedSchedule.milestones.map((m, idx) => (
+                  <div
+                    key={`${m.label}-${idx}`}
+                    className="flex items-center justify-between rounded-lg bg-white border border-[#E5DED2] px-3 py-2 text-xs"
+                  >
+                    <div>
+                      <div className="font-medium text-[#22201D]">{m.label}</div>
+                      <div className="text-[11px] text-[#6B655C]">
+                        {m.hasKnownDate && m.dueDate ? `Due ${m.dueDate}` : m.relativeLabel}
+                      </div>
+                    </div>
+                    <span className="font-num font-semibold text-[#22201D]">
+                      {m.amount !== null
+                        ? formatCurrency(m.amount, activeWorkspace.currency, { decimals: 2 })
+                        : 'Amount TBD'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <div>
+                <label className="block text-[11px] text-[#6B655C] mb-1">Payer</label>
+                <select
+                  value={depositPayer}
+                  onChange={(e) => setDepositPayer(e.target.value)}
+                  className="w-full rounded-lg border border-[#E5DED2] bg-white px-3 py-1.5 text-xs text-[#22201D]"
+                >
+                  {payerOptions.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          ) : (
+            <>
           <div className="rounded-xl bg-[#FAF8F4] border border-[#E5DED2] p-3.5 space-y-3">
             {pilotAccount === null ? <label className="flex items-center gap-2 text-xs font-medium text-[#22201D] cursor-pointer">
               <input
@@ -334,6 +465,8 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
               </div>
             </div>
           )}
+            </>
+          )}
 
           <div className="flex items-center justify-end gap-2.5 pt-2">
             <button
@@ -345,9 +478,9 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
             </button>
             <button
               type="submit"
-              disabled={!canBook || totalNum <= 0}
+              disabled={!canConfirmBooking}
               className={`inline-flex items-center gap-1.5 px-5 py-2 text-xs font-semibold rounded-xl ${
-                !canBook || totalNum <= 0
+                !canConfirmBooking
                   ? 'bg-[#E5DED2] text-[#7A7368] cursor-not-allowed'
                   : 'bg-[#486755] text-white hover:bg-[#395344] cursor-pointer'
               }`}
