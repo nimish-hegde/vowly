@@ -2824,3 +2824,107 @@ test('foreign-currency quotes stay preserved without becoming preferred, booked,
   assert.match(unknownSummary.insights.join(' '), /unknown currency/i);
   assert.doesNotMatch(unknownSummary.insights.join(' '), /foreign-currency/i);
 });
+
+test('competing preferred vendors cannot duplicate booked obligations across transitions or forecast aggregation', () => {
+  const demo = createDemoWorkspace();
+  const evt1 = demo.events[0]!;
+  const evt2 = demo.events[1] ?? { ...evt1, id: 'evt-other', name: 'Ceremony' };
+  const makeQuote = (id: string, amount = 100) => makeCleanQuote({
+    id, currency: 'CAD', taxHandling: 'included',
+    lineItems: [{ id: `li-${id}`, label: 'Service', pricingModel: 'flat', unitPrice: amount }],
+  });
+  const baseVendor = {
+    category: 'photography' as const, eventIds: [evt1.id], location: '',
+    contactName: '', contactEmail: '', contactPhone: '', status: 'Quoted' as const, isPreferred: false, notes: '',
+  };
+  const ws0 = { ...demo, currency: 'CAD' as const, events: [evt1, evt2], vendors: [], manualExpenses: [], payments: [], tasks: [] };
+
+  // 1. Booked vendor ($100 contract, $30 paid) + competing vendor ($100) on same event & category
+  const withBooked = applyConfirmBooking(
+    applyApproveQuote(ws0, null, { ...baseVendor, name: 'Booked Studio', isPreferred: true }, makeQuote('q-a', 100), 'ven-a').workspace,
+    {
+      vendorId: 'ven-a', contractTotal: 100,
+      milestones: [
+        { label: 'Deposit', amount: 30, dueDate: '2026-10-01', status: 'Paid', paidDate: '2026-10-01', reminderEnabled: false },
+        { label: 'Balance', amount: 70, dueDate: null, status: 'Date TBD', reminderEnabled: false },
+      ],
+    }
+  ).workspace;
+  const withCompetitor = applyApproveQuote(
+    withBooked, null, { ...baseVendor, name: 'Competing Studio', isPreferred: true }, makeQuote('q-b', 100), 'ven-b'
+  ).workspace;
+  assert.equal(withCompetitor.vendors.find((v) => v.id === 'ven-b')?.isPreferred, false);
+
+  const blockedPrefer = applySetPreferredVendor(withCompetitor, 'ven-b');
+  assert.match(blockedPrefer.blockingReason ?? '', /Booked Studio.*already booked/i);
+  assert.deepEqual(blockedPrefer.workspace, withCompetitor);
+  const summaryBlocked = calculateWorkspaceFinancials(blockedPrefer.workspace);
+  assert.deepEqual([summaryBlocked.projectedSpend, summaryBlocked.committedSpend, summaryBlocked.paidToDate], [100, 100, 30]);
+
+  // Aggregation guard on stale/legacy snapshot where competing vendor already has isPreferred: true
+  const staleDouble = {
+    ...withCompetitor,
+    vendors: withCompetitor.vendors.map((v) => v.id === 'ven-b' ? { ...v, isPreferred: true } : v),
+  };
+  const summaryStale = calculateWorkspaceFinancials(staleDouble);
+  assert.deepEqual([summaryStale.projectedSpend, summaryStale.committedSpend, summaryStale.paidToDate], [100, 100, 30]);
+  assert.match(summaryStale.insights.join(' '), /excluded from projected totals.*booking/i);
+
+  // 2. Partial event overlap ([evt1, evt2] booked vs [evt2] or [evt1, evt2] competing) is blocked and never double-counted
+  const bookedMulti = {
+    ...withBooked,
+    vendors: withBooked.vendors.map((v) => v.id === 'ven-a' ? { ...v, eventIds: [evt1.id, evt2.id] } : v),
+  };
+  const partialCompetitor = applyApproveQuote(
+    bookedMulti, null, { ...baseVendor, name: 'Partial Studio', eventIds: [evt2.id], isPreferred: true }, makeQuote('q-p', 100), 'ven-p'
+  ).workspace;
+  const blockedPartial = applySetPreferredVendor(partialCompetitor, 'ven-p');
+  assert.match(blockedPartial.blockingReason ?? '', /already booked/i);
+  assert.deepEqual(blockedPartial.workspace, partialCompetitor);
+  assert.equal(calculateWorkspaceFinancials(partialCompetitor).projectedSpend, 100);
+
+  // 3. Disjoint events in same category coexist cleanly
+  const disjoint = applyApproveQuote(
+    withBooked, null, { ...baseVendor, name: 'Other Event Studio', eventIds: [evt2.id], isPreferred: false }, makeQuote('q-d', 100), 'ven-d'
+  ).workspace;
+  const preferredDisjoint = applySetPreferredVendor(disjoint, 'ven-d');
+  assert.equal(preferredDisjoint.blockingReason, undefined);
+  assert.equal(preferredDisjoint.workspace.vendors.find((v) => v.id === 'ven-d')?.isPreferred, true);
+  const summaryDisjoint = calculateWorkspaceFinancials(preferredDisjoint.workspace);
+  assert.deepEqual([summaryDisjoint.projectedSpend, summaryDisjoint.committedSpend, summaryDisjoint.paidToDate], [200, 100, 30]);
+
+  // 4. Ordinary unbooked alternatives can still switch preference
+  const unbooked1 = applyApproveQuote(ws0, null, { ...baseVendor, name: 'Unbooked One', isPreferred: true }, makeQuote('q-u1', 100), 'ven-u1').workspace;
+  const unbooked2 = applyApproveQuote(unbooked1, null, { ...baseVendor, name: 'Unbooked Two', isPreferred: false }, makeQuote('q-u2', 120), 'ven-u2').workspace;
+  const switched = applySetPreferredVendor(unbooked2, 'ven-u2');
+  assert.equal(switched.blockingReason, undefined);
+  assert.equal(switched.workspace.vendors.find((v) => v.id === 'ven-u1')?.isPreferred, false);
+  assert.equal(switched.workspace.vendors.find((v) => v.id === 'ven-u2')?.isPreferred, true);
+  assert.equal(calculateWorkspaceFinancials(switched.workspace).projectedSpend, 120);
+
+  // 5. CAD workspace with overlapping legacy USD booking allows selecting a CAD alternative
+  const legacyUsdBooked: Vendor = {
+    ...baseVendor, id: 'ven-legacy-usd-ov', name: 'Legacy US Photo', status: 'Booked', isPreferred: true,
+    bookedContractTotal: 100, bookedDate: '2026-10-01',
+    quotes: [{ ...makeQuote('q-usd-ov', 100), currency: 'USD' }], activeQuoteId: 'q-usd-ov',
+  };
+  const legacyPayment = {
+    id: 'pay-legacy-usd-ov', vendorId: 'ven-legacy-usd-ov', vendorName: 'Legacy US Photo', eventId: evt1.id,
+    label: 'USD Deposit', amount: 40, dueDate: '2026-10-01', status: 'Paid' as const, paidDate: '2026-10-01', reminderEnabled: false,
+  };
+  const wsWithLegacyUsd = {
+    ...applyApproveQuote(ws0, null, { ...baseVendor, name: 'CAD Photo', isPreferred: false }, makeQuote('q-cad-alt', 250), 'ven-cad-alt').workspace,
+    vendors: [
+      legacyUsdBooked,
+      ...applyApproveQuote(ws0, null, { ...baseVendor, name: 'CAD Photo', isPreferred: false }, makeQuote('q-cad-alt', 250), 'ven-cad-alt').workspace.vendors,
+    ],
+    payments: [legacyPayment],
+  };
+  const preferredOverLegacyUsd = applySetPreferredVendor(wsWithLegacyUsd, 'ven-cad-alt');
+  assert.equal(preferredOverLegacyUsd.blockingReason, undefined);
+  assert.equal(preferredOverLegacyUsd.workspace.vendors.find((v) => v.id === 'ven-cad-alt')?.isPreferred, true);
+  assert.equal(preferredOverLegacyUsd.workspace.vendors.find((v) => v.id === 'ven-legacy-usd-ov')?.bookedContractTotal, 100);
+  assert.deepEqual(preferredOverLegacyUsd.workspace.payments, [legacyPayment]);
+  const legacySummary = calculateWorkspaceFinancials(preferredOverLegacyUsd.workspace);
+  assert.deepEqual([legacySummary.projectedSpend, legacySummary.committedSpend, legacySummary.paidToDate], [250, 0, 0]);
+});

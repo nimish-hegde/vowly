@@ -372,3 +372,50 @@ test('pilot workspace actions block foreign-currency preference and booking whil
   assert.deepEqual([hostedTotals.committedSpend, hostedTotals.paidToDate], [100, 30]);
   assert.equal(bookedCadPaid.vendors[0]?.activeQuoteId, 'q-cad-booked');
 });
+
+test('hosted setPreferredVendor blocks competing alternatives when an overlapping booking exists and allows disjoint/unbooked switches', () => {
+  const evt1 = { id: 'evt-1', name: 'Reception', date: '', dateDisplay: 'TBD', time: '', location: '', guestCount: null, status: 'Early planning', budgetAllowance: null, tone: 'sage' };
+  const evt2 = { ...evt1, id: 'evt-2', name: 'Ceremony' };
+  const quote = (id: string, amount = 100) => ({
+    ...approvedQuote(), id, taxHandling: 'included',
+    lineItems: [{ id: `li-${id}`, label: 'Package', pricingModel: 'flat', unitPrice: amount }],
+  });
+  let ws = apply(apply(workspace(), 'upsertEvent', evt1), 'upsertEvent', evt2);
+  ws = apply(ws, 'approveQuote', null, { ...details, name: 'Booked Photo', category: 'photography', eventIds: ['evt-1'], isPreferred: true }, quote('q-a', 100), null, 'ven-a');
+  ws = apply(ws, 'confirmBooking', { vendorId: 'ven-a', contractTotal: 100, milestones: [{ label: 'Deposit', amount: 30, dueDate: null }, { label: 'Final', amount: 70, dueDate: null }] });
+  ws = apply(ws, 'markPaymentPaid', ws.payments[0]!.id, 'Alex');
+  ws = apply(ws, 'approveQuote', null, { ...details, name: 'Competing Photo', category: 'photography', eventIds: ['evt-1'], isPreferred: true }, quote('q-b', 100), null, 'ven-b');
+
+  assert.throws(() => apply(ws, 'setPreferredVendor', 'ven-b'), /Booked Photo.*already booked/i);
+  const totals = calculateWorkspaceFinancials(ws);
+  assert.deepEqual([totals.projectedSpend, totals.committedSpend, totals.paidToDate], [100, 100, 30]);
+
+  const disjoint = apply(ws, 'approveQuote', null, { ...details, name: 'Ceremony Photo', category: 'photography', eventIds: ['evt-2'], isPreferred: false }, quote('q-c', 100), null, 'ven-c');
+  const preferredDisjoint = apply(disjoint, 'setPreferredVendor', 'ven-c');
+  assert.equal(preferredDisjoint.vendors.find((v) => v.id === 'ven-c')?.isPreferred, true);
+  const disjointTotals = calculateWorkspaceFinancials(preferredDisjoint);
+  assert.deepEqual([disjointTotals.projectedSpend, disjointTotals.committedSpend, disjointTotals.paidToDate], [200, 100, 30]);
+
+  const legacyUsdPayment = {
+    id: 'pay-usd-ov', vendorId: 'ven-usd-ov', vendorName: 'Legacy US Photo', eventId: 'evt-1',
+    label: 'USD Deposit', amount: 40, dueDate: '2026-10-01', status: 'Paid' as const, paidDate: '2026-10-01', reminderEnabled: false,
+  };
+  const wsLegacyUsd = {
+    ...apply(apply(workspace(), 'upsertEvent', evt1), 'approveQuote', null, { ...details, name: 'CAD Photo', category: 'photography', eventIds: ['evt-1'], isPreferred: false }, quote('q-cad-ov', 250), null, 'ven-cad-ov'),
+    vendors: [
+      {
+        ...details, id: 'ven-usd-ov', name: 'Legacy US Photo', category: 'photography' as const, eventIds: ['evt-1'],
+        status: 'Booked' as const, isPreferred: true, bookedContractTotal: 100, bookedDate: '2026-10-01',
+        quotes: [{ ...quote('q-usd-ov', 100), currency: 'USD' as const }], activeQuoteId: 'q-usd-ov',
+      },
+      ...apply(apply(workspace(), 'upsertEvent', evt1), 'approveQuote', null, { ...details, name: 'CAD Photo', category: 'photography', eventIds: ['evt-1'], isPreferred: false }, quote('q-cad-ov', 250), null, 'ven-cad-ov').vendors,
+    ],
+    payments: [legacyUsdPayment],
+  };
+  const preferredCad = apply(wsLegacyUsd, 'setPreferredVendor', 'ven-cad-ov');
+  assert.equal(preferredCad.vendors.find((v) => v.id === 'ven-cad-ov')?.isPreferred, true);
+  assert.equal(preferredCad.vendors.find((v) => v.id === 'ven-usd-ov')?.bookedContractTotal, 100);
+  assert.deepEqual(preferredCad.payments, [legacyUsdPayment]);
+  const legacyHostedTotals = calculateWorkspaceFinancials(preferredCad);
+  assert.deepEqual([legacyHostedTotals.projectedSpend, legacyHostedTotals.committedSpend, legacyHostedTotals.paidToDate], [250, 0, 0]);
+});
