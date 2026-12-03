@@ -2901,4 +2901,30 @@ test('competing preferred vendors cannot duplicate booked obligations across tra
   assert.equal(switched.workspace.vendors.find((v) => v.id === 'ven-u1')?.isPreferred, false);
   assert.equal(switched.workspace.vendors.find((v) => v.id === 'ven-u2')?.isPreferred, true);
   assert.equal(calculateWorkspaceFinancials(switched.workspace).projectedSpend, 120);
+
+  // 5. CAD workspace with overlapping legacy USD booking allows selecting a CAD alternative
+  const legacyUsdBooked: Vendor = {
+    ...baseVendor, id: 'ven-legacy-usd-ov', name: 'Legacy US Photo', status: 'Booked', isPreferred: true,
+    bookedContractTotal: 100, bookedDate: '2026-10-01',
+    quotes: [{ ...makeQuote('q-usd-ov', 100), currency: 'USD' }], activeQuoteId: 'q-usd-ov',
+  };
+  const legacyPayment = {
+    id: 'pay-legacy-usd-ov', vendorId: 'ven-legacy-usd-ov', vendorName: 'Legacy US Photo', eventId: evt1.id,
+    label: 'USD Deposit', amount: 40, dueDate: '2026-10-01', status: 'Paid' as const, paidDate: '2026-10-01', reminderEnabled: false,
+  };
+  const wsWithLegacyUsd = {
+    ...applyApproveQuote(ws0, null, { ...baseVendor, name: 'CAD Photo', isPreferred: false }, makeQuote('q-cad-alt', 250), 'ven-cad-alt').workspace,
+    vendors: [
+      legacyUsdBooked,
+      ...applyApproveQuote(ws0, null, { ...baseVendor, name: 'CAD Photo', isPreferred: false }, makeQuote('q-cad-alt', 250), 'ven-cad-alt').workspace.vendors,
+    ],
+    payments: [legacyPayment],
+  };
+  const preferredOverLegacyUsd = applySetPreferredVendor(wsWithLegacyUsd, 'ven-cad-alt');
+  assert.equal(preferredOverLegacyUsd.blockingReason, undefined);
+  assert.equal(preferredOverLegacyUsd.workspace.vendors.find((v) => v.id === 'ven-cad-alt')?.isPreferred, true);
+  assert.equal(preferredOverLegacyUsd.workspace.vendors.find((v) => v.id === 'ven-legacy-usd-ov')?.bookedContractTotal, 100);
+  assert.deepEqual(preferredOverLegacyUsd.workspace.payments, [legacyPayment]);
+  const legacySummary = calculateWorkspaceFinancials(preferredOverLegacyUsd.workspace);
+  assert.deepEqual([legacySummary.projectedSpend, legacySummary.committedSpend, legacySummary.paidToDate], [250, 0, 0]);
 });

@@ -395,4 +395,27 @@ test('hosted setPreferredVendor blocks competing alternatives when an overlappin
   assert.equal(preferredDisjoint.vendors.find((v) => v.id === 'ven-c')?.isPreferred, true);
   const disjointTotals = calculateWorkspaceFinancials(preferredDisjoint);
   assert.deepEqual([disjointTotals.projectedSpend, disjointTotals.committedSpend, disjointTotals.paidToDate], [200, 100, 30]);
+
+  const legacyUsdPayment = {
+    id: 'pay-usd-ov', vendorId: 'ven-usd-ov', vendorName: 'Legacy US Photo', eventId: 'evt-1',
+    label: 'USD Deposit', amount: 40, dueDate: '2026-10-01', status: 'Paid' as const, paidDate: '2026-10-01', reminderEnabled: false,
+  };
+  const wsLegacyUsd = {
+    ...apply(apply(workspace(), 'upsertEvent', evt1), 'approveQuote', null, { ...details, name: 'CAD Photo', category: 'photography', eventIds: ['evt-1'], isPreferred: false }, quote('q-cad-ov', 250), null, 'ven-cad-ov'),
+    vendors: [
+      {
+        ...details, id: 'ven-usd-ov', name: 'Legacy US Photo', category: 'photography' as const, eventIds: ['evt-1'],
+        status: 'Booked' as const, isPreferred: true, bookedContractTotal: 100, bookedDate: '2026-10-01',
+        quotes: [{ ...quote('q-usd-ov', 100), currency: 'USD' as const }], activeQuoteId: 'q-usd-ov',
+      },
+      ...apply(apply(workspace(), 'upsertEvent', evt1), 'approveQuote', null, { ...details, name: 'CAD Photo', category: 'photography', eventIds: ['evt-1'], isPreferred: false }, quote('q-cad-ov', 250), null, 'ven-cad-ov').vendors,
+    ],
+    payments: [legacyUsdPayment],
+  };
+  const preferredCad = apply(wsLegacyUsd, 'setPreferredVendor', 'ven-cad-ov');
+  assert.equal(preferredCad.vendors.find((v) => v.id === 'ven-cad-ov')?.isPreferred, true);
+  assert.equal(preferredCad.vendors.find((v) => v.id === 'ven-usd-ov')?.bookedContractTotal, 100);
+  assert.deepEqual(preferredCad.payments, [legacyUsdPayment]);
+  const legacyHostedTotals = calculateWorkspaceFinancials(preferredCad);
+  assert.deepEqual([legacyHostedTotals.projectedSpend, legacyHostedTotals.committedSpend, legacyHostedTotals.paidToDate], [250, 0, 0]);
 });

@@ -59,7 +59,7 @@ export function applySetPreferredVendor(
   const currencyMismatch = getCurrencyMismatchReason(activeQuote?.currency, ws.currency, 'budget');
   if (currencyMismatch) return { workspace: ws, vendor, blockingReason: currencyMismatch };
   if (vendor.status !== 'Booked') {
-    const bookedCompetitor = findCompetingBookedVendor(ws.vendors, vendor, vendor.id);
+    const bookedCompetitor = findCompetingBookedVendor(ws.vendors, vendor, vendor.id, ws.currency);
     if (bookedCompetitor) {
       return {
         workspace: ws,
