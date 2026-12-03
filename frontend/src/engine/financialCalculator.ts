@@ -733,6 +733,32 @@ export interface BookingEligibilityResult {
   blockingReasons: string[];
 }
 
+export function eventsOverlap(a: string[], b: string[]): boolean {
+  return a.some((eid) => b.includes(eid)) || (a.length === 0 && b.length === 0);
+}
+
+export function findCompetingBookedVendor(
+  vendors: Vendor[],
+  candidate: Pick<Vendor, 'category' | 'eventIds'>,
+  excludeVendorId?: string,
+  workspaceCurrency?: WeddingWorkspace['currency']
+): Vendor | undefined {
+  return vendors.find((v) => {
+    if (
+      v.id === excludeVendorId ||
+      v.archived ||
+      v.status !== 'Booked' ||
+      v.category !== candidate.category ||
+      !eventsOverlap(v.eventIds, candidate.eventIds)
+    ) {
+      return false;
+    }
+    if (!workspaceCurrency) return true;
+    const active = getVendorActiveQuote(v);
+    return !active || (active.currency !== 'UNKNOWN' && isQuoteCurrencyCompatible(active.currency, workspaceCurrency));
+  });
+}
+
 export function isQuoteCurrencyCompatible(
   quoteCurrency: Quote['currency'] | undefined,
   workspaceCurrency: WeddingWorkspace['currency']
@@ -1169,7 +1195,11 @@ export function explainEventGuestCountImpact(
     const activeVendors = workspace.vendors.filter(
       (v) =>
         v.eventIds.includes(eventId) &&
-        (v.status === 'Booked' || (!v.archived && v.isPreferred && v.status !== 'Declined'))
+        (v.status === 'Booked' ||
+          (!v.archived &&
+            v.isPreferred &&
+            v.status !== 'Declined' &&
+            !findCompetingBookedVendor(workspace.vendors, v, v.id, workspace.currency)))
     );
 
     for (const v of activeVendors) {
@@ -1357,9 +1387,16 @@ export function calculateWorkspaceFinancials(
     }
   }
 
-  const budgetVendors = workspace.vendors.filter(
-    (v) => v.status === 'Booked' || (!v.archived && v.isPreferred && v.status !== 'Declined')
-  );
+  let suppressedPreferredOverlapCount = 0;
+  const budgetVendors = workspace.vendors.filter((v) => {
+    if (v.status === 'Booked') return true;
+    if (v.archived || !v.isPreferred || v.status === 'Declined') return false;
+    if (findCompetingBookedVendor(workspace.vendors, v, v.id, workspace.currency)) {
+      suppressedPreferredOverlapCount += 1;
+      return false;
+    }
+    return true;
+  });
   let excludedForeignVendorCount = 0;
   const excludedForeignCurrencies = new Set<string>();
   let unknownCurrencyVendorCount = 0;
@@ -1664,6 +1701,13 @@ export function calculateWorkspaceFinancials(
   }
   if (unknownCurrencyVendorCount > 0) {
     insights.push(`${unknownCurrencyVendorCount} ${unknownCurrencyVendorCount === 1 ? 'vendor has an unknown currency and is' : 'vendors have unknown currencies and are'} excluded from ${workspace.currency} totals until currency is confirmed.`);
+  }
+  if (suppressedPreferredOverlapCount > 0) {
+    insights.push(
+      `${suppressedPreferredOverlapCount} competing preferred ${
+        suppressedPreferredOverlapCount === 1 ? 'vendor was' : 'vendors were'
+      } excluded from projected totals because an overlapping booking already exists.`
+    );
   }
 
   return {

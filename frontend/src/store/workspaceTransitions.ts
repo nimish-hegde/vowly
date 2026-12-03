@@ -1,5 +1,7 @@
 import {
   calculateQuoteFinancials,
+  eventsOverlap,
+  findCompetingBookedVendor,
   getCurrencyMismatchReason,
   getVendorActiveQuote,
   getVendorBookingEligibility,
@@ -56,9 +58,19 @@ export function applySetPreferredVendor(
   }
   const currencyMismatch = getCurrencyMismatchReason(activeQuote?.currency, ws.currency, 'budget');
   if (currencyMismatch) return { workspace: ws, vendor, blockingReason: currencyMismatch };
+  if (vendor.status !== 'Booked') {
+    const bookedCompetitor = findCompetingBookedVendor(ws.vendors, vendor, vendor.id);
+    if (bookedCompetitor) {
+      return {
+        workspace: ws,
+        vendor,
+        blockingReason: `${bookedCompetitor.name} is already booked for this category and event scope. Keep the booked contract or adjust event assignments before selecting a competing estimate.`,
+      };
+    }
+  }
   const vendors = ws.vendors.map((item) => {
     if (item.id === vendor.id) return { ...item, isPreferred: true };
-    const overlaps = item.eventIds.some((eid) => vendor.eventIds.includes(eid)) || (item.eventIds.length === 0 && vendor.eventIds.length === 0);
+    const overlaps = eventsOverlap(item.eventIds, vendor.eventIds);
     return item.category === vendor.category && overlaps && item.status !== 'Booked' ? { ...item, isPreferred: false } : item;
   });
   return { workspace: { ...ws, vendors }, vendor };
@@ -597,9 +609,7 @@ export function applyConfirmBooking(
           };
         }
         const sameCategory = v.category === vendor.category;
-        const overlaps =
-          v.eventIds.some((eid) => vendor.eventIds.includes(eid)) ||
-          (v.eventIds.length === 0 && vendor.eventIds.length === 0);
+        const overlaps = eventsOverlap(v.eventIds, vendor.eventIds);
         if (sameCategory && overlaps && v.status !== 'Booked') {
           return { ...v, isPreferred: false };
         }

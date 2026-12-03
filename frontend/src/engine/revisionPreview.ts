@@ -1,5 +1,5 @@
 import { roundMoney } from '../../../shared/finance/calculator.ts';
-import { calculateQuoteFinancials, calculateWorkspaceFinancials, getVendorActiveQuote } from './financialCalculator.ts';
+import { calculateQuoteFinancials, calculateWorkspaceFinancials, eventsOverlap, getVendorActiveQuote } from './financialCalculator.ts';
 import { reconcileQuoteRevision } from './quoteRevision.ts';
 import type { Quote, Vendor, VendorCategory, WeddingWorkspace } from '../types/vowly.ts';
 
@@ -12,8 +12,7 @@ export function hasCompetingSelectedVendor(
     !vendor.archived &&
     (vendor.status === 'Booked' || vendor.isPreferred) &&
     vendor.category === candidate.category &&
-    (vendor.eventIds.some((id) => candidate.eventIds.includes(id)) ||
-      (vendor.eventIds.length === 0 && candidate.eventIds.length === 0)));
+    eventsOverlap(vendor.eventIds, candidate.eventIds));
 }
 
 export function getApprovedRevisionBaseline(vendor: Vendor): Quote | undefined {
