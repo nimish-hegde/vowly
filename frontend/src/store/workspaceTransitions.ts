@@ -324,6 +324,14 @@ export function applyApproveQuote(
   if (existingVendor?.draftQuote && existingVendor.draftQuote.id !== approvedQuote.id) {
     blockingReasons.push('Resolve the pending draft quote before approving a different quote.');
   }
+  if (existingVendor && (existingVendor.status === 'Booked' || existingVendor.bookedContractTotal != null)) {
+    const bookedQuote = revision?.baseline ?? getVendorActiveQuote(existingVendor);
+    const bookedCurrency = bookedQuote && bookedQuote.currency !== 'UNKNOWN' ? bookedQuote.currency : ws.currency;
+    const bookedCurrencyMsg = 'The booked contract currency cannot change through quote review.';
+    if (proposedQuote.currency !== 'UNKNOWN' && proposedQuote.currency !== bookedCurrency && !blockingReasons.includes(bookedCurrencyMsg)) {
+      blockingReasons.push(`This vendor is booked in ${bookedCurrency}. A ${proposedQuote.currency} quote cannot replace its booked contract currency.`);
+    }
+  }
   if (blockingReasons.length > 0) {
     return { approved: false, blockingReasons, workspace: ws, vendorName };
   }

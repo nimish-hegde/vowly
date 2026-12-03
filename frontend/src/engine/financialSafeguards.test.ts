@@ -2777,4 +2777,37 @@ test('foreign-currency quotes stay preserved without becoming preferred, booked,
   assert.equal(historicalWs.vendors.find((v) => v.id === 'ven-legacy-usd')?.bookedContractTotal, 100);
   assert.equal(historicalWs.payments.find((p) => p.id === 'pay-usd')?.amount, 100);
   assert.match(historicalSummary.insights.join(' '), /1 USD vendor is excluded from CAD totals/i);
+
+  // 5. Booked CAD vendor ($100 locked contract, $30 paid) rejects USD replacement without revisionDraft
+  const bookedCad = applyConfirmBooking(
+    applyApproveQuote(makeWs('CAD'), null, { ...vendorMeta, name: 'Booked CAD Vendor' }, makeQuote('CAD', 100), 'ven-booked-cad').workspace,
+    {
+      vendorId: 'ven-booked-cad', contractTotal: 100,
+      milestones: [{ label: 'Deposit', amount: 30, dueDate: '2026-10-01', status: 'Paid', paidDate: '2026-10-01', reminderEnabled: false },
+        { label: 'Balance', amount: 70, dueDate: null, status: 'Date TBD', reminderEnabled: false }],
+    }
+  ).workspace;
+  const blockedUsdOnBooked = applyApproveQuote(bookedCad, 'ven-booked-cad', null, makeQuote('USD', 100), 'ven-booked-cad');
+  assert.equal(blockedUsdOnBooked.approved, false);
+  assert.match(blockedUsdOnBooked.blockingReasons.join(' '), /booked in CAD.*USD quote|contract currency/i);
+  assert.deepEqual(blockedUsdOnBooked.workspace, bookedCad);
+  const bookedTotalsAfterReject = calculateWorkspaceFinancials(blockedUsdOnBooked.workspace);
+  assert.deepEqual([bookedTotalsAfterReject.committedSpend, bookedTotalsAfterReject.paidToDate], [100, 30]);
+  assert.equal(applyApproveQuote(bookedCad, 'ven-booked-cad', null, { ...makeQuote('CAD', 120), id: 'q-cad-2' }, 'ven-booked-cad').approved, true);
+
+  // 6. Preferred quote with UNKNOWN currency stays in budgetRows as incomplete without polluting totals
+  const unknownVendor: Vendor = {
+    ...vendorMeta, id: 'ven-unknown', name: 'Currency TBD Vendor', status: 'Quoted', isPreferred: true,
+    quotes: [{ ...makeQuote('CAD', 100), id: 'q-unknown', currency: 'UNKNOWN', currencySource: 'unknown' }],
+    activeQuoteId: 'q-unknown',
+  };
+  const unknownSummary = calculateWorkspaceFinancials({ ...makeWs('CAD'), vendors: [unknownVendor] });
+  assert.deepEqual([unknownSummary.projectedSpend, unknownSummary.committedSpend, unknownSummary.paidToDate], [0, 0, 0]);
+  assert.equal(unknownSummary.budgetRows.length, 1);
+  assert.equal(unknownSummary.budgetRows[0]?.projectedCost, null);
+  assert.equal(unknownSummary.budgetRows[0]?.isEstimateComplete, false);
+  assert.equal(unknownSummary.isForecastComplete, false);
+  assert.equal(unknownSummary.eventSummaries[evt.id]?.isEstimateComplete, false);
+  assert.match(unknownSummary.insights.join(' '), /unknown currency/i);
+  assert.doesNotMatch(unknownSummary.insights.join(' '), /foreign-currency/i);
 });

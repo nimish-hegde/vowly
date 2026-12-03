@@ -1174,7 +1174,12 @@ export function explainEventGuestCountImpact(
 
     for (const v of activeVendors) {
       const q = getVendorActiveQuote(v);
-      if (!q || !isQuoteCurrencyCompatible(q.currency, workspace.currency)) continue;
+      if (!q) continue;
+      if (q.currency === 'UNKNOWN') {
+        hasIncompleteEstimate = true;
+        continue;
+      }
+      if (!isQuoteCurrencyCompatible(q.currency, workspace.currency)) continue;
       const affectsThisEvent = q.lineItems.some(
         (li) =>
           (li.pricingModel === 'per_person' || li.pricingModel === 'guest_ratio') &&
@@ -1357,22 +1362,25 @@ export function calculateWorkspaceFinancials(
   );
   let excludedForeignVendorCount = 0;
   const excludedForeignCurrencies = new Set<string>();
+  let unknownCurrencyVendorCount = 0;
 
   for (const vendor of budgetVendors) {
     const activeQuote = getVendorActiveQuote(vendor);
-    if (activeQuote && !isQuoteCurrencyCompatible(activeQuote.currency, workspace.currency)) {
-      if (activeQuote.currency !== 'UNKNOWN') {
-        excludedForeignCurrencies.add(activeQuote.currency);
-      }
+    const isUnknownCurrency = activeQuote?.currency === 'UNKNOWN';
+    if (activeQuote && !isUnknownCurrency && !isQuoteCurrencyCompatible(activeQuote.currency, workspace.currency)) {
+      excludedForeignCurrencies.add(activeQuote.currency);
       excludedForeignVendorCount += 1;
       continue;
+    }
+    if (isUnknownCurrency) {
+      unknownCurrencyVendorCount += 1;
     }
     const calc = activeQuote
       ? calculateQuoteFinancials(activeQuote, workspace.events, vendor.eventIds)
       : null;
 
     const isBooked = vendor.status === 'Booked';
-    const paidAmount = paidByVendor[vendor.id] ?? 0;
+    const paidAmount = isUnknownCurrency ? 0 : (paidByVendor[vendor.id] ?? 0);
 
     let projectedCost: number | null = null;
     let committedAmount = 0;
@@ -1380,7 +1388,15 @@ export function calculateWorkspaceFinancials(
     let isEstimateComplete = false;
     let incompleteReasons: string[] | undefined;
 
-    if (isBooked) {
+    if (isUnknownCurrency) {
+      projectedCost = null;
+      committedAmount = 0;
+      priceSource = 'Unpriced / TBD';
+      isEstimateComplete = false;
+      incompleteReasons = calc?.blockingReasons.length
+        ? calc.blockingReasons
+        : ['Confirm quote currency (CAD or USD) before approving.'];
+    } else if (isBooked) {
       const hasLockedContract = vendor.bookedContractTotal !== undefined;
       committedAmount =
         vendor.bookedContractTotal ?? calc?.estimatedAllInTotal ?? 0;
@@ -1643,8 +1659,11 @@ export function calculateWorkspaceFinancials(
   }
 
   if (excludedForeignVendorCount > 0) {
-    const label = excludedForeignCurrencies.size > 0 ? Array.from(excludedForeignCurrencies).join('/') : 'foreign-currency';
+    const label = Array.from(excludedForeignCurrencies).join('/');
     insights.push(`${excludedForeignVendorCount} ${label} ${excludedForeignVendorCount === 1 ? 'vendor is' : 'vendors are'} excluded from ${workspace.currency} totals because Vowly does not convert currencies.`);
+  }
+  if (unknownCurrencyVendorCount > 0) {
+    insights.push(`${unknownCurrencyVendorCount} ${unknownCurrencyVendorCount === 1 ? 'vendor has an unknown currency and is' : 'vendors have unknown currencies and are'} excluded from ${workspace.currency} totals until currency is confirmed.`);
   }
 
   return {

@@ -339,4 +339,27 @@ test('pilot workspace actions block foreign-currency preference and booking whil
     vendorId: 'ven-usd', contractTotal: 100, milestones: [{ label: 'Full', amount: 100, dueDate: null }],
   });
   assert.equal(bookedUsd.vendors[0]?.bookedContractTotal, 100);
+
+  // Existing booked CAD vendor ($100 contract, $30 paid) cannot accept USD quote via hosted actions
+  const cadQuote = {
+    ...approvedQuote(), id: 'q-cad-booked', currency: 'CAD', taxHandling: 'included',
+    lineItems: [{ id: 'li-cad', label: 'Flat', pricingModel: 'flat', unitPrice: 100 }],
+  };
+  const bookedCadBase = apply(
+    apply(workspace(), 'approveQuote', null, { ...details, isPreferred: true }, cadQuote, null, 'ven-cad-booked'),
+    'confirmBooking',
+    { vendorId: 'ven-cad-booked', contractTotal: 100, milestones: [{ label: 'Deposit', amount: 30, dueDate: null }, { label: 'Balance', amount: 70, dueDate: null }] }
+  );
+  const bookedCadPaid = apply(bookedCadBase, 'markPaymentPaid', bookedCadBase.payments[0]!.id, 'Alex');
+  const usdIncoming = {
+    ...cadQuote, id: 'q-usd-bad', currency: 'USD',
+    revisionDraft: { baselineQuoteId: 'q-cad-booked', mode: 'manual' },
+  };
+  assert.throws(() => apply(bookedCadPaid, 'approveQuote', 'ven-cad-booked', null, usdIncoming, null), /booked contract currency/i);
+  assert.throws(() => apply(bookedCadPaid, 'approveQuote', 'ven-cad-booked', null, { ...cadQuote, id: 'q-usd-raw', currency: 'USD' }, null), /revision|currency/i);
+  const bookedNoQuote = {
+    ...bookedCadPaid,
+    vendors: bookedCadPaid.vendors.map((v) => v.id === 'ven-cad-booked' ? { ...v, quotes: [], activeQuoteId: undefined } : v),
+  };
+  assert.throws(() => apply(bookedNoQuote, 'approveQuote', 'ven-cad-booked', null, { ...cadQuote, id: 'q-usd-nq', currency: 'USD' }, null), /booked in CAD.*USD quote/i);
 });
