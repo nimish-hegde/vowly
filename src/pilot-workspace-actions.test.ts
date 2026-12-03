@@ -419,3 +419,62 @@ test('hosted setPreferredVendor blocks competing alternatives when an overlappin
   const legacyHostedTotals = calculateWorkspaceFinancials(preferredCad);
   assert.deepEqual([legacyHostedTotals.projectedSpend, legacyHostedTotals.committedSpend, legacyHostedTotals.paidToDate], [250, 0, 0]);
 });
+
+test('hosted serialized actions save, resume, and approve valid package-only quotes while blocking incomplete ones', () => {
+  const send = (ws: WeddingWorkspace, type: string, ...args: unknown[]) =>
+    applyPilotWorkspaceAction(ws, JSON.parse(JSON.stringify({ type, args })));
+  const evidence = [
+    { id: 'ev-1', excerpt: 'Starter package CAD $500 tax included', sourceLabel: 'Email' },
+    { id: 'ev-2', excerpt: 'Deluxe package CAD $900 tax included', sourceLabel: 'Email' },
+  ];
+  const pkgDraft = {
+    ...createManualQuoteDraft({
+      sourceType: 'pasted_message', sourceChannel: 'Email',
+      sourceText: 'Starter package CAD $500 tax included\nDeluxe package CAD $900 tax included',
+    }),
+    id: 'q-pkg-only',
+    title: 'Package Only Quote',
+    currency: 'CAD',
+    currencySource: 'explicit_quote',
+    taxHandling: 'included',
+    gratuityStatus: 'included',
+    selectedPackageId: null,
+    packages: [
+      { id: 'pkg-500', name: 'Starter', pricingModel: 'flat', unitPrice: 500, inclusions: ['4h coverage'], evidenceId: 'ev-1' },
+      { id: 'pkg-900', name: 'Deluxe', pricingModel: 'flat', unitPrice: 900, inclusions: ['8h coverage'], evidenceId: 'ev-2' },
+    ],
+    evidenceSpans: evidence,
+  };
+
+  // 1. Save as draft with unselected packages, reject approval while unselected
+  const withDraft = send(workspace(), 'saveDraftQuote', null, { ...details, name: 'Pkg Vendor', isPreferred: false }, pkgDraft, 'ven-pkg');
+  const resumed = JSON.parse(JSON.stringify(withDraft.vendors[0]!.draftQuote!));
+  assert.throws(() => send(withDraft, 'approveQuote', 'ven-pkg', null, resumed), /Select one package/);
+
+  // 2. Select CAD $500 package, approve via serialized hosted action, verify total, evidence, and persistence
+  const withSelected = { ...resumed, selectedPackageId: 'pkg-500' };
+  const approved = send(withDraft, 'approveQuote', 'ven-pkg', { ...details, name: 'Pkg Vendor', isPreferred: true }, withSelected);
+  const reloaded = JSON.parse(JSON.stringify(approved)) as WeddingWorkspace;
+  const savedQuote = reloaded.vendors[0]!.quotes[0]!;
+  assert.equal(savedQuote.selectedPackageId, 'pkg-500');
+  assert.deepEqual(savedQuote.evidenceSpans, evidence);
+  assert.equal(calculateWorkspaceFinancials(reloaded).projectedSpend, 500);
+
+  // 3. Incomplete packages, unnamed/pending manual lines blocked; ordinary & mixed line-item quotes still succeed
+  assert.throws(() => send(withDraft, 'approveQuote', 'ven-pkg', null, {
+    ...withSelected, packages: [{ ...pkgDraft.packages[0]!, unitPrice: null, pricingModel: 'unknown' }, pkgDraft.packages[1]!],
+  }), /Confirm the base price/);
+  assert.throws(() => send(withDraft, 'approveQuote', 'ven-pkg', null, {
+    ...withSelected, packages: [{ ...pkgDraft.packages[0]!, name: ' ' }, pkgDraft.packages[1]!],
+  }), /Enter and name/);
+  assert.throws(() => send(withDraft, 'approveQuote', 'ven-pkg', null, {
+    ...withSelected, selectedPackageId: null, packages: undefined,
+    lineItems: [{ id: 'li-p', label: 'Flat', pricingModel: 'flat', unitPrice: 0, manualAmountPending: true }],
+  }), /Enter and name/);
+  const mixed = send(workspace(), 'approveQuote', null, { ...details, isPreferred: true }, {
+    ...withSelected, id: 'q-mixed', lineItems: [{ id: 'li-add', label: 'Rush fee', pricingModel: 'flat', unitPrice: 50 }],
+  }, null, 'ven-mixed');
+  assert.equal(calculateWorkspaceFinancials(mixed).projectedSpend, 550);
+  const lineOnly = send(workspace(), 'approveQuote', null, { ...details, isPreferred: true }, approvedQuote(), null, 'ven-line');
+  assert.equal(calculateWorkspaceFinancials(lineOnly).projectedSpend, 100);
+});

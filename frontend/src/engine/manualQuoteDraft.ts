@@ -1,10 +1,23 @@
-import type { PilotQuoteAttachmentRef, Quote, QuoteAttachmentPreview } from '../types/vowly';
+import type { PilotQuoteAttachmentRef, Quote, QuoteAttachmentPreview, QuoteLineItem, QuotePackageOption } from '../types/vowly';
+
+function hasInvalidManualLines(items: QuoteLineItem[] | undefined): boolean {
+  return Boolean(items?.some((item) => !item.label.trim() || item.manualAmountPending));
+}
+
+function resolveSelectedPackage(quote: Quote): QuotePackageOption | undefined {
+  const packages = quote.packages ?? [];
+  if (packages.length === 1) return packages[0];
+  return quote.selectedPackageId ? packages.find((pkg) => pkg.id === quote.selectedPackageId) : undefined;
+}
 
 export function hasIncompleteManualPricing(quote: Quote): boolean {
-  return Boolean(quote.manualEntry && (
-    quote.lineItems.length === 0 ||
-    quote.lineItems.some((item) => !item.label.trim() || item.manualAmountPending)
-  ));
+  if (!quote.manualEntry) return false;
+  if (hasInvalidManualLines(quote.lineItems)) return true;
+  const packages = quote.packages ?? [];
+  const selected = resolveSelectedPackage(quote);
+  if (hasInvalidManualLines(selected?.fees)) return true;
+  if (selected && !selected.name.trim()) return true;
+  return quote.lineItems.length === 0 && packages.length === 0;
 }
 
 export function createManualQuoteDraft(source: {
