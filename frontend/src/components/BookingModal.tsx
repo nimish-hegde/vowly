@@ -51,6 +51,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
   const [depositPayer, setDepositPayer] = useState<string>('Unassigned');
   const [balancePayer, setBalancePayer] = useState<string>('Unassigned');
   const [selectedAnchorEventId, setSelectedAnchorEventId] = useState<string>('');
+  const [multiMilestoneAmounts, setMultiMilestoneAmounts] = useState<string[]>([]);
 
   const existingPaidAmount = vendor
     ? activeWorkspace.payments
@@ -81,6 +82,9 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
     setDepositPayer(activeWorkspace.coupleNames || 'Unassigned');
     setBalancePayer('Unassigned');
     setSelectedAnchorEventId('');
+    setMultiMilestoneAmounts(
+      schedule.milestones.map((m) => (m.amount !== null && m.amount > 0 ? String(m.amount) : ''))
+    );
   }, [vendor?.id]);
 
   if (!vendor) return null;
@@ -95,6 +99,15 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
     totalNum > 0 ? totalNum : defaultTotal,
     selectedAnchorEventId || undefined
   );
+  const effectiveMultiMilestones = derivedSchedule.milestones.map((m, idx) => {
+    const raw = multiMilestoneAmounts[idx];
+    if (raw === undefined) return m;
+    const parsed = parseFloat(raw);
+    return {
+      ...m,
+      amount: Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 100) / 100 : null,
+    };
+  });
   const schedulableTotal = Math.max(0, Math.round((totalNum - existingPaidAmount) * 100) / 100);
   const depositNum = Math.min(schedulableTotal, Math.max(0, parseFloat(depositAmount) || 0));
   const remainingNum = Math.max(0, Math.round((schedulableTotal - depositNum) * 100) / 100);
@@ -106,21 +119,21 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
     );
   }
   if (derivedSchedule.hasMultiMilestoneSchedule) {
-    const allExplicitAmounts = derivedSchedule.milestones.every(
+    const allExplicitAmounts = effectiveMultiMilestones.every(
       (m) => m.amount !== null && m.amount > 0
     );
-    const milestonesCents = derivedSchedule.milestones.reduce(
+    const milestonesCents = effectiveMultiMilestones.reduce(
       (sum, m) => sum + Math.round((m.amount ?? 0) * 100),
       0
     );
     const schedulableCents = Math.round(schedulableTotal * 100);
     if (!allExplicitAmounts) {
       scheduleBlockingReasons.push(
-        `This quote specifies ${derivedSchedule.milestones.length} payment milestones with missing amounts. The booking form cannot represent custom multi-installment schedules without all milestone amounts.`
+        `Enter a positive amount for all ${effectiveMultiMilestones.length} payment milestones to reconcile the schedule.`
       );
     } else if (milestonesCents !== schedulableCents) {
       scheduleBlockingReasons.push(
-        `This quote specifies ${derivedSchedule.milestones.length} payment milestones totaling ${formatCurrency(milestonesCents / 100, activeWorkspace.currency, { decimals: 2 })}. Keep the remaining schedulable total at that exact amount to preserve all milestones.`
+        `The ${effectiveMultiMilestones.length} milestone amounts total ${formatCurrency(milestonesCents / 100, activeWorkspace.currency, { decimals: 2 })}, which must equal the remaining schedulable total (${formatCurrency(schedulableCents / 100, activeWorkspace.currency, { decimals: 2 })}). Adjust the installment amounts below to reconcile.`
       );
     }
   }
@@ -162,7 +175,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
       balanceRelativeLabel,
       balancePayer,
       explicitMilestones: derivedSchedule.hasMultiMilestoneSchedule
-        ? derivedSchedule.milestones
+        ? effectiveMultiMilestones
         : undefined,
       defaultPayer: depositPayer,
     });
@@ -297,10 +310,10 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
                 <span className="text-[11px] text-[#6B655C]">New payments start unpaid</span>
               </div>
               <div className="space-y-1.5">
-                {derivedSchedule.milestones.map((m, idx) => (
+                {effectiveMultiMilestones.map((m, idx) => (
                   <div
                     key={`${m.label}-${idx}`}
-                    className="flex items-center justify-between rounded-lg bg-white border border-[#E5DED2] px-3 py-2 text-xs"
+                    className="flex items-center justify-between gap-3 rounded-lg bg-white border border-[#E5DED2] px-3 py-2 text-xs"
                   >
                     <div>
                       <div className="font-medium text-[#22201D]">{m.label}</div>
@@ -308,11 +321,23 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
                         {m.hasKnownDate && m.dueDate ? `Due ${m.dueDate}` : m.relativeLabel}
                       </div>
                     </div>
-                    <span className="font-num font-semibold text-[#22201D]">
-                      {m.amount !== null
-                        ? formatCurrency(m.amount, activeWorkspace.currency, { decimals: 2 })
-                        : 'Amount TBD'}
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-[11px] text-[#6B655C]">{activeWorkspace.currency}</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        aria-label={`${m.label} amount`}
+                        value={multiMilestoneAmounts[idx] ?? ''}
+                        onChange={(e) => {
+                          const next = [...multiMilestoneAmounts];
+                          next[idx] = e.target.value;
+                          setMultiMilestoneAmounts(next);
+                        }}
+                        placeholder="0.00"
+                        className="w-24 rounded-lg border border-[#E5DED2] bg-white px-2.5 py-1 text-right font-num text-xs font-semibold text-[#22201D] focus:outline-none focus:border-[#486755]"
+                      />
+                    </div>
                   </div>
                 ))}
               </div>

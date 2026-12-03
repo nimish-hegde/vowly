@@ -3143,4 +3143,29 @@ test('payment schedule accuracy: relative deadlines are order-independent and re
   const explicitMulti = deriveBookingScheduleDefaults(explicitDateQuote, [evtA, evtB], ['evt-ceremony', 'evt-reception'], 1000);
   assert.equal(explicitMulti.requiresEventAnchorSelection, false);
   assert.equal(explicitMulti.balanceDueDate, '2027-05-15');
+
+  // Reconciled 3-installment amounts (e.g., $1,000 schedule + $130 tax = $1,130 contract) preserve count & deadlines
+  const taxReconciled = buildBookingMilestones({
+    contractTotal: 1130,
+    depositAmount: 100,
+    depositDate: '2027-01-15',
+    depositPayer: 'Meera & Kabir',
+    coupleNames: 'Meera & Kabir',
+    balanceHasKnownDate: true,
+    balanceDueDate: '2027-05-15',
+    balanceRelativeLabel: '',
+    balancePayer: 'Unassigned',
+    explicitMilestones: [
+      { label: 'Booking Deposit', amount: 100, hasKnownDate: true, dueDate: '2027-01-15', relativeLabel: '', usesRelativeDeadline: false },
+      { label: 'Spring Installment', amount: 400, hasKnownDate: true, dueDate: '2027-03-15', relativeLabel: '', usesRelativeDeadline: false },
+      { label: 'Final Balance', amount: 630, hasKnownDate: true, dueDate: '2027-05-15', relativeLabel: '', usesRelativeDeadline: false },
+    ],
+    defaultPayer: 'Meera & Kabir',
+  });
+  assert.equal(taxReconciled.length, 3);
+  assert.equal(taxReconciled.reduce((s, m) => s + m.amount, 0), 1130);
+  assert.deepEqual(
+    taxReconciled.map((m) => m.dueDate),
+    ['2027-01-15', '2027-03-15', '2027-05-15']
+  );
 });
