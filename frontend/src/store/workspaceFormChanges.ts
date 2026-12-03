@@ -41,3 +41,47 @@ export function confirmWorkspaceFormChanges(
   ).join('\n\n');
   return window.confirm(`Another edit changed these fields after you opened this form. Review the values before replacing them.\n\n${details}\n\nSave your edits over the values shown?`);
 }
+
+export interface NoteDraftState {
+  base: string;
+  draft: string;
+  saveFailed: boolean;
+}
+
+export function reconcileNoteDraft(
+  state: NoteDraftState,
+  saved: string
+): {
+  nextState: NoteDraftState | null;
+  pendingPatch: string | undefined;
+  conflictSavedNote: string | null;
+} {
+  if (state.draft === saved) {
+    if (state.base !== saved || state.saveFailed) {
+      return {
+        nextState: { base: saved, draft: saved, saveFailed: false },
+        pendingPatch: undefined,
+        conflictSavedNote: null,
+      };
+    }
+    return { nextState: null, pendingPatch: undefined, conflictSavedNote: null };
+  }
+  if (state.draft === state.base && saved !== state.base) {
+    return {
+      nextState: { base: saved, draft: saved, saveFailed: false },
+      pendingPatch: undefined,
+      conflictSavedNote: null,
+    };
+  }
+  const { patch, conflicts } = workspaceFormChanges(
+    { notes: state.base },
+    { notes: state.draft },
+    { notes: saved },
+    { notes: 'Notes' }
+  );
+  return {
+    nextState: null,
+    pendingPatch: conflicts.length > 0 ? undefined : patch.notes,
+    conflictSavedNote: conflicts.length > 0 ? String(conflicts[0]!.saved ?? '') : null,
+  };
+}

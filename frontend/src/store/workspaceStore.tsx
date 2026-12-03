@@ -85,7 +85,7 @@ interface WorkspaceContextValue {
 
   // Vendors & Quotes
   addVendor: (vendor: Vendor, onViewVendor?: (vendorId: string) => void) => void | Promise<boolean>;
-  updateVendor: (vendorId: string, patch: Partial<Pick<Vendor, 'status' | 'notes'>>) => void;
+  updateVendor: (vendorId: string, patch: Partial<Pick<Vendor, 'status' | 'notes'>>) => boolean | void | Promise<boolean>;
   setPreferredVendor: (vendorId: string) => void;
   setVendorArchived: (vendorId: string, archived: boolean, confirmedForecastRemoval?: boolean) => void;
   toggleVendorAddOn: (vendorId: string, quoteId: string, addOnId: string) => void;
@@ -462,7 +462,7 @@ export function WorkspaceProvider({ children, pilot }: { children: React.ReactNo
     );
   };
 
-  const updateVendor: WorkspaceContextValue['updateVendor'] = (vendorId, patch) => {
+  const updateVendor: WorkspaceContextValue['updateVendor'] = (vendorId, patch) =>
     mutateActive((ws) => ({
       ...ws,
       vendors: ws.vendors.map((v) => {
@@ -471,7 +471,6 @@ export function WorkspaceProvider({ children, pilot }: { children: React.ReactNo
         return { ...v, status, notes: patch.notes ?? v.notes };
       }),
     }));
-  };
 
   const setPreferredVendor = (vendorId: string) => {
     const result = applySetPreferredVendor(activeWorkspace, vendorId);

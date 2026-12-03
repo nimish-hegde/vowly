@@ -25,6 +25,7 @@ import {
   getVendorBookingEligibility,
 } from '../engine/financialCalculator';
 import { useWorkspace } from '../store/workspaceStore';
+import { reconcileNoteDraft, type NoteDraftState } from '../store/workspaceFormChanges';
 import { PilotGuestCountInput } from './PilotGuestCountInput';
 import { SavedQuoteAttachments } from './SavedQuoteAttachments';
 import { getVendorArchiveBlockReason } from '../store/workspaceTransitions';
@@ -70,7 +71,20 @@ export function VendorDetailDrawer({
   } = useWorkspace();
 
   const vendor = activeWorkspace.vendors.find((v) => v.id === vendorId);
-  const [notesDraft, setNotesDraft] = useState(vendor?.notes ?? '');
+  const savedNotes = vendor?.notes ?? '';
+  const [noteState, setNoteState] = useState<NoteDraftState & { vendorId?: string }>({
+    vendorId: vendor?.id,
+    base: savedNotes,
+    draft: savedNotes,
+    saveFailed: false,
+  });
+  const effectiveNoteState: NoteDraftState & { vendorId?: string } =
+    noteState.vendorId === vendor?.id
+      ? noteState
+      : { vendorId: vendor?.id, base: savedNotes, draft: savedNotes, saveFailed: false };
+  const [savingNote, setSavingNote] = useState(false);
+  const vendorIdRef = useRef(vendor?.id);
+  vendorIdRef.current = vendor?.id;
 
   // Collapsed by default: inclusions, evidence, history
   const [showInclusions, setShowInclusions] = useState(false);
@@ -96,7 +110,9 @@ export function VendorDetailDrawer({
   );
 
   useEffect(() => {
-    setNotesDraft(vendor?.notes ?? '');
+    const initial = vendor?.notes ?? '';
+    setNoteState({ vendorId: vendor?.id, base: initial, draft: initial, saveFailed: false });
+    setSavingNote(false);
     setShowInclusions(false);
     setShowEvidence(false);
     setLightboxOpen(false);
@@ -105,6 +121,40 @@ export function VendorDetailDrawer({
     setLastDelta(0);
     prevTotalRef.current = null;
   }, [vendor?.id]);
+
+  const { nextState: noteSync, pendingPatch: notePendingPatch, conflictSavedNote } =
+    reconcileNoteDraft(effectiveNoteState, savedNotes);
+
+  useEffect(() => {
+    if (noteSync) setNoteState({ vendorId: vendor?.id, ...noteSync });
+  }, [vendor?.id, noteSync]);
+
+  const saveVendorNote = async (targetVendorId: string, nextNote: string) => {
+    if (savingNote) return;
+    setSavingNote(true);
+    try {
+      const result = await updateVendor(targetVendorId, { notes: nextNote });
+      if (vendorIdRef.current !== targetVendorId) return;
+      if (result === false) {
+        setNoteState((prev) => ({
+          ...(prev.vendorId === targetVendorId ? prev : { vendorId: targetVendorId, base: savedNotes, draft: nextNote }),
+          saveFailed: true,
+        }));
+      } else {
+        setNoteState((prev) => ({
+          ...(prev.vendorId === targetVendorId ? prev : { vendorId: targetVendorId, draft: nextNote }),
+          base: nextNote,
+          saveFailed: false,
+        }));
+      }
+    } catch {
+      if (vendorIdRef.current === targetVendorId) {
+        setNoteState((prev) => ({ ...prev, saveFailed: true }));
+      }
+    } finally {
+      if (vendorIdRef.current === targetVendorId) setSavingNote(false);
+    }
+  };
 
   useEffect(() => {
     if (!primaryEvent) return;
@@ -928,13 +978,61 @@ export function VendorDetailDrawer({
             )}
             <textarea
               rows={2}
-              value={notesDraft}
+              value={effectiveNoteState.draft}
               readOnly={vendor.archived}
-              onChange={(e) => setNotesDraft(e.target.value)}
-              onBlur={() => updateVendor(vendor.id, { notes: notesDraft })}
+              onChange={(e) => {
+                const value = e.target.value;
+                setNoteState({ ...effectiveNoteState, vendorId: vendor.id, draft: value });
+              }}
+              onBlur={() => {
+                if (vendor.archived || conflictSavedNote !== null || effectiveNoteState.saveFailed) return;
+                if (notePendingPatch !== undefined) {
+                  void saveVendorNote(vendor.id, notePendingPatch);
+                }
+              }}
               placeholder="Couple notes..."
               className="w-full rounded-lg border border-[#E5DED2] bg-[#FAF8F4] p-2.5 text-xs text-[#22201D]"
             />
+            {(conflictSavedNote !== null || effectiveNoteState.saveFailed) && (
+              <div
+                role="alert"
+                className={`rounded-lg border p-3 space-y-2 ${
+                  conflictSavedNote !== null
+                    ? 'border-[#E7CFAF] bg-[#FDF6EB] text-[#7D3C05]'
+                    : 'border-[#E8C5C5] bg-[#FDF3F2] text-[#8E2A2A]'
+                }`}
+              >
+                <div className="font-semibold">
+                  {conflictSavedNote !== null
+                    ? 'Another session updated this note. Your unsaved edit was kept.'
+                    : 'Could not save this note change. Your edit is preserved here.'}
+                </div>
+                {conflictSavedNote !== null && (
+                  <div className="rounded bg-white/80 border border-[#E7CFAF] px-2.5 py-1.5 text-[#22201D] whitespace-pre-wrap">
+                    <span className="font-semibold text-[#6B655C]">Saved note: </span>
+                    {conflictSavedNote || <span className="italic text-[#6B655C]">Empty</span>}
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={savingNote}
+                    onClick={() => setNoteState({ vendorId: vendor.id, base: savedNotes, draft: savedNotes, saveFailed: false })}
+                    className="px-2.5 py-1.5 rounded-lg border border-[#D8CBB8] bg-white font-semibold text-[#22201D] hover:bg-[#FAF8F4] cursor-pointer disabled:opacity-50"
+                  >
+                    Keep saved version
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingNote}
+                    onClick={() => void saveVendorNote(vendor.id, effectiveNoteState.draft)}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#486755] font-semibold text-white hover:bg-[#395344] cursor-pointer disabled:opacity-50"
+                  >
+                    {savingNote ? 'Saving...' : conflictSavedNote !== null ? 'Save my edit' : 'Retry save'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
