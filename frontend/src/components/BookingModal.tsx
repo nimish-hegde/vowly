@@ -51,7 +51,14 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
   const [depositPayer, setDepositPayer] = useState<string>('Unassigned');
   const [balancePayer, setBalancePayer] = useState<string>('Unassigned');
   const [selectedAnchorEventId, setSelectedAnchorEventId] = useState<string>('');
-  const [multiMilestoneAmounts, setMultiMilestoneAmounts] = useState<string[]>([]);
+  const [multiMilestoneEdits, setMultiMilestoneEdits] = useState<
+    Array<{
+      amount: string;
+      hasKnownDate: boolean;
+      dueDate: string;
+      relativeLabel: string;
+    }>
+  >([]);
 
   const existingPaidAmount = vendor
     ? activeWorkspace.payments
@@ -82,8 +89,13 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
     setDepositPayer(activeWorkspace.coupleNames || 'Unassigned');
     setBalancePayer('Unassigned');
     setSelectedAnchorEventId('');
-    setMultiMilestoneAmounts(
-      schedule.milestones.map((m) => (m.amount !== null && m.amount > 0 ? String(m.amount) : ''))
+    setMultiMilestoneEdits(
+      schedule.milestones.map((m) => ({
+        amount: m.amount !== null && m.amount > 0 ? String(m.amount) : '',
+        hasKnownDate: m.hasKnownDate,
+        dueDate: m.dueDate,
+        relativeLabel: m.relativeLabel,
+      }))
     );
   }, [vendor?.id]);
 
@@ -100,12 +112,15 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
     selectedAnchorEventId || undefined
   );
   const effectiveMultiMilestones = derivedSchedule.milestones.map((m, idx) => {
-    const raw = multiMilestoneAmounts[idx];
-    if (raw === undefined) return m;
-    const parsed = parseFloat(raw);
+    const edit = multiMilestoneEdits[idx];
+    if (!edit) return m;
+    const parsed = parseFloat(edit.amount);
     return {
       ...m,
       amount: Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 100) / 100 : null,
+      hasKnownDate: edit.hasKnownDate,
+      dueDate: edit.hasKnownDate ? edit.dueDate : '',
+      relativeLabel: edit.hasKnownDate ? '' : edit.relativeLabel,
     };
   });
   const schedulableTotal = Math.max(0, Math.round((totalNum - existingPaidAmount) * 100) / 100);
@@ -154,6 +169,14 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
     setBalanceHasKnownDate(nextSchedule.balanceHasKnownDate);
     setBalanceDueDate(nextSchedule.balanceDueDate);
     setBalanceRelativeLabel(nextSchedule.balanceRelativeLabel);
+    setMultiMilestoneEdits((prev) =>
+      nextSchedule.milestones.map((m, idx) => ({
+        amount: prev[idx]?.amount ?? (m.amount !== null && m.amount > 0 ? String(m.amount) : ''),
+        hasKnownDate: m.usesRelativeDeadline ? m.hasKnownDate : (prev[idx]?.hasKnownDate ?? m.hasKnownDate),
+        dueDate: m.usesRelativeDeadline ? m.dueDate : (prev[idx]?.dueDate ?? m.dueDate),
+        relativeLabel: m.usesRelativeDeadline ? m.relativeLabel : (prev[idx]?.relativeLabel ?? m.relativeLabel),
+      }))
+    );
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -309,37 +332,72 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
                 </span>
                 <span className="text-[11px] text-[#6B655C]">New payments start unpaid</span>
               </div>
-              <div className="space-y-1.5">
-                {effectiveMultiMilestones.map((m, idx) => (
-                  <div
-                    key={`${m.label}-${idx}`}
-                    className="flex items-center justify-between gap-3 rounded-lg bg-white border border-[#E5DED2] px-3 py-2 text-xs"
-                  >
-                    <div>
-                      <div className="font-medium text-[#22201D]">{m.label}</div>
-                      <div className="text-[11px] text-[#6B655C]">
-                        {m.hasKnownDate && m.dueDate ? `Due ${m.dueDate}` : m.relativeLabel}
+              <div className="space-y-2">
+                {effectiveMultiMilestones.map((m, idx) => {
+                  const edit = multiMilestoneEdits[idx] ?? {
+                    amount: m.amount !== null && m.amount > 0 ? String(m.amount) : '',
+                    hasKnownDate: m.hasKnownDate,
+                    dueDate: m.dueDate,
+                    relativeLabel: m.relativeLabel,
+                  };
+                  const updateEdit = (patch: Partial<typeof edit>) => {
+                    setMultiMilestoneEdits((prev) => {
+                      const next = [...prev];
+                      next[idx] = { ...edit, ...patch };
+                      return next;
+                    });
+                  };
+                  return (
+                    <div
+                      key={`${m.label}-${idx}`}
+                      className="rounded-lg bg-white border border-[#E5DED2] px-3 py-2 text-xs space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="font-medium text-[#22201D]">{m.label}</div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-[11px] text-[#6B655C]">{activeWorkspace.currency}</span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            aria-label={`${m.label} amount`}
+                            value={edit.amount}
+                            onChange={(e) => updateEdit({ amount: e.target.value })}
+                            placeholder="0.00"
+                            className="w-24 rounded-lg border border-[#E5DED2] bg-white px-2.5 py-1 text-right font-num text-xs font-semibold text-[#22201D] focus:outline-none focus:border-[#486755]"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {edit.hasKnownDate ? (
+                          <input
+                            type="date"
+                            aria-label={`${m.label} due date`}
+                            value={edit.dueDate}
+                            onChange={(e) => updateEdit({ dueDate: e.target.value })}
+                            className="flex-1 rounded-lg border border-[#E5DED2] bg-white px-2.5 py-1 text-xs text-[#22201D]"
+                          />
+                        ) : (
+                          <input
+                            type="text"
+                            aria-label={`${m.label} relative deadline`}
+                            value={edit.relativeLabel}
+                            onChange={(e) => updateEdit({ relativeLabel: e.target.value })}
+                            placeholder="e.g. Date TBD"
+                            className="flex-1 rounded-lg border border-[#E5DED2] bg-white px-2.5 py-1 text-xs text-[#22201D]"
+                          />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => updateEdit({ hasKnownDate: !edit.hasKnownDate })}
+                          className="text-[10px] font-medium text-[#486755] hover:underline cursor-pointer shrink-0"
+                        >
+                          {edit.hasKnownDate ? 'Use relative / TBD' : 'Set exact date'}
+                        </button>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-[11px] text-[#6B655C]">{activeWorkspace.currency}</span>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        aria-label={`${m.label} amount`}
-                        value={multiMilestoneAmounts[idx] ?? ''}
-                        onChange={(e) => {
-                          const next = [...multiMilestoneAmounts];
-                          next[idx] = e.target.value;
-                          setMultiMilestoneAmounts(next);
-                        }}
-                        placeholder="0.00"
-                        className="w-24 rounded-lg border border-[#E5DED2] bg-white px-2.5 py-1 text-right font-num text-xs font-semibold text-[#22201D] focus:outline-none focus:border-[#486755]"
-                      />
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
               <div>
                 <label className="block text-[11px] text-[#6B655C] mb-1">Payer</label>
