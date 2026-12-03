@@ -8,8 +8,10 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  classifyPaymentDueStatus,
   formatCurrency,
   formatShortCad,
+  getLocalTodayIso,
 } from '../engine/financialCalculator';
 import { useWorkspace } from '../store/workspaceStore';
 import { getActivePlanningTasks } from '../store/workspaceTransitions';
@@ -22,8 +24,6 @@ interface OverviewViewProps {
   onOpenVendor: (vendorId: string) => void;
   onOpenUnpricedBudget: () => void;
 }
-
-const TODAY_ISO = '2026-11-24';
 
 function formatReadableDate(iso: string): string {
   const d = new Date(`${iso}T12:00:00`);
@@ -70,8 +70,10 @@ export function OverviewView({
     return dated[0] ?? unpaid[0];
   }, [activeWorkspace.payments]);
 
-  const isNextPaymentOverdue =
-    Boolean(nextPayment?.dueDate) && (nextPayment?.dueDate ?? '') < TODAY_ISO;
+  const todayIso = getLocalTodayIso();
+  const nextPaymentStatus = nextPayment ? classifyPaymentDueStatus(nextPayment, todayIso) : null;
+  const isNextPaymentOverdue = nextPaymentStatus === 'overdue';
+  const isNextPaymentDueToday = nextPaymentStatus === 'due_today';
 
   const progressPct =
     financials.budgetTarget && financials.budgetTarget > 0
@@ -518,7 +520,7 @@ export function OverviewView({
                     <Calendar className="w-3.5 h-3.5 text-[#6B655C]" />
                   )}
                   {nextPayment.dueDate
-                    ? `${isNextPaymentOverdue ? 'Overdue · ' : 'Due '}${formatReadableDate(
+                    ? `${isNextPaymentOverdue ? 'Overdue · ' : isNextPaymentDueToday ? 'Due today · ' : 'Due '}${formatReadableDate(
                         nextPayment.dueDate
                       )}`
                     : nextPayment.relativeDueLabel ?? 'Date TBD'}

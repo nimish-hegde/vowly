@@ -9,8 +9,10 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import {
+  classifyPaymentDueStatus,
   formatCurrency,
   formatShortCad,
+  getLocalTodayIso,
 } from '../engine/financialCalculator';
 import { useWorkspace } from '../store/workspaceStore';
 import { PaymentMilestone } from '../types/vowly';
@@ -21,8 +23,6 @@ interface PaymentsViewProps {
   onOpenVendor: (vendorId: string) => void;
   onOpenBookingFromVendors: () => void;
 }
-
-const TODAY_ISO = '2026-11-24';
 
 function formatReadableDate(iso: string): string {
   const d = new Date(`${iso}T12:00:00`);
@@ -89,6 +89,8 @@ export function PaymentsView({
     [gatedPayments]
   );
 
+  const todayIso = getLocalTodayIso();
+
   const unpaidPayments = useMemo(
     () => gatedPayments.filter((p) => p.status !== 'Paid'),
     [gatedPayments]
@@ -97,25 +99,29 @@ export function PaymentsView({
   const overduePayments = useMemo(
     () =>
       unpaidPayments
-        .filter((p) => Boolean(p.dueDate) && (p.dueDate ?? '') < TODAY_ISO)
+        .filter((p) => classifyPaymentDueStatus(p, todayIso) === 'overdue')
         .sort((a, b) => (a.dueDate ?? '').localeCompare(b.dueDate ?? '')),
-    [unpaidPayments]
+    [unpaidPayments, todayIso]
   );
 
   const undatedPayments = useMemo(
-    () => unpaidPayments.filter((p) => !p.dueDate),
-    [unpaidPayments]
+    () => unpaidPayments.filter((p) => classifyPaymentDueStatus(p, todayIso) === 'undated'),
+    [unpaidPayments, todayIso]
   );
 
   // Upcoming dated payments grouped chronologically by dueDate with day total
   const chronologicalGroups = useMemo(() => {
     const upcoming = unpaidPayments
-      .filter((p) => Boolean(p.dueDate) && (p.dueDate ?? '') >= TODAY_ISO)
+      .filter((p) => {
+        const status = classifyPaymentDueStatus(p, todayIso);
+        return status === 'due_today' || status === 'upcoming';
+      })
       .sort((a, b) => (a.dueDate ?? '').localeCompare(b.dueDate ?? ''));
 
     const groups: Array<{
       date: string;
       readableDate: string;
+      isDueToday: boolean;
       dayTotal: number;
       items: PaymentMilestone[];
     }> = [];
@@ -127,6 +133,7 @@ export function PaymentsView({
         group = {
           date: dateKey,
           readableDate: formatReadableDate(dateKey),
+          isDueToday: dateKey === todayIso,
           dayTotal: 0,
           items: [],
         };
@@ -136,7 +143,7 @@ export function PaymentsView({
       group.dayTotal = Math.round((group.dayTotal + item.amount) * 100) / 100;
     }
     return groups;
-  }, [unpaidPayments]);
+  }, [unpaidPayments, todayIso]);
 
   // Lead hero: next unpaid due date & amount
   const nextDueLead = useMemo(() => {
@@ -153,7 +160,7 @@ export function PaymentsView({
       const first = chronologicalGroups[0];
       return {
         isOverdue: false,
-        dateLabel: first.readableDate,
+        dateLabel: first.isDueToday ? `Due today · ${first.readableDate}` : first.readableDate,
         amount: first.dayTotal,
         count: first.items.length,
       };
@@ -533,7 +540,7 @@ export function PaymentsView({
               <div className="px-4 sm:px-5 py-3 bg-[#F6F2EA] border-b border-[#E5DED2] flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-xs font-semibold text-[#22201D]">
                   <Calendar className="w-3.5 h-3.5 text-[#486755]" />
-                  <span>{group.readableDate}</span>
+                  <span>{group.isDueToday ? `Due today · ${group.readableDate}` : group.readableDate}</span>
                   {group.items.length > 1 && (
                     <span className="font-normal text-[#6B655C]">
                       · {group.items.length} installments due same day

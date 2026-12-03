@@ -7,12 +7,14 @@ import {
   calculateQuoteFinancials,
   calculateVendorComparison,
   calculateWorkspaceFinancials,
+  classifyPaymentDueStatus,
   DEFAULT_DEPOSIT_ALREADY_PAID,
   deriveBookingScheduleDefaults,
   detectLegacyQuoteReviewReasons,
   explainEventGuestCountImpact,
   getEffectiveQuoteDeliveryTerms,
   getEffectiveQuoteInclusions,
+  getLocalTodayIso,
   getVendorBookingEligibility,
   normalizeIsoDate,
   uniqueQuoteEventId,
@@ -2969,4 +2971,19 @@ test('package-only quotes with manualEntry pass when a valid priced package is s
   };
   assert.equal(calculateQuoteFinancials(unpricedPkg, [], []).canApprove, false);
   assert.equal(calculateQuoteFinancials({ ...selected, packages: [{ ...selected.packages![0]!, name: '  ' }], selectedPackageId: 'pkg-500' }, [], []).canApprove, false);
+});
+
+test('payment due classification uses local calendar dates across midnight boundaries', () => {
+  const beforeMidnight = getLocalTodayIso(new Date(2026, 11, 3, 23, 59, 59, 999));
+  const afterMidnight = getLocalTodayIso(new Date(2026, 11, 4, 0, 0, 0, 0));
+  assert.equal(beforeMidnight, '2026-12-03');
+  assert.equal(afterMidnight, '2026-12-04');
+
+  assert.equal(classifyPaymentDueStatus({ status: 'Upcoming', dueDate: '2026-12-02' }, beforeMidnight), 'overdue');
+  assert.equal(classifyPaymentDueStatus({ status: 'Upcoming', dueDate: '2026-12-03' }, beforeMidnight), 'due_today');
+  assert.equal(classifyPaymentDueStatus({ status: 'Upcoming', dueDate: '2026-12-04' }, beforeMidnight), 'upcoming');
+  assert.equal(classifyPaymentDueStatus({ status: 'Date TBD', dueDate: null }, beforeMidnight), 'undated');
+  assert.equal(classifyPaymentDueStatus({ status: 'Paid', dueDate: '2026-12-02' }, beforeMidnight), 'paid');
+  assert.equal(classifyPaymentDueStatus({ status: 'Paid', dueDate: '2026-12-04' }, beforeMidnight), 'paid');
+  assert.equal(classifyPaymentDueStatus({ status: 'Upcoming', dueDate: '2026-12-03' }, afterMidnight), 'overdue');
 });
