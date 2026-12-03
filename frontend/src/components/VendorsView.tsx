@@ -468,7 +468,8 @@ export function VendorsView({
                           {!vendor.archived && vendor.status !== 'Booked' && activeQuote && (() => {
                             const eligibility = getVendorBookingEligibility(
                               vendor,
-                              activeWorkspace.events
+                              activeWorkspace.events,
+                              activeWorkspace.currency
                             );
                             return (
                               <button

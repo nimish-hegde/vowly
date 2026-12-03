@@ -5,6 +5,7 @@ import {
   applyApproveQuote,
   applyConfirmBooking,
   applySaveDraftQuote,
+  applySetPreferredVendor,
   applySetVendorArchived,
   applyToggleVendorAddOn,
   getActivePlanningTasks,
@@ -382,18 +383,9 @@ export function applyPilotWorkspaceAction(workspace: WeddingWorkspace, input: un
     }
     case 'setPreferredVendor': {
       const vendor = find(workspace.vendors, first, 'Vendor');
-      if (vendor.archived || vendor.status === 'Declined') invalid('Choose an active vendor for the projected budget.');
-      if (getVendorActiveQuote(vendor)?.approvalState !== 'approved') {
-        invalid('Approve a quote for this vendor before using it in the projected budget.');
-      }
-      const vendors = workspace.vendors.map((item) => {
-        if (item.id === vendor.id) return { ...item, isPreferred: true };
-        const overlaps = item.eventIds.some((key) => vendor.eventIds.includes(key)) ||
-          (item.eventIds.length === 0 && vendor.eventIds.length === 0);
-        return item.category === vendor.category && overlaps && item.status !== 'Booked'
-          ? { ...item, isPreferred: false } : item;
-      });
-      return activity({ ...workspace, vendors }, `Selected ${vendor.name} as preferred estimate.`, 'quote');
+      const result = applySetPreferredVendor(workspace, vendor.id, { requireApprovedQuote: true });
+      if (result.blockingReason) invalid(result.blockingReason);
+      return activity(result.workspace, `Selected ${vendor.name} as preferred estimate.`, 'quote');
     }
     case 'setVendorArchived': {
       const vendor = find(workspace.vendors, first, 'Vendor');

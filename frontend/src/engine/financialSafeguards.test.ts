@@ -28,6 +28,7 @@ import {
   applyApproveQuote,
   applyConfirmBooking,
   applySaveDraftQuote,
+  applySetPreferredVendor,
   applySetVendorArchived,
   getActivePlanningTasks,
 } from '../store/workspaceTransitions.ts';
@@ -2702,4 +2703,124 @@ test('booking eligibility blocks per-guest quotes when event guest attendance is
   });
   assert.equal(bookedFlat.booked, true);
   assert.equal(bookedFlat.workspace.vendors[0]?.bookedContractTotal, 300);
+});
+
+test('foreign-currency quotes stay preserved without becoming preferred, booked, or counted in domestic totals', () => {
+  const demo = createDemoWorkspace();
+  const evt = demo.events[0]!;
+  const makeWs = (currency: 'CAD' | 'USD') => ({
+    ...demo, currency, events: [evt], vendors: [], manualExpenses: [], payments: [], tasks: [],
+  });
+  const makeQuote = (currency: 'CAD' | 'USD', amount = 100) => makeCleanQuote({
+    id: `q-${currency.toLowerCase()}`, currency, taxHandling: 'included',
+    lineItems: [{ id: `li-${currency.toLowerCase()}`, label: 'Service fee', pricingModel: 'flat', unitPrice: amount }],
+    evidenceSpans: [{ id: 'ev-fx', excerpt: `${currency} $${amount} flat fee`, sourceLabel: 'Email' }],
+  });
+  const vendorMeta = {
+    name: 'Cross-Border Vendor', category: 'other' as const, eventIds: [evt.id], location: '',
+    contactName: '', contactEmail: '', contactPhone: '', status: 'Quoted' as const, isPreferred: true, notes: '',
+  };
+
+  for (const [wsCurrency, quoteCurrency] of [['CAD', 'USD'], ['USD', 'CAD']] as const) {
+    const quote = makeQuote(quoteCurrency, 100);
+    const approved = applyApproveQuote(makeWs(wsCurrency), null, vendorMeta, quote, 'ven-fx');
+    assert.equal(approved.approved, true);
+    const savedVendor = approved.workspace.vendors[0]!;
+    assert.equal(savedVendor.quotes[0]?.currency, quoteCurrency);
+    assert.deepEqual(savedVendor.quotes[0]?.evidenceSpans, quote.evidenceSpans);
+    assert.equal(savedVendor.isPreferred, false);
+
+    const preferAttempt = applySetPreferredVendor(approved.workspace, 'ven-fx');
+    assert.match(preferAttempt.blockingReason ?? '', new RegExp(`${quoteCurrency}.*${wsCurrency}.*convert`, 'i'));
+    assert.deepEqual(preferAttempt.workspace, approved.workspace);
+
+    const elig = getVendorBookingEligibility(savedVendor, approved.workspace.events, wsCurrency);
+    assert.equal(elig.canBook, false);
+    assert.match(elig.blockingReasons.join(' '), new RegExp(`${quoteCurrency}.*${wsCurrency}.*convert`, 'i'));
+
+    const bookAttempt = applyConfirmBooking(approved.workspace, {
+      vendorId: 'ven-fx', contractTotal: 100,
+      milestones: [{ label: 'Full', amount: 100, dueDate: null, status: 'Date TBD', reminderEnabled: false }],
+    });
+    assert.equal(bookAttempt.booked, false);
+    assert.deepEqual(bookAttempt.workspace, approved.workspace);
+
+    const summary = calculateWorkspaceFinancials(approved.workspace);
+    assert.deepEqual([summary.projectedSpend, summary.committedSpend, summary.paidToDate], [0, 0, 0]);
+  }
+
+  const matching = applyApproveQuote(makeWs('USD'), null, vendorMeta, makeQuote('USD', 100), 'ven-usd');
+  assert.equal(matching.workspace.vendors[0]?.isPreferred, true);
+  assert.equal(getVendorBookingEligibility(matching.workspace.vendors[0]!, matching.workspace.events, 'USD').canBook, true);
+  const bookedMatching = applyConfirmBooking(matching.workspace, {
+    vendorId: 'ven-usd', contractTotal: 100,
+    milestones: [{ label: 'Full', amount: 100, dueDate: null, status: 'Date TBD', reminderEnabled: false }],
+  });
+  assert.equal(bookedMatching.booked, true);
+  assert.equal(calculateWorkspaceFinancials(bookedMatching.workspace).committedSpend, 100);
+
+  const domestic = applyApproveQuote(makeWs('CAD'), null, { ...vendorMeta, name: 'Local Vendor' }, makeQuote('CAD', 250), 'ven-cad').workspace;
+  const legacyForeign: Vendor = {
+    ...vendorMeta, id: 'ven-legacy-usd', name: 'Legacy US Vendor', status: 'Booked', isPreferred: true,
+    bookedContractTotal: 100, bookedDate: '2026-10-01', quotes: [makeQuote('USD', 100)], activeQuoteId: 'q-usd',
+  };
+  const historicalWs = {
+    ...domestic,
+    vendors: [...domestic.vendors, legacyForeign],
+    payments: [
+      { id: 'pay-usd', vendorId: 'ven-legacy-usd', vendorName: 'Legacy US Vendor', eventId: evt.id, label: 'Paid USD', amount: 100, dueDate: '2026-10-01', status: 'Paid' as const, paidDate: '2026-10-01', reminderEnabled: false },
+      { id: 'pay-cad', vendorId: 'ven-cad', vendorName: 'Local Vendor', eventId: evt.id, label: 'Paid CAD', amount: 50, dueDate: '2026-10-01', status: 'Paid' as const, paidDate: '2026-10-01', reminderEnabled: false },
+    ],
+  };
+  const historicalSummary = calculateWorkspaceFinancials(historicalWs);
+  assert.deepEqual([historicalSummary.projectedSpend, historicalSummary.committedSpend, historicalSummary.paidToDate], [250, 0, 50]);
+  assert.equal(historicalWs.vendors.find((v) => v.id === 'ven-legacy-usd')?.bookedContractTotal, 100);
+  assert.equal(historicalWs.payments.find((p) => p.id === 'pay-usd')?.amount, 100);
+  assert.match(historicalSummary.insights.join(' '), /1 USD vendor is excluded from CAD totals/i);
+
+  // 5. Booked CAD vendor ($100 locked contract, $30 paid) rejects USD replacement without revisionDraft
+  const bookedCad = applyConfirmBooking(
+    applyApproveQuote(makeWs('CAD'), null, { ...vendorMeta, name: 'Booked CAD Vendor' }, makeQuote('CAD', 100), 'ven-booked-cad').workspace,
+    {
+      vendorId: 'ven-booked-cad', contractTotal: 100,
+      milestones: [{ label: 'Deposit', amount: 30, dueDate: '2026-10-01', status: 'Paid', paidDate: '2026-10-01', reminderEnabled: false },
+        { label: 'Balance', amount: 70, dueDate: null, status: 'Date TBD', reminderEnabled: false }],
+    }
+  ).workspace;
+  const blockedUsdOnBooked = applyApproveQuote(bookedCad, 'ven-booked-cad', null, makeQuote('USD', 100), 'ven-booked-cad');
+  assert.equal(blockedUsdOnBooked.approved, false);
+  assert.match(blockedUsdOnBooked.blockingReasons.join(' '), /booked in CAD.*USD quote|contract currency/i);
+  assert.deepEqual(blockedUsdOnBooked.workspace, bookedCad);
+  const bookedTotalsAfterReject = calculateWorkspaceFinancials(blockedUsdOnBooked.workspace);
+  assert.deepEqual([bookedTotalsAfterReject.committedSpend, bookedTotalsAfterReject.paidToDate], [100, 30]);
+  const unknownReplacement = { ...makeQuote('CAD', 100), id: 'q-unknown-booked', currency: 'UNKNOWN' as const, currencySource: 'unknown' as const };
+  for (const candidate of [
+    unknownReplacement,
+    { ...unknownReplacement, id: 'q-unknown-manual', revisionDraft: { baselineQuoteId: 'q-cad', mode: 'manual' as const } },
+  ]) {
+    const blockedUnknownOnBooked = applyApproveQuote(bookedCad, 'ven-booked-cad', null, candidate, 'ven-booked-cad');
+    assert.equal(blockedUnknownOnBooked.approved, false);
+    assert.match(blockedUnknownOnBooked.blockingReasons.join(' '), /confirm currency/i);
+    assert.deepEqual(blockedUnknownOnBooked.workspace, bookedCad);
+    assert.equal(blockedUnknownOnBooked.workspace.vendors[0]?.activeQuoteId, 'q-cad');
+    const summaryAfterUnknown = calculateWorkspaceFinancials(blockedUnknownOnBooked.workspace);
+    assert.deepEqual([summaryAfterUnknown.committedSpend, summaryAfterUnknown.paidToDate], [100, 30]);
+  }
+  assert.equal(applyApproveQuote(bookedCad, 'ven-booked-cad', null, { ...makeQuote('CAD', 120), id: 'q-cad-2' }, 'ven-booked-cad').approved, true);
+
+  // 6. Preferred quote with UNKNOWN currency stays in budgetRows as incomplete without polluting totals
+  const unknownVendor: Vendor = {
+    ...vendorMeta, id: 'ven-unknown', name: 'Currency TBD Vendor', status: 'Quoted', isPreferred: true,
+    quotes: [{ ...makeQuote('CAD', 100), id: 'q-unknown', currency: 'UNKNOWN', currencySource: 'unknown' }],
+    activeQuoteId: 'q-unknown',
+  };
+  const unknownSummary = calculateWorkspaceFinancials({ ...makeWs('CAD'), vendors: [unknownVendor] });
+  assert.deepEqual([unknownSummary.projectedSpend, unknownSummary.committedSpend, unknownSummary.paidToDate], [0, 0, 0]);
+  assert.equal(unknownSummary.budgetRows.length, 1);
+  assert.equal(unknownSummary.budgetRows[0]?.projectedCost, null);
+  assert.equal(unknownSummary.budgetRows[0]?.isEstimateComplete, false);
+  assert.equal(unknownSummary.isForecastComplete, false);
+  assert.equal(unknownSummary.eventSummaries[evt.id]?.isEstimateComplete, false);
+  assert.match(unknownSummary.insights.join(' '), /unknown currency/i);
+  assert.doesNotMatch(unknownSummary.insights.join(' '), /foreign-currency/i);
 });

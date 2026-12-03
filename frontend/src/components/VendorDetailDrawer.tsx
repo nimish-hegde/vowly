@@ -168,7 +168,8 @@ export function VendorDetailDrawer({
 
   const bookingEligibility = getVendorBookingEligibility(
     vendor,
-    activeWorkspace.events
+    activeWorkspace.events,
+    activeWorkspace.currency
   );
   const hasUnresolvedBlockers = !bookingEligibility.canBook;
 

@@ -22,7 +22,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
   const vendor = activeWorkspace.vendors.find((v) => v.id === vendorId);
   const activeQuote = vendor ? getVendorActiveQuote(vendor) : undefined;
   const eligibility = vendor
-    ? getVendorBookingEligibility(vendor, activeWorkspace.events)
+    ? getVendorBookingEligibility(vendor, activeWorkspace.events, activeWorkspace.currency)
     : null;
   const calc =
     vendor && activeQuote
