@@ -2793,6 +2793,19 @@ test('foreign-currency quotes stay preserved without becoming preferred, booked,
   assert.deepEqual(blockedUsdOnBooked.workspace, bookedCad);
   const bookedTotalsAfterReject = calculateWorkspaceFinancials(blockedUsdOnBooked.workspace);
   assert.deepEqual([bookedTotalsAfterReject.committedSpend, bookedTotalsAfterReject.paidToDate], [100, 30]);
+  const unknownReplacement = { ...makeQuote('CAD', 100), id: 'q-unknown-booked', currency: 'UNKNOWN' as const, currencySource: 'unknown' as const };
+  for (const candidate of [
+    unknownReplacement,
+    { ...unknownReplacement, id: 'q-unknown-manual', revisionDraft: { baselineQuoteId: 'q-cad', mode: 'manual' as const } },
+  ]) {
+    const blockedUnknownOnBooked = applyApproveQuote(bookedCad, 'ven-booked-cad', null, candidate, 'ven-booked-cad');
+    assert.equal(blockedUnknownOnBooked.approved, false);
+    assert.match(blockedUnknownOnBooked.blockingReasons.join(' '), /confirm currency/i);
+    assert.deepEqual(blockedUnknownOnBooked.workspace, bookedCad);
+    assert.equal(blockedUnknownOnBooked.workspace.vendors[0]?.activeQuoteId, 'q-cad');
+    const summaryAfterUnknown = calculateWorkspaceFinancials(blockedUnknownOnBooked.workspace);
+    assert.deepEqual([summaryAfterUnknown.committedSpend, summaryAfterUnknown.paidToDate], [100, 30]);
+  }
   assert.equal(applyApproveQuote(bookedCad, 'ven-booked-cad', null, { ...makeQuote('CAD', 120), id: 'q-cad-2' }, 'ven-booked-cad').approved, true);
 
   // 6. Preferred quote with UNKNOWN currency stays in budgetRows as incomplete without polluting totals

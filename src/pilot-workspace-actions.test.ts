@@ -362,4 +362,13 @@ test('pilot workspace actions block foreign-currency preference and booking whil
     vendors: bookedCadPaid.vendors.map((v) => v.id === 'ven-cad-booked' ? { ...v, quotes: [], activeQuoteId: undefined } : v),
   };
   assert.throws(() => apply(bookedNoQuote, 'approveQuote', 'ven-cad-booked', null, { ...cadQuote, id: 'q-usd-nq', currency: 'USD' }, null), /booked in CAD.*USD quote/i);
+  const unknownIncoming = { ...cadQuote, id: 'q-unknown-bad', currency: 'UNKNOWN', currencySource: 'unknown' };
+  assert.throws(() => apply(bookedCadPaid, 'approveQuote', 'ven-cad-booked', null, {
+    ...unknownIncoming, revisionDraft: { baselineQuoteId: 'q-cad-booked', mode: 'manual' },
+  }, null), /confirm currency|booked contract currency/i);
+  assert.throws(() => apply(bookedCadPaid, 'approveQuote', 'ven-cad-booked', null, unknownIncoming, null), /revision|confirm currency/i);
+  assert.throws(() => apply(bookedNoQuote, 'approveQuote', 'ven-cad-booked', null, unknownIncoming, null), /confirm currency/i);
+  const hostedTotals = calculateWorkspaceFinancials(bookedCadPaid);
+  assert.deepEqual([hostedTotals.committedSpend, hostedTotals.paidToDate], [100, 30]);
+  assert.equal(bookedCadPaid.vendors[0]?.activeQuoteId, 'q-cad-booked');
 });
