@@ -12,6 +12,9 @@ import {
   deriveBookingScheduleDefaults,
   detectLegacyQuoteReviewReasons,
   explainEventGuestCountImpact,
+  formatCurrency,
+  formatShortCurrency,
+  formatSignedCurrency,
   getEffectiveQuoteDeliveryTerms,
   getEffectiveQuoteInclusions,
   getLocalTodayIso,
@@ -2986,4 +2989,18 @@ test('payment due classification uses local calendar dates across midnight bound
   assert.equal(classifyPaymentDueStatus({ status: 'Paid', dueDate: '2026-12-02' }, beforeMidnight), 'paid');
   assert.equal(classifyPaymentDueStatus({ status: 'Paid', dueDate: '2026-12-04' }, beforeMidnight), 'paid');
   assert.equal(classifyPaymentDueStatus({ status: 'Upcoming', dueDate: '2026-12-03' }, afterMidnight), 'overdue');
+});
+
+test('currency formatting helpers reflect CAD, USD, and UNKNOWN without defaulting unknown to CAD or USD', () => {
+  assert.equal(formatShortCurrency(1250, 'CAD'), 'CAD $1,250');
+  assert.equal(formatShortCurrency(1250, 'USD'), 'USD $1,250');
+  assert.equal(formatShortCurrency(1250, 'UNKNOWN'), '$1,250');
+  assert.equal(formatShortCurrency(1250, 'Currency TBD'), '$1,250');
+  assert.equal(formatCurrency(1250, 'Currency TBD'), '$1,250');
+  assert.equal(formatShortCurrency(null, 'USD'), 'TBD');
+  assert.equal(formatSignedCurrency(150, 'CAD'), '+$150 CAD');
+  assert.equal(formatSignedCurrency(-75, 'USD'), '-$75 USD');
+  assert.equal(formatSignedCurrency(150, 'UNKNOWN'), '+$150');
+  assert.equal(formatSignedCurrency(0, 'USD'), '$0 USD');
+  assert.equal(formatSignedCurrency(0, 'Currency TBD'), '$0');
 });
