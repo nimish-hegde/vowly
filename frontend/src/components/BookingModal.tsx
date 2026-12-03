@@ -214,8 +214,8 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
       aria-modal="true"
       aria-label="Confirm vendor booking"
     >
-      <div className="bg-white border border-[#E5DED2] rounded-2xl w-full max-w-lg overflow-hidden shadow-xl">
-        <div className="px-6 py-4 bg-[#F3F8F5] border-b border-[#C6DEC9] flex items-center justify-between">
+      <div className="bg-white border border-[#E5DED2] rounded-2xl w-full max-w-lg overflow-hidden shadow-xl flex flex-col max-h-[calc(100dvh-2rem)]">
+        <div className="px-6 py-4 bg-[#F3F8F5] border-b border-[#C6DEC9] flex items-center justify-between shrink-0">
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-base font-semibold text-[#1F3A2B]">
@@ -237,7 +237,8 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="flex flex-col min-h-0 flex-1">
+          <div className="p-6 space-y-4 overflow-y-auto min-h-0 flex-1" data-testid="booking-modal-scroll">
           {(!canBook && eligibility && eligibility.blockingReasons.length > 0) ||
           scheduleBlockingReasons.length > 0 ? (
             <div className="rounded-xl bg-[#FEF3C7] border border-[#F59E0B]/60 p-3.5 space-y-1">
@@ -337,8 +338,8 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
                       key={`${m.label}-${idx}`}
                       className="rounded-lg bg-white border border-[#E5DED2] px-3 py-2 text-xs space-y-2"
                     >
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="font-medium text-[#22201D]">
+                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+                        <div className="font-medium text-[#22201D] min-w-0 break-words">
                           {m.label}
                           {m.amount === 0 && (
                             <span className="ml-1.5 text-[10px] font-normal text-[#6B655C]">
@@ -390,6 +391,24 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
                     </div>
                   );
                 })}
+              </div>
+              <div
+                className={`flex items-center justify-between text-[11px] ${
+                  scheduleBlockingReasons.length === 0 ? 'text-[#2D4F3C]' : 'text-[#92400E]'
+                }`}
+              >
+                <span>
+                  Outstanding to schedule:{' '}
+                  {formatCurrency(schedulableTotal, activeWorkspace.currency, { decimals: 2 })}
+                </span>
+                <span>
+                  Allocated:{' '}
+                  {formatCurrency(
+                    effectiveMultiMilestones.reduce((s, m) => s + (m.amount ?? 0), 0),
+                    activeWorkspace.currency,
+                    { decimals: 2 }
+                  )}
+                </span>
               </div>
               <div>
                 <label className="block text-[11px] text-[#6B655C] mb-1">Payer</label>
@@ -542,8 +561,9 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
           )}
             </>
           )}
+          </div>
 
-          <div className="flex items-center justify-end gap-2.5 pt-2">
+          <div className="flex items-center justify-end gap-2.5 px-6 py-3 border-t border-[#E5DED2] bg-white shrink-0">
             <button
               type="button"
               onClick={onClose}

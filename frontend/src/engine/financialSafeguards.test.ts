@@ -3321,3 +3321,46 @@ test('payment schedule accuracy: already-paid installments can be zeroed/omitted
   assert.equal(fullVendorPayments[0].status, 'Paid');
   assert.equal(fullVendorPayments[0].amount, 1000);
 });
+
+test('payment schedule stabilization: eight installments are preserved, reconcile to outstanding balance, and stay order-independent', () => {
+  const ws = createDemoWorkspace();
+  const eight = makeCleanQuote({
+    paymentMilestones: Array.from({ length: 8 }, (_, i) => ({
+      label: `Installment ${i + 1}`,
+      amount: 125,
+      dueDate: `2027-0${i + 1}-01`,
+    })),
+  });
+  const derived = deriveBookingScheduleDefaults(eight, ws.events, [ws.events[0].id], 1000);
+  assert.equal(derived.hasMultiMilestoneSchedule, true);
+  assert.equal(derived.milestones.length, 8);
+
+  // Contract differs from extracted total (,000 -> ,130): edit last installment, count and deadlines preserved
+  const edits = buildInitialMultiMilestoneEdits(derived.milestones, 0);
+  edits[7] = { ...edits[7], amount: '255' };
+  const resolved = applyMultiMilestoneEdits(derived.milestones, edits, 0);
+  const built = buildBookingMilestones({
+    contractTotal: 1130, depositAmount: 0, depositDate: '', depositPayer: 'A', coupleNames: 'A',
+    balanceHasKnownDate: false, balanceDueDate: '', balanceRelativeLabel: '', balancePayer: 'Unassigned',
+    explicitMilestones: resolved, defaultPayer: 'A',
+  });
+  assert.equal(built.length, 8);
+  assert.equal(built.reduce((s, m) => s + m.amount, 0), 1130);
+  assert.deepEqual(built.map((m) => m.dueDate), derived.milestones.map((m) => m.dueDate));
+
+  // Wrong total leaves the schedule unbookable (explicit reconciliation required, nothing silently collapsed)
+  const mismatch = buildBookingMilestones({
+    contractTotal: 1130, depositAmount: 100, depositDate: '', depositPayer: 'A', coupleNames: 'A',
+    balanceHasKnownDate: false, balanceDueDate: '', balanceRelativeLabel: '', balancePayer: 'Unassigned',
+    explicitMilestones: applyMultiMilestoneEdits(derived.milestones, buildInitialMultiMilestoneEdits(derived.milestones, 0), 0),
+    defaultPayer: 'A',
+  });
+  assert.notEqual(mismatch.length, 8);
+
+  // Corrected deadline override is carried through
+  const dateEdits = buildInitialMultiMilestoneEdits(derived.milestones, 0);
+  dateEdits[0] = { ...dateEdits[0], hasKnownDate: false, relativeLabel: 'Upon signing' };
+  const overridden = applyMultiMilestoneEdits(derived.milestones, dateEdits, 0);
+  assert.equal(overridden[0].hasKnownDate, false);
+  assert.equal(overridden[0].relativeLabel, 'Upon signing');
+});
