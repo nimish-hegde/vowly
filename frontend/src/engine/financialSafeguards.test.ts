@@ -2635,3 +2635,71 @@ test('confirmed fees reconcile with both explicit gratuity bases and an unknown 
     assert.equal(calculate(manual).estimatedAllInTotal, total);
   }
 });
+
+test('booking eligibility blocks per-guest quotes when event guest attendance is missing and allows flat-only quotes', () => {
+  const demo = createDemoWorkspace();
+  const eventId = 'evt-unknown-guests';
+  const baseEvent = { ...demo.events[0]!, id: eventId, name: 'Reception', guestCount: null };
+  const baseWs = { ...demo, events: [baseEvent], vendors: [], manualExpenses: [], payments: [], tasks: [] };
+  const vendorDetails = {
+    name: 'Garden Venue', category: 'venue' as const, eventIds: [eventId],
+    location: 'Montréal, QC', contactName: '', contactEmail: '', contactPhone: '',
+    status: 'Quoted' as const, isPreferred: true, notes: '',
+  };
+  const perGuestPlusFlat = makeCleanQuote({
+    id: 'q-per-guest-missing',
+    taxHandling: 'included',
+    lineItems: [
+      { id: 'li-pg', label: 'Plated dinner', pricingModel: 'per_person', unitPrice: 80 },
+      { id: 'li-room', label: 'Room fee', pricingModel: 'flat', unitPrice: 300 },
+    ],
+  });
+
+  // 1. $80/guest + $300 fixed fee with unknown attendance: saveable estimate, booking blocked cleanly
+  const saved = applyApproveQuote(baseWs, null, vendorDetails, perGuestPlusFlat, 'ven-pg');
+  assert.equal(saved.approved, true);
+  const vendorMissing = saved.workspace.vendors[0]!;
+  const partialCalc = calculateQuoteFinancials(perGuestPlusFlat, saved.workspace.events, [eventId]);
+  assert.equal(partialCalc.guestCountMissing, true);
+  assert.equal(partialCalc.isEstimateComplete, false);
+  assert.equal(partialCalc.estimatedAllInTotal, 300);
+
+  const blockedElig = getVendorBookingEligibility(vendorMissing, saved.workspace.events);
+  assert.equal(blockedElig.canBook, false);
+  assert.ok(blockedElig.blockingReasons.some((r) => /guest count/i.test(r)));
+
+  const blockedBooking = applyConfirmBooking(saved.workspace, { vendorId: 'ven-pg', contractTotal: 300, milestones: [] });
+  assert.equal(blockedBooking.booked, false);
+  assert.equal(blockedBooking.workspace, saved.workspace);
+  assert.deepEqual(blockedBooking.workspace.vendors, saved.workspace.vendors);
+  assert.deepEqual(blockedBooking.workspace.payments, []);
+
+  // 2. Same quote with 10 guests: booking eligible and canonical total = $1,100
+  const eventsWith10 = [{ ...baseEvent, guestCount: 10 }];
+  assert.equal(calculateQuoteFinancials(perGuestPlusFlat, eventsWith10, [eventId]).estimatedAllInTotal, 1100);
+  assert.equal(getVendorBookingEligibility(vendorMissing, eventsWith10).canBook, true);
+  const wsWith10 = { ...saved.workspace, events: eventsWith10 };
+  const booked10 = applyConfirmBooking(wsWith10, {
+    vendorId: 'ven-pg',
+    contractTotal: 1100,
+    milestones: [{ label: 'Contract', amount: 1100, dueDate: '', status: 'Date TBD', reminderEnabled: false }],
+  });
+  assert.equal(booked10.booked, true);
+  assert.equal(booked10.workspace.vendors[0]?.bookedContractTotal, 1100);
+
+  // 3. $300 flat-only quote with unknown attendance: booking remains eligible
+  const flatOnly = makeCleanQuote({
+    id: 'q-flat-only',
+    taxHandling: 'included',
+    lineItems: [{ id: 'li-room', label: 'Room fee', pricingModel: 'flat', unitPrice: 300 }],
+  });
+  const savedFlat = applyApproveQuote(baseWs, null, vendorDetails, flatOnly, 'ven-flat').workspace;
+  assert.equal(getVendorBookingEligibility(savedFlat.vendors[0]!, savedFlat.events).canBook, true);
+  const bookedFlat = applyConfirmBooking(savedFlat, {
+    vendorId: 'ven-flat',
+    contractTotal: 300,
+    milestones: [{ label: 'Contract', amount: 300, dueDate: '', status: 'Date TBD', reminderEnabled: false }],
+  });
+  assert.equal(bookedFlat.booked, true);
+  assert.equal(bookedFlat.workspace.vendors[0]?.bookedContractTotal, 300);
+});

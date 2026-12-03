@@ -757,6 +757,9 @@ export function getVendorBookingEligibility(
 
   if (activeQuote) {
     const calc = calculateQuoteFinancials(activeQuote, events, vendor.eventIds);
+    if (calc.guestCountMissing) {
+      blockingReasons.push('Enter the event guest count for per-guest pricing before booking.');
+    }
     if (calc.unresolvedPricingRuleCount > 0) {
       blockingReasons.push('Resolve the guest-tier pricing before booking.');
     }
