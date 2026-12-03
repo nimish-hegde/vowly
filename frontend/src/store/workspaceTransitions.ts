@@ -1,7 +1,9 @@
 import {
   calculateQuoteFinancials,
+  getCurrencyMismatchReason,
   getVendorActiveQuote,
   getVendorBookingEligibility,
+  isQuoteCurrencyCompatible,
 } from '../engine/financialCalculator.ts';
 import { findAmbiguousLegacyOvertimeItems } from '../engine/legacyOvertimeReview.ts';
 import type {
@@ -34,6 +36,32 @@ export function applyToggleVendorAddOn(ws: WeddingWorkspace, vendorId: string, q
     workspace: { ...ws, vendors: ws.vendors.map((item) => item === vendor
       ? { ...vendor, quotes: vendor.quotes.map((candidate) => candidate.id === quoteId ? updated : candidate) } : item) },
   };
+}
+
+export function applySetPreferredVendor(
+  ws: WeddingWorkspace,
+  vendorId: string,
+  options?: { requireApprovedQuote?: boolean }
+): { workspace: WeddingWorkspace; vendor?: Vendor; blockingReason?: string } {
+  const vendor = ws.vendors.find((v) => v.id === vendorId);
+  if (!vendor || vendor.archived || vendor.status === 'Declined') {
+    return { workspace: ws, blockingReason: 'Choose an active vendor for the projected budget.' };
+  }
+  const activeQuote = getVendorActiveQuote(vendor);
+  if (options?.requireApprovedQuote && activeQuote?.approvalState !== 'approved') {
+    return { workspace: ws, vendor, blockingReason: 'Approve a quote for this vendor before using it in the projected budget.' };
+  }
+  if (activeQuote?.currency === 'UNKNOWN') {
+    return { workspace: ws, vendor, blockingReason: 'Confirm quote currency (CAD or USD) before adding it to your projected budget.' };
+  }
+  const currencyMismatch = getCurrencyMismatchReason(activeQuote?.currency, ws.currency, 'budget');
+  if (currencyMismatch) return { workspace: ws, vendor, blockingReason: currencyMismatch };
+  const vendors = ws.vendors.map((item) => {
+    if (item.id === vendor.id) return { ...item, isPreferred: true };
+    const overlaps = item.eventIds.some((eid) => vendor.eventIds.includes(eid)) || (item.eventIds.length === 0 && vendor.eventIds.length === 0);
+    return item.category === vendor.category && overlaps && item.status !== 'Booked' ? { ...item, isPreferred: false } : item;
+  });
+  return { workspace: { ...ws, vendors }, vendor };
 }
 
 export function getVendorArchiveBlockReason(ws: WeddingWorkspace, vendor: Vendor): string | undefined {
@@ -249,7 +277,7 @@ export function applyApproveQuote(
                       eventIds: nextEventIds,
                       location: nextLocation,
                       isDemoVenue: nextIsDemoVenue,
-                      isPreferred: v.status === 'Booked' ? v.isPreferred : v.isPreferred && !hasComp,
+                      isPreferred: v.status === 'Booked' ? v.isPreferred : isQuoteCurrencyCompatible(getVendorActiveQuote(v)?.currency, ws.currency) && v.isPreferred && !hasComp,
                     }
                   : {}),
                 ...(hasMatchingDraft
@@ -388,7 +416,7 @@ export function applyApproveQuote(
             }
           : {}),
         // Never silently alter booked status, bookedContractTotal, or paid milestones
-        isPreferred: v.status === 'Booked' ? v.isPreferred : (v.isPreferred || firstDraftApproval) && !hasComp,
+        isPreferred: v.status === 'Booked' ? v.isPreferred : isQuoteCurrencyCompatible(cleanQuote.currency, ws.currency) && (v.isPreferred || firstDraftApproval) && !hasComp,
         status: v.status === 'Booked' ? 'Booked' : 'Quoted',
         quotes: [...preservedQuotes, cleanQuote],
         activeQuoteId: cleanQuote.id,
@@ -414,7 +442,7 @@ export function applyApproveQuote(
       ...basePayload,
       id: targetId,
       status: 'Quoted',
-      isPreferred: hasComp ? false : basePayload.isPreferred,
+      isPreferred: hasComp || !isQuoteCurrencyCompatible(cleanQuote.currency, ws.currency) ? false : basePayload.isPreferred,
       quotes: [cleanQuote],
       activeQuoteId: cleanQuote.id,
       draftQuote: undefined,
@@ -483,7 +511,7 @@ export function applyConfirmBooking(
     };
   }
 
-  const eligibility = getVendorBookingEligibility(vendor, ws.events);
+  const eligibility = getVendorBookingEligibility(vendor, ws.events, ws.currency);
   if (!eligibility.canBook) {
     return {
       booked: false,

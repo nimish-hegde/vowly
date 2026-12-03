@@ -9,6 +9,7 @@ import {
   applyApproveQuote,
   applyConfirmBooking,
   applySaveDraftQuote,
+  applySetPreferredVendor,
   applySetVendorArchived,
   applyToggleVendorAddOn,
   getActivePlanningTasks,
@@ -473,25 +474,18 @@ export function WorkspaceProvider({ children, pilot }: { children: React.ReactNo
   };
 
   const setPreferredVendor = (vendorId: string) => {
-    const target = activeWorkspace.vendors.find((v) => v.id === vendorId);
-    if (!target || target.archived) return;
+    const result = applySetPreferredVendor(activeWorkspace, vendorId);
+    if (result.blockingReason) {
+      pushToast(result.blockingReason, 'amber');
+      return;
+    }
+    const target = result.vendor;
+    if (!target) return;
     mutateActive(
-      (ws) => ws.vendors.some((vendor) => vendor.id === vendorId && !vendor.archived) ? ({
-        ...ws,
-        vendors: ws.vendors.map((v) => {
-          const sameCategory = v.category === target.category;
-          const overlapsEvent =
-            v.eventIds.some((eid) => target.eventIds.includes(eid)) ||
-            (v.eventIds.length === 0 && target.eventIds.length === 0);
-          if (v.id === vendorId) {
-            return { ...v, isPreferred: true };
-          }
-          if (sameCategory && overlapsEvent && v.status !== 'Booked') {
-            return { ...v, isPreferred: false };
-          }
-          return v;
-        }),
-      }) : ws,
+      (ws) => {
+        const checked = applySetPreferredVendor(ws, vendorId);
+        return checked.blockingReason ? ws : checked.workspace;
+      },
       {
         summary: `Selected ${target.name} as preferred estimate.`,
         category: 'quote',
@@ -605,7 +599,14 @@ export function WorkspaceProvider({ children, pilot }: { children: React.ReactNo
       return null;
     }
 
-    pushToast(`Approved quote for ${vendorName}`);
+    if (approvedQuote.currency !== 'UNKNOWN' && approvedQuote.currency !== activeWorkspace.currency) {
+      pushToast(
+        `Saved ${approvedQuote.currency} quote for ${vendorName}. ${approvedQuote.currency} quotes cannot be added to a ${activeWorkspace.currency} budget without currency conversion.`,
+        'amber'
+      );
+    } else {
+      pushToast(`Approved quote for ${vendorName}`);
+    }
     return targetId;
   };
 

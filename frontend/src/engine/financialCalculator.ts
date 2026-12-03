@@ -733,13 +733,31 @@ export interface BookingEligibilityResult {
   blockingReasons: string[];
 }
 
+export function isQuoteCurrencyCompatible(
+  quoteCurrency: Quote['currency'] | undefined,
+  workspaceCurrency: WeddingWorkspace['currency']
+): boolean {
+  return quoteCurrency === undefined || quoteCurrency === workspaceCurrency;
+}
+
+export function getCurrencyMismatchReason(
+  quoteCurrency: Quote['currency'] | undefined,
+  workspaceCurrency: WeddingWorkspace['currency'],
+  action: 'budget' | 'booking'
+): string | null {
+  if (!quoteCurrency || quoteCurrency === 'UNKNOWN' || quoteCurrency === workspaceCurrency) return null;
+  const target = action === 'budget' ? `added to your ${workspaceCurrency} projected budget` : `booked into a ${workspaceCurrency} workspace`;
+  return `This quote is in ${quoteCurrency}, which does not match this ${workspaceCurrency} workspace. Vowly does not convert currencies, so it cannot be ${target}.`;
+}
+
 /**
  * Centralized booking eligibility validation enforced across every booking UI
  * entry point and inside confirmBooking.
  */
 export function getVendorBookingEligibility(
   vendor: Vendor,
-  events: WeddingEvent[]
+  events: WeddingEvent[],
+  workspaceCurrency?: WeddingWorkspace['currency']
 ): BookingEligibilityResult {
   const blockingReasons: string[] = [];
   if (vendor.archived) blockingReasons.push('Restore this vendor before confirming a booking.');
@@ -777,6 +795,8 @@ export function getVendorBookingEligibility(
     if (calc.isCurrencyUnknown) {
       blockingReasons.push('Confirm quote currency (CAD or USD) before booking.');
     }
+    const currencyMismatch = workspaceCurrency && getCurrencyMismatchReason(activeQuote.currency, workspaceCurrency, 'booking');
+    if (currencyMismatch) blockingReasons.push(currencyMismatch);
     if (calc.taxNotStated) {
       blockingReasons.push(
         'Confirm tax handling before booking (tax is not stated on this quote).'
@@ -1154,7 +1174,7 @@ export function explainEventGuestCountImpact(
 
     for (const v of activeVendors) {
       const q = getVendorActiveQuote(v);
-      if (!q) continue;
+      if (!q || !isQuoteCurrencyCompatible(q.currency, workspace.currency)) continue;
       const affectsThisEvent = q.lineItems.some(
         (li) =>
           (li.pricingModel === 'per_person' || li.pricingModel === 'guest_ratio') &&
@@ -1335,9 +1355,18 @@ export function calculateWorkspaceFinancials(
   const budgetVendors = workspace.vendors.filter(
     (v) => v.status === 'Booked' || (!v.archived && v.isPreferred && v.status !== 'Declined')
   );
+  let excludedForeignVendorCount = 0;
+  const excludedForeignCurrencies = new Set<string>();
 
   for (const vendor of budgetVendors) {
     const activeQuote = getVendorActiveQuote(vendor);
+    if (activeQuote && !isQuoteCurrencyCompatible(activeQuote.currency, workspace.currency)) {
+      if (activeQuote.currency !== 'UNKNOWN') {
+        excludedForeignCurrencies.add(activeQuote.currency);
+      }
+      excludedForeignVendorCount += 1;
+      continue;
+    }
     const calc = activeQuote
       ? calculateQuoteFinancials(activeQuote, workspace.events, vendor.eventIds)
       : null;
@@ -1611,6 +1640,11 @@ export function calculateWorkspaceFinancials(
         vendorsWithUnconfirmed.length === 1 ? 'vendor has' : 'vendors have'
       } unconfirmed fees.`
     );
+  }
+
+  if (excludedForeignVendorCount > 0) {
+    const label = excludedForeignCurrencies.size > 0 ? Array.from(excludedForeignCurrencies).join('/') : 'foreign-currency';
+    insights.push(`${excludedForeignVendorCount} ${label} ${excludedForeignVendorCount === 1 ? 'vendor is' : 'vendors are'} excluded from ${workspace.currency} totals because Vowly does not convert currencies.`);
   }
 
   return {

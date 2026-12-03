@@ -310,3 +310,33 @@ test('pilot confirmBooking blocks per-guest quotes until event guest attendance 
   });
   assert.equal(bookedFlat.vendors[0]?.bookedContractTotal, 300);
 });
+
+test('pilot workspace actions block foreign-currency preference and booking while preserving matching currency flows', () => {
+  for (const [wsCurrency, quoteCurrency] of [['CAD', 'USD'], ['USD', 'CAD']] as const) {
+    const base = { ...workspace(), currency: wsCurrency };
+    const foreignQuote = {
+      ...approvedQuote(), id: `q-${quoteCurrency.toLowerCase()}`, currency: quoteCurrency,
+      taxHandling: 'included', lineItems: [{ id: 'li-1', label: 'Flat', pricingModel: 'flat', unitPrice: 100 }],
+    };
+    const saved = apply(base, 'approveQuote', null, { ...details, isPreferred: true }, foreignQuote, null, 'ven-fx');
+    assert.equal(saved.vendors[0]?.quotes[0]?.currency, quoteCurrency);
+    assert.equal(saved.vendors[0]?.isPreferred, false);
+    assert.throws(() => apply(saved, 'setPreferredVendor', 'ven-fx'), new RegExp(`${quoteCurrency}.*${wsCurrency}.*convert`, 'i'));
+    assert.throws(() => apply(saved, 'confirmBooking', {
+      vendorId: 'ven-fx', contractTotal: 100, milestones: [{ label: 'Full', amount: 100, dueDate: null }],
+    }), new RegExp(`${quoteCurrency}.*${wsCurrency}.*convert`, 'i'));
+  }
+
+  const usdWs = { ...workspace(), currency: 'USD' as const };
+  const usdQuote = {
+    ...approvedQuote(), id: 'q-usd-match', currency: 'USD', taxHandling: 'included',
+    lineItems: [{ id: 'li-1', label: 'Flat', pricingModel: 'flat', unitPrice: 100 }],
+  };
+  const savedUsd = apply(usdWs, 'approveQuote', null, { ...details, isPreferred: false }, usdQuote, null, 'ven-usd');
+  const preferredUsd = apply(savedUsd, 'setPreferredVendor', 'ven-usd');
+  assert.equal(preferredUsd.vendors[0]?.isPreferred, true);
+  const bookedUsd = apply(preferredUsd, 'confirmBooking', {
+    vendorId: 'ven-usd', contractTotal: 100, milestones: [{ label: 'Full', amount: 100, dueDate: null }],
+  });
+  assert.equal(bookedUsd.vendors[0]?.bookedContractTotal, 100);
+});
