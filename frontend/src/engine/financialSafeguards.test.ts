@@ -5,7 +5,6 @@ import {
   applyMultiMilestoneEdits,
   applyReviewedLinePricing,
   buildBookingMilestones,
-  buildInitialMultiMilestoneEdits,
   calculateQuoteFinancials,
   calculateVendorComparison,
   calculateWorkspaceFinancials,
@@ -3019,7 +3018,7 @@ test('payment schedule accuracy: preserves 1-, 2-, and 3-installment schedules (
     ],
   });
   const threeSchedule = deriveBookingScheduleDefaults(threeInstallmentQuote, ws.events, [ws.events[0].id], 1000);
-  assert.equal(threeSchedule.hasMultiMilestoneSchedule, true);
+  assert.equal(threeSchedule.usesExplicitSchedule, true);
   assert.equal(threeSchedule.milestones.length, 3);
   assert.deepEqual(
     threeSchedule.milestones.map((m) => ({ label: m.label, amount: m.amount, dueDate: m.dueDate })),
@@ -3058,8 +3057,10 @@ test('payment schedule accuracy: preserves 1-, 2-, and 3-installment schedules (
     paymentMilestones: [{ label: 'Full Payment', amount: 1000, dueDate: '2027-04-01' }],
   });
   const oneSchedule = deriveBookingScheduleDefaults(oneInstallmentQuote, ws.events, [ws.events[0].id], 1000);
-  assert.equal(oneSchedule.hasMultiMilestoneSchedule, false);
+  assert.equal(oneSchedule.usesExplicitSchedule, false);
   assert.equal(oneSchedule.milestones.length, 1);
+  assert.equal(oneSchedule.balanceDueDate, '2027-04-01');
+  assert.equal(oneSchedule.depositAmount, 0);
 
   const twoInstallmentQuote = makeCleanQuote({
     paymentMilestones: [
@@ -3068,7 +3069,7 @@ test('payment schedule accuracy: preserves 1-, 2-, and 3-installment schedules (
     ],
   });
   const twoSchedule = deriveBookingScheduleDefaults(twoInstallmentQuote, ws.events, [ws.events[0].id], 1000);
-  assert.equal(twoSchedule.hasMultiMilestoneSchedule, false);
+  assert.equal(twoSchedule.usesExplicitSchedule, false);
   assert.equal(twoSchedule.depositAmount, 250);
   assert.equal(twoSchedule.depositDate, '2027-01-10');
   assert.equal(twoSchedule.balanceDueDate, '2027-06-10');
@@ -3093,7 +3094,7 @@ test('payment schedule accuracy: preserves 1-, 2-, and 3-installment schedules (
     paymentMilestones: [{ label: 'Quote Deposit', amount: 100, dueDate: '2027-01-01' }],
   });
   const pkgSchedule = deriveBookingScheduleDefaults(pkgQuote, ws.events, [ws.events[0].id], 1200);
-  assert.equal(pkgSchedule.hasMultiMilestoneSchedule, true);
+  assert.equal(pkgSchedule.usesExplicitSchedule, true);
   assert.equal(pkgSchedule.milestones.length, 3);
   assert.equal(pkgSchedule.milestones[0].label, 'Retainer');
   assert.equal(pkgSchedule.milestones[1].amount, 500);
@@ -3183,13 +3184,9 @@ test('payment schedule accuracy: already-paid installments can be zeroed/omitted
   });
   const derived = deriveBookingScheduleDefaults(threeInstallmentQuote, ws.events, [ws.events[0].id], 1000);
 
-  // 1. $100 already paid on $100/$400/$500 auto-zeros the deposit and retains $400 + $500 unchanged
-  const initialPartialPaid = buildInitialMultiMilestoneEdits(derived.milestones, 100);
-  assert.deepEqual(
-    initialPartialPaid.map((e) => e.amount),
-    ['0', '400', '500']
-  );
-  const resolvedPartialPaid = applyMultiMilestoneEdits(derived.milestones, initialPartialPaid, 100);
+  // Start with the quoted amounts even if payment history exists. The user closes the paid row explicitly.
+  assert.deepEqual(applyMultiMilestoneEdits(derived.milestones, []).map((m) => m.amount), [100, 400, 500]);
+  const resolvedPartialPaid = applyMultiMilestoneEdits(derived.milestones, [{ amount: '0' }]);
   const partialPaidMilestones = buildBookingMilestones({
     contractTotal: 1000,
     existingPaidAmount: 100,
@@ -3212,14 +3209,10 @@ test('payment schedule accuracy: already-paid installments can be zeroed/omitted
     ]
   );
 
-  // Clearing an already-quoted milestone when prior payments exist also omits it as 0;
-  // leaving a null-amount milestone blank when nothing is paid stays null (blocked).
-  const clearedCovered = applyMultiMilestoneEdits(
-    derived.milestones,
-    initialPartialPaid.map((e, idx) => (idx === 0 ? { ...e, amount: '' } : e)),
-    100
-  );
-  assert.equal(clearedCovered[0].amount, 0);
+  // Blank and fractional-cent entries stay unresolved. An explicit zero omits the row.
+  for (const amount of ['', '0.001', '-1']) {
+    assert.equal(applyMultiMilestoneEdits(derived.milestones, [{ amount }])[0].amount, null);
+  }
 
   const missingQuote = makeCleanQuote({
     paymentMilestones: [
@@ -3229,8 +3222,7 @@ test('payment schedule accuracy: already-paid installments can be zeroed/omitted
     ],
   });
   const missingDerived = deriveBookingScheduleDefaults(missingQuote, ws.events, [ws.events[0].id], 1000);
-  const unresolvedEdits = buildInitialMultiMilestoneEdits(missingDerived.milestones, 0);
-  assert.equal(applyMultiMilestoneEdits(missingDerived.milestones, unresolvedEdits, 0)[0].amount, null);
+  assert.equal(applyMultiMilestoneEdits(missingDerived.milestones, [])[0].amount, null);
 
   // 2. Confirm booking with $100 pre-existing Paid payment preserves paid history + adds only the 2 remaining installments
   const baseVendor = ws.vendors.find((v) => v.status !== 'Booked' && getVendorBookingEligibility(v, ws.events, ws.currency).canBook)!;
@@ -3266,13 +3258,7 @@ test('payment schedule accuracy: already-paid installments can be zeroed/omitted
   assert.equal(partialVendorPayments.filter((p) => p.status === 'Paid').reduce((s, p) => s + p.amount, 0), 100);
   assert.equal(partialVendorPayments.filter((p) => p.status !== 'Paid').reduce((s, p) => s + p.amount, 0), 900);
 
-  // 3. Fully paid contract ($1,000 paid on $1,000 contract) zeros all milestones, creates 0 new payments, and books cleanly
-  const initialFullyPaid = buildInitialMultiMilestoneEdits(derived.milestones, 1000);
-  assert.deepEqual(
-    initialFullyPaid.map((e) => e.amount),
-    ['0', '0', '0']
-  );
-  const resolvedFullyPaid = applyMultiMilestoneEdits(derived.milestones, initialFullyPaid, 1000);
+  // Fully paid contracts need no new schedule, even if the original quote had missing amounts.
   const fullyPaidMilestones = buildBookingMilestones({
     contractTotal: 1000,
     existingPaidAmount: 1000,
@@ -3284,7 +3270,7 @@ test('payment schedule accuracy: already-paid installments can be zeroed/omitted
     balanceDueDate: '2027-05-15',
     balanceRelativeLabel: '',
     balancePayer: 'Unassigned',
-    explicitMilestones: resolvedFullyPaid,
+    explicitMilestones: missingDerived.milestones,
     defaultPayer: 'Meera & Kabir',
   });
   assert.deepEqual(fullyPaidMilestones, []);
@@ -3332,13 +3318,12 @@ test('payment schedule stabilization: eight installments are preserved, reconcil
     })),
   });
   const derived = deriveBookingScheduleDefaults(eight, ws.events, [ws.events[0].id], 1000);
-  assert.equal(derived.hasMultiMilestoneSchedule, true);
+  assert.equal(derived.usesExplicitSchedule, true);
   assert.equal(derived.milestones.length, 8);
 
   // Contract differs from extracted total (,000 -> ,130): edit last installment, count and deadlines preserved
-  const edits = buildInitialMultiMilestoneEdits(derived.milestones, 0);
-  edits[7] = { ...edits[7], amount: '255' };
-  const resolved = applyMultiMilestoneEdits(derived.milestones, edits, 0);
+  const resolved = applyMultiMilestoneEdits(derived.milestones, Array.from({ length: 8 }, (_, idx) =>
+    idx === 7 ? { amount: '255' } : {}));
   const built = buildBookingMilestones({
     contractTotal: 1130, depositAmount: 0, depositDate: '', depositPayer: 'A', coupleNames: 'A',
     balanceHasKnownDate: false, balanceDueDate: '', balanceRelativeLabel: '', balancePayer: 'Unassigned',
@@ -3349,18 +3334,33 @@ test('payment schedule stabilization: eight installments are preserved, reconcil
   assert.deepEqual(built.map((m) => m.dueDate), derived.milestones.map((m) => m.dueDate));
 
   // Wrong total leaves the schedule unbookable (explicit reconciliation required, nothing silently collapsed)
-  const mismatch = buildBookingMilestones({
+  assert.throws(() => buildBookingMilestones({
     contractTotal: 1130, depositAmount: 100, depositDate: '', depositPayer: 'A', coupleNames: 'A',
     balanceHasKnownDate: false, balanceDueDate: '', balanceRelativeLabel: '', balancePayer: 'Unassigned',
-    explicitMilestones: applyMultiMilestoneEdits(derived.milestones, buildInitialMultiMilestoneEdits(derived.milestones, 0), 0),
+    explicitMilestones: derived.milestones,
     defaultPayer: 'A',
-  });
-  assert.notEqual(mismatch.length, 8);
+  }), /outstanding balance/);
 
   // Corrected deadline override is carried through
-  const dateEdits = buildInitialMultiMilestoneEdits(derived.milestones, 0);
-  dateEdits[0] = { ...dateEdits[0], hasKnownDate: false, relativeLabel: 'Upon signing' };
-  const overridden = applyMultiMilestoneEdits(derived.milestones, dateEdits, 0);
+  const overridden = applyMultiMilestoneEdits(derived.milestones, [{
+    deadline: { hasKnownDate: false, dueDate: '', relativeLabel: 'Upon signing' },
+  }]);
   assert.equal(overridden[0].hasKnownDate, false);
   assert.equal(overridden[0].relativeLabel, 'Upon signing');
+});
+
+test('short quoted schedules retain one generic deadline and two unnamed installment amounts', () => {
+  const ws = createDemoWorkspace();
+  const first = { label: 'Installment 1', amount: 400, dueDate: '2027-02-01' };
+  const second = { label: 'Installment 2', amount: 600, dueDate: '2027-04-01' };
+  const derive = (paymentMilestones: Quote['paymentMilestones']) => deriveBookingScheduleDefaults(
+    makeCleanQuote({ paymentMilestones }), ws.events, [ws.events[0].id], 1000);
+  assert.equal(derive([first]).balanceDueDate, first.dueDate);
+  assert.equal(derive([{ ...first, dueDate: '2027-02-30' }]).balanceHasKnownDate, false);
+  assert.equal(derive([first, second]).usesExplicitSchedule, true);
+  assert.deepEqual(derive([first, second]).milestones.map(({ amount, dueDate }) => ({ amount, dueDate })),
+    [first, second].map(({ amount, dueDate }) => ({ amount, dueDate })));
+  const reversed = derive([second, { ...first, label: 'Deposit' }]);
+  assert.equal(reversed.depositDate, first.dueDate);
+  assert.equal(reversed.balanceDueDate, second.dueDate);
 });

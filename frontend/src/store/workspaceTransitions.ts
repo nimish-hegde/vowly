@@ -581,7 +581,7 @@ export function applyConfirmBooking(
     };
   }
 
-  const createdMilestones: PaymentMilestone[] = input.milestones.map((m, idx) => ({
+  const createdMilestones: PaymentMilestone[] = input.milestones.filter((m) => m.amount > 0).map((m, idx) => ({
     ...m,
     id: `pay-${input.vendorId}-${ts}-${idx}`,
     vendorId: input.vendorId,

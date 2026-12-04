@@ -933,7 +933,7 @@ export function normalizeIsoDate(raw: string | undefined | null): string | null 
     const m = Number(isoMatch[2]);
     const d = Number(isoMatch[3]);
     if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-      return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      return formatPaymentDate(y, m, d);
     }
   }
 
@@ -943,7 +943,7 @@ export function normalizeIsoDate(raw: string | undefined | null): string | null 
     const m = Number(slashMatch[2]);
     const d = Number(slashMatch[3]);
     if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-      return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      return formatPaymentDate(y, m, d);
     }
   }
 
@@ -954,7 +954,7 @@ export function normalizeIsoDate(raw: string | undefined | null): string | null 
     const d = Number(mdyMatch[2]);
     const y = Number(mdyMatch[3]);
     if (m && d >= 1 && d <= 31) {
-      return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      return formatPaymentDate(y, m, d);
     }
   }
 
@@ -965,11 +965,17 @@ export function normalizeIsoDate(raw: string | undefined | null): string | null 
     const m = MONTH_MAP[dmyMatch[2].toLowerCase()];
     const y = Number(dmyMatch[3]);
     if (m && d >= 1 && d <= 31) {
-      return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      return formatPaymentDate(y, m, d);
     }
   }
 
   return null;
+}
+
+function formatPaymentDate(year: number, month: number, day: number): string | null {
+  const iso = [String(year).padStart(4, '0'), String(month).padStart(2, '0'), String(day).padStart(2, '0')].join('-');
+  const date = new Date(iso);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === iso ? iso : null;
 }
 
 export type PaymentDueStatus = 'paid' | 'overdue' | 'due_today' | 'upcoming' | 'undated';
@@ -1008,8 +1014,10 @@ export interface BookingScheduleDefaults {
   balanceHasKnownDate: boolean;
   balanceDueDate: string;
   balanceRelativeLabel: string;
+  depositUsesRelativeDeadline: boolean;
+  balanceUsesRelativeDeadline: boolean;
   milestones: DerivedScheduleMilestone[];
-  hasMultiMilestoneSchedule: boolean;
+  usesExplicitSchedule: boolean;
   requiresEventAnchorSelection: boolean;
   candidateAnchorEvents: Array<{ id: string; name: string; date: string }>;
   selectedAnchorEventId?: string;
@@ -1137,9 +1145,9 @@ export function deriveBookingScheduleDefaults(
 
   const milestones: DerivedScheduleMilestone[] = rawMilestones.map((m) => {
     let amount: number | null = null;
-    if (m.amount !== undefined && m.amount > 0) {
+    if (m.amount !== undefined && Number.isFinite(m.amount) && m.amount >= 0) {
       amount = Math.round(m.amount * 100) / 100;
-    } else if (m.percent !== undefined && m.percent > 0 && contractTotal > 0) {
+    } else if (m.percent !== undefined && m.percent >= 0 && contractTotal > 0) {
       amount = Math.round(contractTotal * (m.percent / 100) * 100) / 100;
     }
     const deadline = resolveMilestoneDeadline(m, anchorEvent, hasAmbiguousAnchorPool, 'Date TBD');
@@ -1153,11 +1161,7 @@ export function deriveBookingScheduleDefaults(
   const depositMilestone = rawMilestones.find((m) =>
     /\b(deposit|retainer|booking|signing|initial)\b/i.test(m.label)
   );
-  const balanceMilestone = rawMilestones.find(
-    (m) =>
-      m !== depositMilestone &&
-      /\b(balance|remaining|final|rest|due)\b/i.test(m.label)
-  ) ?? (rawMilestones.length >= 2 ? rawMilestones[rawMilestones.length - 1] : undefined);
+  const balanceMilestone = rawMilestones.find((m) => m !== depositMilestone);
 
   // Deposit amount: selected package milestone/deposit -> quote milestone/deposit -> 0
   let depositAmount = 0;
@@ -1202,7 +1206,9 @@ export function deriveBookingScheduleDefaults(
     balanceDueDate: balanceDeadline.dueDate,
     balanceRelativeLabel: balanceDeadline.relativeLabel,
     milestones,
-    hasMultiMilestoneSchedule: rawMilestones.length > 2,
+    usesExplicitSchedule: rawMilestones.length > 2 || (rawMilestones.length === 2 && !depositMilestone),
+    depositUsesRelativeDeadline: depositDeadline.usesRelativeDeadline,
+    balanceUsesRelativeDeadline: balanceDeadline.usesRelativeDeadline,
     requiresEventAnchorSelection:
       hasAmbiguousAnchorPool && milestones.some((m) => m.usesRelativeDeadline),
     candidateAnchorEvents,
@@ -1229,70 +1235,32 @@ export interface BuildBookingMilestonesInput {
 }
 
 export interface MultiMilestoneEditState {
-  amount: string;
-  hasKnownDate: boolean;
-  dueDate: string;
-  relativeLabel: string;
+  amount?: string;
+  deadline?: Pick<DerivedScheduleMilestone, 'hasKnownDate' | 'dueDate' | 'relativeLabel'>;
 }
 
-/**
- * Initializes editable multi-milestone booking fields while automatically deducting
- * any already-paid vendor amount from the earliest milestones so remaining unpaid
- * installments stay intact without forcing manual rework.
- */
-export function buildInitialMultiMilestoneEdits(
-  milestones: DerivedScheduleMilestone[],
-  existingPaidAmount: number
-): MultiMilestoneEditState[] {
-  let remainingPaidCents = Math.max(0, Math.round(existingPaidAmount * 100));
-  return milestones.map((m) => {
-    let initialAmount = '';
-    if (m.amount !== null && m.amount > 0) {
-      const milestoneCents = Math.round(m.amount * 100);
-      const coveredCents = Math.min(milestoneCents, remainingPaidCents);
-      remainingPaidCents -= coveredCents;
-      initialAmount = String((milestoneCents - coveredCents) / 100);
-    }
-    return {
-      amount: initialAmount,
-      hasKnownDate: m.hasKnownDate,
-      dueDate: m.dueDate,
-      relativeLabel: m.relativeLabel,
-    };
-  });
-}
-
-/**
- * Applies user edits to derived multi-milestone defaults. Zeroed (or cleared when prior
- * payments exist) milestones remain valid at 0 so they are excluded from new payments.
- */
 export function applyMultiMilestoneEdits(
   milestones: DerivedScheduleMilestone[],
-  edits: MultiMilestoneEditState[],
-  existingPaidAmount: number
+  edits: MultiMilestoneEditState[]
 ): DerivedScheduleMilestone[] {
-  return milestones.map((m, idx) => {
-    const edit = edits[idx];
-    if (!edit) return m;
-    const trimmed = edit.amount.trim();
-    let amount: number | null;
-    if (trimmed === '') {
-      amount = existingPaidAmount > 0 && m.amount !== null ? 0 : null;
-    } else {
-      const parsed = Number(trimmed);
-      amount =
-        Number.isFinite(parsed) && parsed >= 0
-          ? Math.round(parsed * 100) / 100
-          : null;
-    }
+  return milestones.map((milestone, index) => {
+    const edit = edits[index];
+    const rawAmount = edit?.amount?.trim();
+    const parsed = rawAmount ? Number(rawAmount) : NaN;
+    const validAmount = Number.isFinite(parsed) && parsed >= 0 &&
+      Math.abs(parsed * 100 - Math.round(parsed * 100)) < 0.0001;
     return {
-      ...m,
-      amount,
-      hasKnownDate: edit.hasKnownDate,
-      dueDate: edit.hasKnownDate ? edit.dueDate : '',
-      relativeLabel: edit.hasKnownDate ? '' : edit.relativeLabel,
+      ...milestone,
+      ...edit?.deadline,
+      amount: rawAmount === undefined ? milestone.amount : validAmount ? parsed : null,
     };
   });
+}
+
+export function explicitInstallmentsReconcile(milestones: DerivedScheduleMilestone[], outstandingCents: number): boolean {
+  return milestones.every((milestone) => milestone.amount !== null &&
+    Number.isFinite(milestone.amount) && milestone.amount >= 0) &&
+    milestones.reduce((sum, milestone) => sum + Math.round((milestone.amount ?? 0) * 100), 0) === outstandingCents;
 }
 
 export function buildBookingMilestones(
@@ -1301,31 +1269,32 @@ export function buildBookingMilestones(
   Omit<PaymentMilestone, 'id' | 'vendorId' | 'vendorName' | 'eventId' | 'eventLabel'>
 > {
   const alreadyPaid = Math.max(0, input.existingPaidAmount ?? 0);
-  const schedulableTotal = Math.max(0, Math.round((input.contractTotal - alreadyPaid) * 100) / 100);
+  const outstandingCents = Math.round(input.contractTotal * 100) - Math.round(alreadyPaid * 100);
+  if (outstandingCents < 0) {
+    throw new RangeError('The contract total cannot be less than payments already recorded.');
+  }
+  if (outstandingCents === 0) return [];
 
-  if (input.explicitMilestones && input.explicitMilestones.length > 0) {
-    const validAmounts = input.explicitMilestones.every(
-      (m) => m.amount !== null && Number.isFinite(m.amount) && m.amount >= 0
-    );
-    const explicitCents = input.explicitMilestones.reduce(
-      (sum, m) => sum + Math.round((m.amount ?? 0) * 100),
-      0
-    );
-    if (validAmounts && explicitCents === Math.round(schedulableTotal * 100)) {
-      return input.explicitMilestones
-        .filter((m) => (m.amount ?? 0) > 0)
-        .map((m) => ({
-          label: m.label,
-          amount: m.amount as number,
-          dueDate: m.hasKnownDate ? m.dueDate || null : null,
-          relativeDueLabel: m.hasKnownDate ? undefined : m.relativeLabel || 'Date TBD',
-          status: m.hasKnownDate && m.dueDate ? 'Upcoming' : 'Date TBD',
-          payer: input.defaultPayer || 'Unassigned',
-          reminderEnabled: m.hasKnownDate && Boolean(m.dueDate),
-        }));
+  if (input.explicitMilestones) {
+    if (!explicitInstallmentsReconcile(input.explicitMilestones, outstandingCents)) {
+      throw new RangeError('Installments must reconcile to the outstanding balance.');
     }
+    return input.explicitMilestones.flatMap((milestone) => {
+      if (!milestone.amount) return [];
+      const dueDate = milestone.hasKnownDate ? milestone.dueDate || null : null;
+      return [{
+        label: milestone.label,
+        amount: milestone.amount,
+        dueDate,
+        relativeDueLabel: dueDate ? undefined : milestone.relativeLabel || 'Date TBD',
+        status: dueDate ? 'Upcoming' : 'Date TBD',
+        payer: input.defaultPayer || 'Unassigned',
+        reminderEnabled: Boolean(dueDate),
+      }];
+    });
   }
 
+  const schedulableTotal = outstandingCents / 100;
   const depositNum = Math.min(schedulableTotal, Math.max(0, input.depositAmount));
   const remainingNum = Math.max(0, Math.round((schedulableTotal - depositNum) * 100) / 100);
   const depositPaid = input.depositAlreadyPaid ?? DEFAULT_DEPOSIT_ALREADY_PAID;

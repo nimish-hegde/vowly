@@ -3,10 +3,10 @@ import { AlertTriangle, Check, X } from 'lucide-react';
 import {
   applyMultiMilestoneEdits,
   buildBookingMilestones,
-  buildInitialMultiMilestoneEdits,
   calculateQuoteFinancials,
   DEFAULT_DEPOSIT_ALREADY_PAID,
   deriveBookingScheduleDefaults,
+  explicitInstallmentsReconcile,
   formatCurrency,
   getVendorActiveQuote,
   getVendorBookingEligibility,
@@ -53,13 +53,15 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
   );
   const [depositPayer, setDepositPayer] = useState<string>('Unassigned');
   const [balancePayer, setBalancePayer] = useState<string>('Unassigned');
+  const [depositDeadlineEdited, setDepositDeadlineEdited] = useState(false);
+  const [balanceDeadlineEdited, setBalanceDeadlineEdited] = useState(false);
   const [selectedAnchorEventId, setSelectedAnchorEventId] = useState<string>('');
   const [multiMilestoneEdits, setMultiMilestoneEdits] = useState<MultiMilestoneEditState[]>([]);
 
-  const existingPaidAmount = vendor
+  const existingPaidCents = vendor
     ? activeWorkspace.payments
         .filter((p) => p.vendorId === vendor.id && p.status === 'Paid')
-        .reduce((sum, p) => sum + p.amount, 0)
+        .reduce((sum, p) => sum + Math.round(p.amount * 100), 0)
     : 0;
 
   useEffect(() => {
@@ -85,9 +87,9 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
     setDepositPayer(activeWorkspace.coupleNames || 'Unassigned');
     setBalancePayer('Unassigned');
     setSelectedAnchorEventId('');
-    setMultiMilestoneEdits(
-      buildInitialMultiMilestoneEdits(schedule.milestones, existingPaidAmount)
-    );
+    setDepositDeadlineEdited(false);
+    setBalanceDeadlineEdited(false);
+    setMultiMilestoneEdits([]);
   }, [vendor?.id]);
 
   if (!vendor) return null;
@@ -102,66 +104,50 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
     totalNum > 0 ? totalNum : defaultTotal,
     selectedAnchorEventId || undefined
   );
-  const effectiveMultiMilestones = applyMultiMilestoneEdits(
-    derivedSchedule.milestones,
-    multiMilestoneEdits,
-    existingPaidAmount
-  );
-  const schedulableTotal = Math.max(0, Math.round((totalNum - existingPaidAmount) * 100) / 100);
+  const effectiveMultiMilestones = applyMultiMilestoneEdits(derivedSchedule.milestones, multiMilestoneEdits);
+  const outstandingCents = Math.round(totalNum * 100) - existingPaidCents;
+  const fullyPaid = totalNum > 0 && outstandingCents === 0;
+  const schedulableTotal = Math.max(0, outstandingCents) / 100;
   const depositNum = Math.min(schedulableTotal, Math.max(0, parseFloat(depositAmount) || 0));
   const remainingNum = Math.max(0, Math.round((schedulableTotal - depositNum) * 100) / 100);
+  const usesExplicitSchedule = derivedSchedule.usesExplicitSchedule ||
+    (existingPaidCents > 0 && derivedSchedule.milestones.length === 2);
+  const needsAnchor = usesExplicitSchedule
+    ? effectiveMultiMilestones.some((m, i) =>
+        m.amount !== 0 && m.usesRelativeDeadline && !multiMilestoneEdits[i]?.deadline)
+    : (depositNum > 0 && !depositAlreadyPaid && derivedSchedule.depositUsesRelativeDeadline && !depositDeadlineEdited) ||
+      (remainingNum > 0 && derivedSchedule.balanceUsesRelativeDeadline && !balanceDeadlineEdited);
 
   const scheduleBlockingReasons: string[] = [];
-  if (derivedSchedule.requiresEventAnchorSelection) {
-    scheduleBlockingReasons.push(
-      'Select which linked event date anchors the relative payment deadline before confirming.'
-    );
+  if (totalNum > 0 && outstandingCents < 0) {
+    scheduleBlockingReasons.push('The contract total cannot be less than payments already recorded.');
   }
-  if (derivedSchedule.hasMultiMilestoneSchedule) {
-    const allExplicitAmounts = effectiveMultiMilestones.every(
-      (m) => m.amount !== null && Number.isFinite(m.amount) && m.amount >= 0
+  if (outstandingCents > 0 && derivedSchedule.requiresEventAnchorSelection && needsAnchor) {
+    scheduleBlockingReasons.push('Select the linked event for the relative deadline, or edit that deadline directly.');
+  }
+  const allocatedCents = effectiveMultiMilestones.reduce((sum, m) => sum + Math.round((m.amount ?? 0) * 100), 0);
+  if (usesExplicitSchedule && outstandingCents > 0 && !explicitInstallmentsReconcile(effectiveMultiMilestones, outstandingCents)) {
+    scheduleBlockingReasons.push(
+      effectiveMultiMilestones.some((m) => m.amount === null)
+        ? 'Enter an amount for each installment. Enter 0 for an installment you want to omit.'
+        : 'Adjust the allocated installments to match the outstanding balance.'
     );
-    const milestonesCents = effectiveMultiMilestones.reduce(
-      (sum, m) => sum + Math.round((m.amount ?? 0) * 100),
-      0
-    );
-    const schedulableCents = Math.round(schedulableTotal * 100);
-    if (!allExplicitAmounts) {
-      scheduleBlockingReasons.push(
-        `Enter a valid non-negative amount (0 or greater) for all ${effectiveMultiMilestones.length} payment milestones to reconcile the schedule.`
-      );
-    } else if (milestonesCents !== schedulableCents) {
-      scheduleBlockingReasons.push(
-        `The ${effectiveMultiMilestones.length} milestone amounts total ${formatCurrency(milestonesCents / 100, activeWorkspace.currency, { decimals: 2 })}, which must equal the remaining schedulable total (${formatCurrency(schedulableCents / 100, activeWorkspace.currency, { decimals: 2 })}). Adjust the installment amounts below (set already-paid milestones to 0) to reconcile.`
-      );
-    }
   }
   const canConfirmBooking = canBook && totalNum > 0 && scheduleBlockingReasons.length === 0;
 
   const handleAnchorEventChange = (nextEventId: string) => {
     setSelectedAnchorEventId(nextEventId);
-    const nextSchedule = deriveBookingScheduleDefaults(
-      activeQuote,
-      activeWorkspace.events,
-      vendor.eventIds,
-      totalNum > 0 ? totalNum : defaultTotal,
-      nextEventId || undefined
-    );
-    setDepositHasKnownDate(nextSchedule.depositHasKnownDate);
-    setDepositDate(nextSchedule.depositDate);
-    setDepositRelativeLabel(nextSchedule.depositRelativeLabel);
-    setBalanceHasKnownDate(nextSchedule.balanceHasKnownDate);
-    setBalanceDueDate(nextSchedule.balanceDueDate);
-    setBalanceRelativeLabel(nextSchedule.balanceRelativeLabel);
-    const defaults = buildInitialMultiMilestoneEdits(nextSchedule.milestones, existingPaidAmount);
-    setMultiMilestoneEdits((prev) =>
-      nextSchedule.milestones.map((m, idx) => ({
-        amount: prev[idx]?.amount ?? defaults[idx]?.amount ?? '',
-        hasKnownDate: m.usesRelativeDeadline ? m.hasKnownDate : (prev[idx]?.hasKnownDate ?? m.hasKnownDate),
-        dueDate: m.usesRelativeDeadline ? m.dueDate : (prev[idx]?.dueDate ?? m.dueDate),
-        relativeLabel: m.usesRelativeDeadline ? m.relativeLabel : (prev[idx]?.relativeLabel ?? m.relativeLabel),
-      }))
-    );
+    const schedule = deriveBookingScheduleDefaults(activeQuote, activeWorkspace.events, vendor.eventIds, totalNum, nextEventId);
+    if (!depositDeadlineEdited && schedule.depositUsesRelativeDeadline) {
+      setDepositHasKnownDate(schedule.depositHasKnownDate);
+      setDepositDate(schedule.depositDate);
+      setDepositRelativeLabel(schedule.depositRelativeLabel);
+    }
+    if (!balanceDeadlineEdited && schedule.balanceUsesRelativeDeadline) {
+      setBalanceHasKnownDate(schedule.balanceHasKnownDate);
+      setBalanceDueDate(schedule.balanceDueDate);
+      setBalanceRelativeLabel(schedule.balanceRelativeLabel);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -170,7 +156,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
 
     const milestones = buildBookingMilestones({
       contractTotal: totalNum,
-      existingPaidAmount,
+      existingPaidAmount: existingPaidCents / 100,
       depositAmount: depositNum,
       depositAlreadyPaid,
       depositHasKnownDate: depositAlreadyPaid ? true : depositHasKnownDate,
@@ -182,7 +168,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
       balanceDueDate,
       balanceRelativeLabel,
       balancePayer,
-      explicitMilestones: derivedSchedule.hasMultiMilestoneSchedule
+      explicitMilestones: usesExplicitSchedule
         ? effectiveMultiMilestones
         : undefined,
       defaultPayer: depositPayer,
@@ -215,9 +201,9 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
       aria-label="Confirm vendor booking"
     >
       <div className="bg-white border border-[#E5DED2] rounded-2xl w-full max-w-lg overflow-hidden shadow-xl flex flex-col max-h-[calc(100dvh-2rem)]">
-        <div className="px-6 py-4 bg-[#F3F8F5] border-b border-[#C6DEC9] flex items-center justify-between shrink-0">
-          <div>
-            <div className="flex items-center gap-2">
+        <div className="px-4 sm:px-6 py-4 bg-[#F3F8F5] border-b border-[#C6DEC9] flex items-center justify-between shrink-0">
+          <div className="min-w-0 break-words">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-base font-semibold text-[#1F3A2B]">
                 Confirm Booking — {vendor.name}
               </h2>
@@ -230,7 +216,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#2D4F3C] hover:bg-white/60 cursor-pointer"
+            className="shrink-0 p-1.5 rounded-lg text-[#2D4F3C] hover:bg-white/60 cursor-pointer"
             aria-label="Close booking confirmation"
           >
             <X className="w-4 h-4" />
@@ -257,7 +243,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
             </div>
           ) : null}
 
-          {derivedSchedule.candidateAnchorEvents.length > 1 &&
+          {outstandingCents > 0 && derivedSchedule.candidateAnchorEvents.length > 1 &&
             derivedSchedule.milestones.some((m) => m.usesRelativeDeadline) && (
               <div className="rounded-xl bg-[#FAF8F4] border border-[#E5DED2] p-3.5 space-y-2">
                 <label className="block text-xs font-medium text-[#22201D]">
@@ -279,7 +265,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
               </div>
             )}
 
-          <div className={`grid grid-cols-1 ${derivedSchedule.hasMultiMilestoneSchedule ? '' : 'sm:grid-cols-2'} gap-4`}>
+          <div className={`grid grid-cols-1 ${usesExplicitSchedule ? '' : 'sm:grid-cols-2'} gap-4`}>
             <div>
               <label className="block text-xs font-medium text-[#22201D] mb-1">
                 Agreed contract total ({activeWorkspace.currency}, incl. tax)
@@ -287,6 +273,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
               <input
                 type="number"
                 step="0.01"
+                aria-label="Agreed contract total"
                 required
                 value={contractTotal}
                 onChange={(e) => setContractTotal(e.target.value)}
@@ -294,7 +281,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
               />
             </div>
 
-            {!derivedSchedule.hasMultiMilestoneSchedule && (
+            {!usesExplicitSchedule && !fullyPaid && (
               <div>
                 <label className="block text-xs font-medium text-[#22201D] mb-1">
                   Deposit required ({activeWorkspace.currency})
@@ -302,6 +289,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
                 <input
                   type="number"
                   step="0.01"
+                  aria-label="Deposit required"
                   value={depositAmount}
                   onChange={(e) => setDepositAmount(e.target.value)}
                   className="w-full rounded-xl border border-[#E5DED2] px-3 py-2 font-num text-sm font-semibold text-[#22201D] focus:outline-none focus:border-[#486755]"
@@ -310,9 +298,16 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
             )}
           </div>
 
-          {derivedSchedule.hasMultiMilestoneSchedule ? (
+          {existingPaidCents > 0 && (
+            <p className="text-xs text-[#6B655C]">
+              Already paid: {formatCurrency(existingPaidCents / 100, activeWorkspace.currency, { decimals: 2 })}.{' '}
+              {fullyPaid ? 'No new installments are needed.' : 'Enter only the amounts still due. Enter 0 for a covered installment.'}
+            </p>
+          )}
+
+          {fullyPaid ? null : usesExplicitSchedule ? (
             <div className="rounded-xl bg-[#FAF8F4] border border-[#E5DED2] p-3.5 space-y-3">
-              <div className="flex items-center justify-between text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
                 <span className="font-medium text-[#22201D]">
                   Quoted payment schedule ({derivedSchedule.milestones.length} milestones)
                 </span>
@@ -320,18 +315,20 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
               </div>
               <div className="space-y-2">
                 {effectiveMultiMilestones.map((m, idx) => {
-                  const edit = multiMilestoneEdits[idx] ?? {
-                    amount: m.amount !== null && m.amount > 0 ? String(m.amount) : '',
-                    hasKnownDate: m.hasKnownDate,
-                    dueDate: m.dueDate,
-                    relativeLabel: m.relativeLabel,
+                  const edit = multiMilestoneEdits[idx];
+                  const amount = edit?.amount ?? (m.amount === null ? '' : String(m.amount));
+                  const deadline = edit?.deadline ?? {
+                    hasKnownDate: m.hasKnownDate, dueDate: m.dueDate, relativeLabel: m.relativeLabel,
                   };
-                  const updateEdit = (patch: Partial<typeof edit>) => {
+                  const updateEdit = (patch: MultiMilestoneEditState) => {
                     setMultiMilestoneEdits((prev) => {
                       const next = [...prev];
-                      next[idx] = { ...edit, ...patch };
+                      next[idx] = { ...prev[idx], ...patch };
                       return next;
                     });
+                  };
+                  const updateDeadline = (patch: Partial<typeof deadline>) => {
+                    updateEdit({ deadline: { ...deadline, ...patch } });
                   };
                   return (
                     <div
@@ -343,7 +340,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
                           {m.label}
                           {m.amount === 0 && (
                             <span className="ml-1.5 text-[10px] font-normal text-[#6B655C]">
-                              (covered — omitted)
+                              (omitted)
                             </span>
                           )}
                         </div>
@@ -354,7 +351,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
                             step="0.01"
                             min="0"
                             aria-label={`${m.label} amount`}
-                            value={edit.amount}
+                            value={amount}
                             onChange={(e) => updateEdit({ amount: e.target.value })}
                             placeholder="0.00"
                             className="w-24 rounded-lg border border-[#E5DED2] bg-white px-2.5 py-1 text-right font-num text-xs font-semibold text-[#22201D] focus:outline-none focus:border-[#486755]"
@@ -362,30 +359,31 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
-                        {edit.hasKnownDate ? (
+                        {deadline.hasKnownDate ? (
                           <input
                             type="date"
                             aria-label={`${m.label} due date`}
-                            value={edit.dueDate}
-                            onChange={(e) => updateEdit({ dueDate: e.target.value })}
-                            className="flex-1 rounded-lg border border-[#E5DED2] bg-white px-2.5 py-1 text-xs text-[#22201D]"
+                            required={m.amount !== 0}
+                            value={deadline.dueDate}
+                            onChange={(e) => updateDeadline({ dueDate: e.target.value })}
+                            className="min-w-0 flex-1 rounded-lg border border-[#E5DED2] bg-white px-2.5 py-1 text-xs text-[#22201D]"
                           />
                         ) : (
                           <input
                             type="text"
                             aria-label={`${m.label} relative deadline`}
-                            value={edit.relativeLabel}
-                            onChange={(e) => updateEdit({ relativeLabel: e.target.value })}
+                            value={deadline.relativeLabel}
+                            onChange={(e) => updateDeadline({ relativeLabel: e.target.value })}
                             placeholder="e.g. Date TBD"
-                            className="flex-1 rounded-lg border border-[#E5DED2] bg-white px-2.5 py-1 text-xs text-[#22201D]"
+                            className="min-w-0 flex-1 rounded-lg border border-[#E5DED2] bg-white px-2.5 py-1 text-xs text-[#22201D]"
                           />
                         )}
                         <button
                           type="button"
-                          onClick={() => updateEdit({ hasKnownDate: !edit.hasKnownDate })}
+                          onClick={() => updateDeadline({ hasKnownDate: !deadline.hasKnownDate })}
                           className="text-[10px] font-medium text-[#486755] hover:underline cursor-pointer shrink-0"
                         >
-                          {edit.hasKnownDate ? 'Use relative / TBD' : 'Set exact date'}
+                          {deadline.hasKnownDate ? 'Use relative / TBD' : 'Set exact date'}
                         </button>
                       </div>
                     </div>
@@ -393,7 +391,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
                 })}
               </div>
               <div
-                className={`flex items-center justify-between text-[11px] ${
+                className={`flex flex-wrap items-center justify-between gap-1 text-[11px] ${
                   scheduleBlockingReasons.length === 0 ? 'text-[#2D4F3C]' : 'text-[#92400E]'
                 }`}
               >
@@ -404,7 +402,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
                 <span>
                   Allocated:{' '}
                   {formatCurrency(
-                    effectiveMultiMilestones.reduce((s, m) => s + (m.amount ?? 0), 0),
+                    allocatedCents / 100,
                     activeWorkspace.currency,
                     { decimals: 2 }
                   )}
@@ -446,7 +444,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
                   {!depositAlreadyPaid && (
                     <button
                       type="button"
-                      onClick={() => setDepositHasKnownDate((v) => !v)}
+                      onClick={() => { setDepositDeadlineEdited(true); setDepositHasKnownDate((v) => !v); }}
                       className="text-[10px] font-medium text-[#486755] hover:underline cursor-pointer"
                     >
                       {depositHasKnownDate ? 'Use relative / TBD' : 'Set exact date'}
@@ -456,15 +454,17 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
                 {depositAlreadyPaid || depositHasKnownDate ? (
                   <input
                     type="date"
+                    aria-label={depositAlreadyPaid ? "Date deposit paid" : "Deposit due date"}
+                    required={depositNum > 0 && !depositAlreadyPaid}
                     value={depositDate}
-                    onChange={(e) => setDepositDate(e.target.value)}
+                    onChange={(e) => { setDepositDeadlineEdited(true); setDepositDate(e.target.value); }}
                     className="w-full rounded-lg border border-[#E5DED2] bg-white px-3 py-1.5 text-xs text-[#22201D]"
                   />
                 ) : (
                   <input
                     type="text"
                     value={depositRelativeLabel}
-                    onChange={(e) => setDepositRelativeLabel(e.target.value)}
+                    onChange={(e) => { setDepositDeadlineEdited(true); setDepositRelativeLabel(e.target.value); }}
                     placeholder="e.g. Due upon signing"
                     className="w-full rounded-lg border border-[#E5DED2] bg-white px-3 py-1.5 text-xs text-[#22201D]"
                   />
@@ -507,7 +507,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
                   <input
                     type="radio"
                     checked={balanceHasKnownDate}
-                    onChange={() => setBalanceHasKnownDate(true)}
+                    onChange={() => { setBalanceDeadlineEdited(true); setBalanceHasKnownDate(true); }}
                     className="accent-[#486755]"
                   />
                   Concrete due date
@@ -516,7 +516,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
                   <input
                     type="radio"
                     checked={!balanceHasKnownDate}
-                    onChange={() => setBalanceHasKnownDate(false)}
+                    onChange={() => { setBalanceDeadlineEdited(true); setBalanceHasKnownDate(false); }}
                     className="accent-[#486755]"
                   />
                   Relative to unknown date
@@ -528,15 +528,17 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
                   {balanceHasKnownDate ? (
                     <input
                       type="date"
+                      aria-label="Balance due date"
+                      required
                       value={balanceDueDate}
-                      onChange={(e) => setBalanceDueDate(e.target.value)}
+                      onChange={(e) => { setBalanceDeadlineEdited(true); setBalanceDueDate(e.target.value); }}
                       className="w-full rounded-lg border border-[#E5DED2] bg-white px-3 py-1.5 text-xs text-[#22201D]"
                     />
                   ) : (
                     <input
                       type="text"
                       value={balanceRelativeLabel}
-                      onChange={(e) => setBalanceRelativeLabel(e.target.value)}
+                      onChange={(e) => { setBalanceDeadlineEdited(true); setBalanceRelativeLabel(e.target.value); }}
                       placeholder="e.g., 30 days prior to event (date TBD)"
                       className="w-full rounded-lg border border-[#E5DED2] bg-white px-3 py-1.5 text-xs text-[#22201D]"
                     />
@@ -563,7 +565,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
           )}
           </div>
 
-          <div className="flex items-center justify-end gap-2.5 px-6 py-3 border-t border-[#E5DED2] bg-white shrink-0">
+          <div className="flex flex-wrap items-center justify-end gap-2.5 px-4 sm:px-6 py-3 border-t border-[#E5DED2] bg-white shrink-0">
             <button
               type="button"
               onClick={onClose}
@@ -581,7 +583,7 @@ export function BookingModal({ vendorId, onClose }: BookingModalProps) {
               }`}
             >
               <Check className="w-3.5 h-3.5" />
-              {canBook ? 'Confirm Booking & Activate Schedule' : 'Resolve Blockers First'}
+              {canConfirmBooking ? (fullyPaid ? 'Confirm Booking' : 'Confirm Booking & Activate Schedule') : 'Resolve Blockers First'}
             </button>
           </div>
         </form>
