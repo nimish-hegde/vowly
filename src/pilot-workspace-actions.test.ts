@@ -140,6 +140,34 @@ test('pilot requires separate paid action and preserves booked commitments', () 
   assert.equal(paid.payments.length, 1);
 });
 
+test('pilot booking reconciles new installments against paid history and omits zero rows', () => {
+  const ws = apply(workspace(), 'approveQuote', null, details, approvedQuote(), null, 'vendor-a');
+  const paid = {
+    id: 'existing-payment', label: 'Deposit', vendorId: 'vendor-a', vendorName: 'Synthetic vendor',
+    amount: 100, dueDate: null, status: 'Paid' as const, paidBy: 'Tester', paidDate: '2026-12-02',
+    reminderEnabled: false,
+  };
+  const withPaid = { ...ws, payments: [paid] };
+  const omitted = { label: 'Deposit', amount: 0, dueDate: null };
+  const future = { label: 'Spring installment', amount: 400, dueDate: '2027-03-16' };
+  const full = apply(withPaid, 'confirmBooking', { vendorId: 'vendor-a', contractTotal: 100, milestones: [omitted] });
+  assert.deepEqual(full.payments, [paid]);
+  const partial = apply(withPaid, 'confirmBooking', {
+    vendorId: 'vendor-a', contractTotal: 500, milestones: [omitted, future],
+  });
+  assert.deepEqual(partial.payments[0], paid);
+  assert.equal(partial.payments.length, 2);
+  assert.equal(partial.payments[1]?.status, 'Upcoming');
+  assert.equal(partial.payments[1]?.amount, 400);
+  assert.equal(partial.payments[1]?.dueDate, '2027-03-16');
+  for (const contractTotal of [99, 499, 501]) {
+    assert.throws(() => apply(withPaid, 'confirmBooking', {
+      vendorId: 'vendor-a', contractTotal, milestones: contractTotal === 99 ? [] : [omitted, future],
+    }), /add up/);
+  }
+  assert.deepEqual(withPaid.payments, [paid]);
+});
+
 test('pilot add-on edits leave superseded approved quotes intact', () => {
   const price = approvedQuote();
   const ws = apply(workspace(), 'approveQuote', null, details, price, null, 'vendor-a');

@@ -933,7 +933,7 @@ export function normalizeIsoDate(raw: string | undefined | null): string | null 
     const m = Number(isoMatch[2]);
     const d = Number(isoMatch[3]);
     if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-      return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      return formatPaymentDate(y, m, d);
     }
   }
 
@@ -943,7 +943,7 @@ export function normalizeIsoDate(raw: string | undefined | null): string | null 
     const m = Number(slashMatch[2]);
     const d = Number(slashMatch[3]);
     if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-      return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      return formatPaymentDate(y, m, d);
     }
   }
 
@@ -954,7 +954,7 @@ export function normalizeIsoDate(raw: string | undefined | null): string | null 
     const d = Number(mdyMatch[2]);
     const y = Number(mdyMatch[3]);
     if (m && d >= 1 && d <= 31) {
-      return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      return formatPaymentDate(y, m, d);
     }
   }
 
@@ -965,11 +965,17 @@ export function normalizeIsoDate(raw: string | undefined | null): string | null 
     const m = MONTH_MAP[dmyMatch[2].toLowerCase()];
     const y = Number(dmyMatch[3]);
     if (m && d >= 1 && d <= 31) {
-      return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      return formatPaymentDate(y, m, d);
     }
   }
 
   return null;
+}
+
+function formatPaymentDate(year: number, month: number, day: number): string | null {
+  const iso = [String(year).padStart(4, '0'), String(month).padStart(2, '0'), String(day).padStart(2, '0')].join('-');
+  const date = new Date(iso);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === iso ? iso : null;
 }
 
 export type PaymentDueStatus = 'paid' | 'overdue' | 'due_today' | 'upcoming' | 'undated';
@@ -991,6 +997,15 @@ export function classifyPaymentDueStatus(
   return payment.dueDate === todayIso ? 'due_today' : 'upcoming';
 }
 
+export interface DerivedScheduleMilestone {
+  label: string;
+  amount: number | null;
+  hasKnownDate: boolean;
+  dueDate: string;
+  relativeLabel: string;
+  usesRelativeDeadline: boolean;
+}
+
 export interface BookingScheduleDefaults {
   depositAmount: number;
   depositHasKnownDate: boolean;
@@ -999,37 +1014,154 @@ export interface BookingScheduleDefaults {
   balanceHasKnownDate: boolean;
   balanceDueDate: string;
   balanceRelativeLabel: string;
+  depositUsesRelativeDeadline: boolean;
+  balanceUsesRelativeDeadline: boolean;
+  milestones: DerivedScheduleMilestone[];
+  usesExplicitSchedule: boolean;
+  requiresEventAnchorSelection: boolean;
+  candidateAnchorEvents: Array<{ id: string; name: string; date: string }>;
+  selectedAnchorEventId?: string;
+}
+
+function resolveMilestoneDeadline(
+  milestone:
+    | {
+        dueDate?: string;
+        relativeDaysBeforeEvent?: number;
+        relativeDeadlineText?: string;
+      }
+    | undefined,
+  anchorEvent: WeddingEvent | undefined,
+  hasAmbiguousAnchorPool: boolean,
+  fallbackLabel: string
+): {
+  hasKnownDate: boolean;
+  dueDate: string;
+  relativeLabel: string;
+  usesRelativeDeadline: boolean;
+} {
+  const explicitIso = normalizeIsoDate(milestone?.dueDate);
+  if (explicitIso) {
+    return {
+      hasKnownDate: true,
+      dueDate: explicitIso,
+      relativeLabel: '',
+      usesRelativeDeadline: false,
+    };
+  }
+  if (milestone?.relativeDaysBeforeEvent !== undefined) {
+    if (anchorEvent) {
+      const computed = resolveRelativeDeadlineDate(
+        anchorEvent.date,
+        milestone.relativeDaysBeforeEvent
+      );
+      if (computed) {
+        return {
+          hasKnownDate: true,
+          dueDate: computed,
+          relativeLabel: '',
+          usesRelativeDeadline: true,
+        };
+      }
+      return {
+        hasKnownDate: false,
+        dueDate: '',
+        relativeLabel:
+          milestone.relativeDeadlineText ||
+          `${milestone.relativeDaysBeforeEvent} days prior to ${anchorEvent.name} (date TBD)`,
+        usesRelativeDeadline: true,
+      };
+    }
+    return {
+      hasKnownDate: false,
+      dueDate: '',
+      relativeLabel:
+        milestone.relativeDeadlineText ||
+        (hasAmbiguousAnchorPool
+          ? `${milestone.relativeDaysBeforeEvent} days prior to selected event (select event)`
+          : `${milestone.relativeDaysBeforeEvent} days prior to event (date TBD)`),
+      usesRelativeDeadline: true,
+    };
+  }
+  if (milestone?.relativeDeadlineText) {
+    return {
+      hasKnownDate: false,
+      dueDate: '',
+      relativeLabel: milestone.relativeDeadlineText,
+      usesRelativeDeadline: false,
+    };
+  }
+  if (milestone?.dueDate && milestone.dueDate.trim()) {
+    return {
+      hasKnownDate: false,
+      dueDate: '',
+      relativeLabel: milestone.dueDate.trim(),
+      usesRelativeDeadline: false,
+    };
+  }
+  return {
+    hasKnownDate: false,
+    dueDate: '',
+    relativeLabel: fallbackLabel,
+    usesRelativeDeadline: false,
+  };
 }
 
 /**
  * Derives booking schedule defaults directly from the approved quote (or its
  * selected package's payment terms), strictly prioritizing:
  *   1) Explicit extracted calendar dates (e.g., "August 13, 2027" -> "2027-08-13"),
- *   2) Explicit extracted relative deadlines resolved against the event date,
+ *   2) Explicit extracted relative deadlines resolved against an unambiguous event date,
  *   3) Unresolved / TBD (never fabricating hardcoded dates or assumed 30-day offsets).
  */
 export function deriveBookingScheduleDefaults(
   quote: Quote | undefined,
   events: WeddingEvent[],
   vendorEventIds: string[],
-  contractTotal: number
+  contractTotal: number,
+  selectedAnchorEventId?: string
 ): BookingScheduleDefaults {
   const { selectedPackage } = quote ? getSelectedPackageOption(quote) : { selectedPackage: undefined };
-  const milestones =
+  const rawMilestones =
     selectedPackage?.paymentMilestones && selectedPackage.paymentMilestones.length > 0
       ? selectedPackage.paymentMilestones
       : quote?.paymentMilestones ?? [];
 
-  const primaryEvent = events.find((e) => vendorEventIds.includes(e.id));
+  const matchingEvents = events.filter((e) => vendorEventIds.includes(e.id));
+  const candidateAnchorEvents = [...matchingEvents]
+    .sort(
+      (a, b) =>
+        (a.date || '').localeCompare(b.date || '') ||
+        a.name.localeCompare(b.name) ||
+        a.id.localeCompare(b.id)
+    )
+    .map((e) => ({ id: e.id, name: e.name, date: e.date }));
 
-  const depositMilestone = milestones.find((m) =>
+  const explicitAnchor = selectedAnchorEventId
+    ? matchingEvents.find((e) => e.id === selectedAnchorEventId)
+    : undefined;
+  const anchorEvent = matchingEvents.length === 1 ? matchingEvents[0] : explicitAnchor;
+  const hasAmbiguousAnchorPool = matchingEvents.length > 1 && !explicitAnchor;
+
+  const milestones: DerivedScheduleMilestone[] = rawMilestones.map((m) => {
+    let amount: number | null = null;
+    if (m.amount !== undefined && Number.isFinite(m.amount) && m.amount >= 0) {
+      amount = Math.round(m.amount * 100) / 100;
+    } else if (m.percent !== undefined && m.percent >= 0 && contractTotal > 0) {
+      amount = Math.round(contractTotal * (m.percent / 100) * 100) / 100;
+    }
+    const deadline = resolveMilestoneDeadline(m, anchorEvent, hasAmbiguousAnchorPool, 'Date TBD');
+    return {
+      label: m.label || 'Installment',
+      amount,
+      ...deadline,
+    };
+  });
+
+  const depositMilestone = rawMilestones.find((m) =>
     /\b(deposit|retainer|booking|signing|initial)\b/i.test(m.label)
   );
-  const balanceMilestone = milestones.find(
-    (m) =>
-      m !== depositMilestone &&
-      /\b(balance|remaining|final|rest|due)\b/i.test(m.label)
-  ) ?? (milestones.length >= 2 ? milestones[milestones.length - 1] : undefined);
+  const balanceMilestone = rawMilestones.find((m) => m !== depositMilestone);
 
   // Deposit amount: selected package milestone/deposit -> quote milestone/deposit -> 0
   let depositAmount = 0;
@@ -1052,72 +1184,35 @@ export function deriveBookingScheduleDefaults(
   }
   depositAmount = Math.min(Math.max(0, contractTotal), Math.max(0, depositAmount));
 
-  // Deposit due date: explicit dueDate -> relativeDaysBeforeEvent -> relativeDeadlineText -> unresolved
-  let depositHasKnownDate = false;
-  let depositDate = '';
-  let depositRelativeLabel = 'Due upon signing / date TBD';
-  const explicitDepositIso = normalizeIsoDate(depositMilestone?.dueDate);
-  if (explicitDepositIso) {
-    depositHasKnownDate = true;
-    depositDate = explicitDepositIso;
-    depositRelativeLabel = '';
-  } else if (depositMilestone?.relativeDaysBeforeEvent !== undefined) {
-    const computed = resolveRelativeDeadlineDate(
-      primaryEvent?.date,
-      depositMilestone.relativeDaysBeforeEvent
-    );
-    if (computed) {
-      depositHasKnownDate = true;
-      depositDate = computed;
-      depositRelativeLabel = '';
-    } else {
-      depositRelativeLabel =
-        depositMilestone.relativeDeadlineText ||
-        `${depositMilestone.relativeDaysBeforeEvent} days prior to ${primaryEvent?.name ?? 'event'} (date TBD)`;
-    }
-  } else if (depositMilestone?.relativeDeadlineText) {
-    depositRelativeLabel = depositMilestone.relativeDeadlineText;
-  } else if (depositMilestone?.dueDate && depositMilestone.dueDate.trim()) {
-    depositRelativeLabel = depositMilestone.dueDate.trim();
-  }
-
-  // Balance due date: explicit dueDate -> relativeDaysBeforeEvent -> relativeDeadlineText -> unresolved
-  let balanceHasKnownDate = false;
-  let balanceDueDate = '';
-  let balanceRelativeLabel = 'Balance due date TBD';
-  const explicitBalanceIso = normalizeIsoDate(balanceMilestone?.dueDate);
-  if (explicitBalanceIso) {
-    balanceHasKnownDate = true;
-    balanceDueDate = explicitBalanceIso;
-    balanceRelativeLabel = '';
-  } else if (balanceMilestone?.relativeDaysBeforeEvent !== undefined) {
-    const computed = resolveRelativeDeadlineDate(
-      primaryEvent?.date,
-      balanceMilestone.relativeDaysBeforeEvent
-    );
-    if (computed) {
-      balanceHasKnownDate = true;
-      balanceDueDate = computed;
-      balanceRelativeLabel = '';
-    } else {
-      balanceRelativeLabel =
-        balanceMilestone.relativeDeadlineText ||
-        `${balanceMilestone.relativeDaysBeforeEvent} days prior to ${primaryEvent?.name ?? 'event'} (date TBD)`;
-    }
-  } else if (balanceMilestone?.relativeDeadlineText) {
-    balanceRelativeLabel = balanceMilestone.relativeDeadlineText;
-  } else if (balanceMilestone?.dueDate && balanceMilestone.dueDate.trim()) {
-    balanceRelativeLabel = balanceMilestone.dueDate.trim();
-  }
+  const depositDeadline = resolveMilestoneDeadline(
+    depositMilestone,
+    anchorEvent,
+    hasAmbiguousAnchorPool,
+    'Due upon signing / date TBD'
+  );
+  const balanceDeadline = resolveMilestoneDeadline(
+    balanceMilestone,
+    anchorEvent,
+    hasAmbiguousAnchorPool,
+    'Balance due date TBD'
+  );
 
   return {
     depositAmount,
-    depositHasKnownDate,
-    depositDate,
-    depositRelativeLabel,
-    balanceHasKnownDate,
-    balanceDueDate,
-    balanceRelativeLabel,
+    depositHasKnownDate: depositDeadline.hasKnownDate,
+    depositDate: depositDeadline.dueDate,
+    depositRelativeLabel: depositDeadline.relativeLabel,
+    balanceHasKnownDate: balanceDeadline.hasKnownDate,
+    balanceDueDate: balanceDeadline.dueDate,
+    balanceRelativeLabel: balanceDeadline.relativeLabel,
+    milestones,
+    usesExplicitSchedule: rawMilestones.length > 2 || (rawMilestones.length === 2 && !depositMilestone),
+    depositUsesRelativeDeadline: depositDeadline.usesRelativeDeadline,
+    balanceUsesRelativeDeadline: balanceDeadline.usesRelativeDeadline,
+    requiresEventAnchorSelection:
+      hasAmbiguousAnchorPool && milestones.some((m) => m.usesRelativeDeadline),
+    candidateAnchorEvents,
+    selectedAnchorEventId: anchorEvent?.id,
   };
 }
 
@@ -1135,6 +1230,37 @@ export interface BuildBookingMilestonesInput {
   balanceDueDate: string;
   balanceRelativeLabel: string;
   balancePayer: string;
+  explicitMilestones?: DerivedScheduleMilestone[];
+  defaultPayer?: string;
+}
+
+export interface MultiMilestoneEditState {
+  amount?: string;
+  deadline?: Pick<DerivedScheduleMilestone, 'hasKnownDate' | 'dueDate' | 'relativeLabel'>;
+}
+
+export function applyMultiMilestoneEdits(
+  milestones: DerivedScheduleMilestone[],
+  edits: MultiMilestoneEditState[]
+): DerivedScheduleMilestone[] {
+  return milestones.map((milestone, index) => {
+    const edit = edits[index];
+    const rawAmount = edit?.amount?.trim();
+    const parsed = rawAmount ? Number(rawAmount) : NaN;
+    const validAmount = Number.isFinite(parsed) && parsed >= 0 &&
+      Math.abs(parsed * 100 - Math.round(parsed * 100)) < 0.0001;
+    return {
+      ...milestone,
+      ...edit?.deadline,
+      amount: rawAmount === undefined ? milestone.amount : validAmount ? parsed : null,
+    };
+  });
+}
+
+export function explicitInstallmentsReconcile(milestones: DerivedScheduleMilestone[], outstandingCents: number): boolean {
+  return milestones.every((milestone) => milestone.amount !== null &&
+    Number.isFinite(milestone.amount) && milestone.amount >= 0) &&
+    milestones.reduce((sum, milestone) => sum + Math.round((milestone.amount ?? 0) * 100), 0) === outstandingCents;
 }
 
 export function buildBookingMilestones(
@@ -1143,7 +1269,32 @@ export function buildBookingMilestones(
   Omit<PaymentMilestone, 'id' | 'vendorId' | 'vendorName' | 'eventId' | 'eventLabel'>
 > {
   const alreadyPaid = Math.max(0, input.existingPaidAmount ?? 0);
-  const schedulableTotal = Math.max(0, Math.round((input.contractTotal - alreadyPaid) * 100) / 100);
+  const outstandingCents = Math.round(input.contractTotal * 100) - Math.round(alreadyPaid * 100);
+  if (outstandingCents < 0) {
+    throw new RangeError('The contract total cannot be less than payments already recorded.');
+  }
+  if (outstandingCents === 0) return [];
+
+  if (input.explicitMilestones) {
+    if (!explicitInstallmentsReconcile(input.explicitMilestones, outstandingCents)) {
+      throw new RangeError('Installments must reconcile to the outstanding balance.');
+    }
+    return input.explicitMilestones.flatMap((milestone) => {
+      if (!milestone.amount) return [];
+      const dueDate = milestone.hasKnownDate ? milestone.dueDate || null : null;
+      return [{
+        label: milestone.label,
+        amount: milestone.amount,
+        dueDate,
+        relativeDueLabel: dueDate ? undefined : milestone.relativeLabel || 'Date TBD',
+        status: dueDate ? 'Upcoming' : 'Date TBD',
+        payer: input.defaultPayer || 'Unassigned',
+        reminderEnabled: Boolean(dueDate),
+      }];
+    });
+  }
+
+  const schedulableTotal = outstandingCents / 100;
   const depositNum = Math.min(schedulableTotal, Math.max(0, input.depositAmount));
   const remainingNum = Math.max(0, Math.round((schedulableTotal - depositNum) * 100) / 100);
   const depositPaid = input.depositAlreadyPaid ?? DEFAULT_DEPOSIT_ALREADY_PAID;
