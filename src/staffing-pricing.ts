@@ -1,3 +1,4 @@
+import { OVERTIME_PATTERN } from '../shared/finance/calculator.ts';
 import type { LineItem } from './types.ts';
 
 const staffRole = '(?:bartenders?|bar\\s*staff|servers?|waiters?|waitresses|waitstaff|photographers?|videographers?|guards?|coordinators?|officiants?|attendants?|technicians?|assistants?|staff(?: members?)?|crew(?: members?)?)';
@@ -265,6 +266,15 @@ function reconcileStaffMentions(
 export function normalizeStaffingPricing(item: LineItem, siblingLines: readonly LineItem[] = []): LineItem {
   if (typeof item.sourceExcerpt !== 'string') return item.pricingType === 'per_guest_ratio' ? unpriced(item) : item;
   const source = item.sourceExcerpt.trim();
+  if (item.pricingType === 'per_hour' && item.chargeType === 'conditional' &&
+      (OVERTIME_PATTERN.test(source) || OVERTIME_PATTERN.test(item.label))) {
+    if (item.hours === undefined && item.quantity === undefined) return item;
+    // Only preserve units explicitly requested as overtime. A coverage duration is a baseline.
+    const requests = [...source.matchAll(/(?:^|[,;.]\s*)(\d+(?:\.\d+)?)\s+(?:overtime|extra|additional)\s+(?:hours?|hrs?)\s+(?:requested|confirmed|booked)(?=\s*[,;.]|\s*$)/gi)];
+    const requested = requests.length === 1 ? Number(requests[0]![1]) : undefined;
+    const quantity = requested === (item.quantity ?? item.hours) ? requested : undefined;
+    return { ...item, hours: undefined, quantity };
+  }
   const roleNames = (text: string) => [...text.matchAll(roles)].map(([role]) => role.toLowerCase().replace(/s$/, ''));
   const labelRoles = roleNames(item.label);
   const distinctRoles = new Set(roleNames(source));
@@ -285,7 +295,8 @@ export function normalizeStaffingPricing(item: LineItem, siblingLines: readonly 
   const activePerStaff = hasPerStaffUnit(activeText, staff, labelRoles.length > 0);
 
   if (item.pricingType === 'included') return activePerStaff ? unpriced(item) : item;
-  if (!staff && !activePerStaff && item.pricingType !== 'per_guest_ratio') {
+  // Guest-block services already have a validated denominator and need no staffing numerator.
+  if (!staff && !activePerStaff) {
     return item.pricingType === 'flat' && item.quantity !== undefined && (explicitTotalCue.test(source) || flatTotalCue.test(source))
       ? { ...item, quantity: undefined } : item;
   }

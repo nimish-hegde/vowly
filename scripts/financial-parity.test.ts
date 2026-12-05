@@ -517,3 +517,66 @@ test('F5 parameterized basis interaction parity across guest counts and approval
     });
   }
 });
+
+test('conditional staffing overtime preserves the included baseline and only bills requested units', () => {
+  const base = { vendorName: 'Synthetic Photo Co.', category: 'photographer', events: [], quoteKind: 'initial',
+    currency: 'CAD', taxStatus: 'included', gratuityStatus: 'included', openQuestions: [] };
+  const coverage = { label: 'Base coverage', pricingType: 'flat', amount: 900, hours: 5, sourceExcerpt: '$900 for 5 hours of base coverage' };
+  const overtime = { label: 'Photographer', pricingType: 'per_hour', chargeType: 'conditional', amount: 200 };
+  const baseExcerpt = '1 photographer at $200/hour for overtime, base coverage 5 hours';
+  const scenarios = [
+    { excerpt: baseExcerpt, input: overtime, confirmed: undefined, totals: [900, 900, 1300] },
+    { excerpt: baseExcerpt, input: { ...overtime, hours: 5, quantity: 5 }, confirmed: undefined, totals: [900, 900, 1300] },
+    { excerpt: baseExcerpt + ', 2 overtime hours requested', input: { ...overtime, hours: 2 }, confirmed: 2, totals: [1300, 1300, 1300] },
+    { excerpt: baseExcerpt + ', overtime duration TBD', input: { ...overtime, quantity: 5 }, confirmed: undefined, totals: [900, 900, 1300] },
+  ];
+  for (const { excerpt, input, confirmed, totals } of scenarios) {
+    const source = coverage.sourceExcerpt + '. ' + excerpt;
+    const validation = validateExtractedQuote(normalizeProviderResponse({ ...base,
+      lineItems: [coverage, { ...input, sourceExcerpt: excerpt }],
+    }), source);
+    assert.equal(validation.valid, true, JSON.stringify(validation));
+    const quote = validation.quote!;
+    assert.equal(quote.lineItems[1]?.chargeType, 'conditional');
+    assert.equal(quote.lineItems[1]?.quantity, confirmed);
+    assert.equal(quote.lineItems[1]?.hours, undefined);
+    const imported = mapBackendExtractionToFrontendResult({ session: { draftQuote: quote } },
+      { sourceType: 'pasted_message', sourceChannel: 'Offline regression', rawText: source }).quote;
+    for (const [index, hours] of [undefined, 5, 7].entries()) {
+      const backend = calculateQuoteTotal(quote, { hours });
+      const frontend = calculateQuoteFinancials(imported, [], [], undefined, hours);
+      assert.equal(backend.knownSubtotal, totals[index], excerpt);
+      assert.equal(frontend.preTaxTotal, totals[index], excerpt);
+      assert.equal(frontend.lineItemBreakdowns[1]?.amount, totals[index]! - 900);
+      assert.equal(frontend.lineItemBreakdowns[1]?.conditionalOvertime, true);
+      assert.equal(frontend.canApprove, true);
+      assert.equal(frontend.isEstimateComplete, true);
+    }
+  }
+});
+
+test('guest blocks and staffing ratios round up consistently and remain approvable', () => {
+  const scenarios = [
+    { label: 'Shuttle service', amount: 200, sourceExcerpt: 'Shuttle service: $200 per 50 guests' },
+    { label: 'Bartenders', amount: 200, sourceExcerpt: '1 bartender per 50 guests at $200' },
+  ];
+  for (const line of scenarios) {
+    const raw = { vendorName: 'Synthetic Reception Co.', category: 'other', events: [], quoteKind: 'initial',
+      currency: 'CAD', taxStatus: 'included', gratuityStatus: 'included', openQuestions: [],
+      lineItems: [{ ...line, pricingType: 'per_guest_ratio', ratioGuests: 50 }],
+    };
+    const validation = validateExtractedQuote(normalizeProviderResponse(raw), line.sourceExcerpt);
+    assert.equal(validation.valid, true, JSON.stringify(validation));
+    const quote = validation.quote!;
+    assert.deepEqual(JSON.parse(JSON.stringify(quote.lineItems[0])), raw.lineItems[0]);
+    const imported = mapBackendExtractionToFrontendResult({ session: { draftQuote: quote } },
+      { sourceType: 'pasted_message', sourceChannel: 'Offline regression', rawText: line.sourceExcerpt }).quote;
+    for (const [guestCount, expected] of [[50, 200], [51, 400], [150, 600]] as const) {
+      assert.equal(calculateQuoteTotal(quote, { guestCount }).knownSubtotal, expected);
+      const frontend = calculateQuoteFinancials(imported, [], [], guestCount);
+      assert.equal(frontend.preTaxTotal, expected);
+      assert.equal(frontend.canApprove, true);
+      assert.equal(frontend.isEstimateComplete, true);
+    }
+  }
+});

@@ -353,7 +353,7 @@ const WORD_TO_HOURS: Record<string, number> = {
   twelve: 12,
 };
 
-const OVERTIME_PATTERN =
+export const OVERTIME_PATTERN =
   /\b(additional|extra|overtime|extension|extended|subsequent)\s*(hourly|hours?|hrs?)\b|\b(hourly|hours?|hrs?)\s*(extension|overtime)\b|\b(after|beyond)\s+\d+\s*(hours?|hrs?)\b|\bovertime\b/i;
 
 function parseHoursFromText(text: string): number | undefined {
