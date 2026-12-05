@@ -22,11 +22,13 @@ import {
   applyReviewedLinePricing,
   calculateQuoteFinancials,
   CATEGORY_META,
+  findUnresolvedMilestoneDates,
   formatCurrency,
   formatShortCad,
   getEffectiveQuoteDeliveryTerms,
   getEffectiveQuoteInclusions,
   getSelectedPackageOption,
+  normalizeIsoDate,
   uniqueQuoteEventId,
   resolveRelativeDeadlineDate,
 } from '../engine/financialCalculator';
@@ -63,6 +65,7 @@ import {
   PilotQuoteAttachmentRef,
   Quote,
   QuoteLineItem,
+  QuotePaymentMilestone,
   RevisionDecision,
   TaxHandling,
   Vendor,
@@ -572,6 +575,33 @@ export function QuoteImportModal({
       : calc?.canApprove && !legacyOvertimeItems.length && !revisionBlockers.length
   ));
   const selectedPackage = draftQuote ? getSelectedPackageOption(draftQuote).selectedPackage : undefined;
+  const usesPackageMilestones = Boolean(
+    selectedPackage?.paymentMilestones && selectedPackage.paymentMilestones.length > 0
+  );
+  const activeMilestones = usesPackageMilestones
+    ? (selectedPackage?.paymentMilestones ?? [])
+    : (draftQuote?.paymentMilestones ?? []);
+  const unresolvedMilestoneDates = findUnresolvedMilestoneDates(activeMilestones);
+  const updateActiveMilestone = (index: number, patch: Partial<QuotePaymentMilestone>) => {
+    updateQuote((q) => {
+      const patchList = (list: QuotePaymentMilestone[] | undefined) =>
+        (list ?? []).map((item, idx) => (idx === index ? { ...item, ...patch } : item));
+      if (
+        q.selectedPackageId &&
+        q.packages?.some((p) => p.id === q.selectedPackageId && p.paymentMilestones?.length)
+      ) {
+        return {
+          ...q,
+          packages: q.packages.map((p) =>
+            p.id === q.selectedPackageId
+              ? { ...p, paymentMilestones: patchList(p.paymentMilestones) }
+              : p
+          ),
+        };
+      }
+      return { ...q, paymentMilestones: patchList(q.paymentMilestones) };
+    });
+  };
   const editableLineItems = [...(draftQuote?.lineItems ?? []), ...(selectedPackage?.fees ?? [])];
 
   const handleSelectPreset = (presetId: string) => {
@@ -1067,7 +1097,10 @@ export function QuoteImportModal({
         draftQuote,
         revisionDraft?.note?.trim() || (revisionDraft?.mode === 'manual' ? 'Manual quote edit' : undefined)
       );
-      if (!approvedVendorId) return;
+      if (!approvedVendorId) {
+        setSaveError(true);
+        return;
+      }
     }
     if (isPilot) {
       const uploads = new Map([pilotUploadedAttachment, draftQuote.attachmentRef].flatMap((ref) =>
@@ -1143,6 +1176,7 @@ export function QuoteImportModal({
     (calc?.unresolvedConflictsCount ?? 0) +
     (calc?.unresolvedPercentageCount ?? 0) +
     (calc?.unresolvedPricingRuleCount ?? 0) +
+    unresolvedMilestoneDates.length +
     legacyOvertimeItems.length +
     (draftQuote?.sourceWarnings &&
     draftQuote.sourceWarnings.length > 0 &&
@@ -2160,6 +2194,54 @@ export function QuoteImportModal({
                         Choose an associated event in Vendor details before approving
                       </button>
                     )}
+
+                    {unresolvedMilestoneDates.map((item) => (
+                      <div key={`unresolved-date-${item.index}`} className="rounded-xl bg-white border border-[#E5DED2] p-3 space-y-2">
+                        <div className="text-xs font-semibold text-[#22201D]">
+                          Confirm due date for “{item.label}”
+                        </div>
+                        <p className="text-[11px] text-[#6B655C]">
+                          “{item.rawDueDate}” is not a verified YYYY-MM-DD calendar date. Choose an exact date or mark it relative / TBD before approving, or Save as Draft.
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="date"
+                            aria-label={`Confirm due date for ${item.label}`}
+                            onChange={(e) => {
+                              const nextIso = normalizeIsoDate(e.target.value);
+                              if (nextIso) {
+                                updateActiveMilestone(item.index, {
+                                  dueDate: nextIso,
+                                  relativeDaysBeforeEvent: undefined,
+                                  relativeDeadlineText: undefined,
+                                });
+                              }
+                            }}
+                            className="rounded-lg border border-[#E5DED2] bg-white px-2.5 py-1.5 text-xs text-[#22201D]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateActiveMilestone(item.index, {
+                                dueDate: undefined,
+                                relativeDeadlineText:
+                                  activeMilestones[item.index]?.relativeDeadlineText || item.rawDueDate,
+                              })
+                            }
+                            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5DED2] bg-white hover:bg-[#F3EFE8] cursor-pointer"
+                          >
+                            Keep as relative / TBD
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateActiveMilestone(item.index, { dueDate: undefined })}
+                            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5DED2] bg-white hover:bg-[#F3EFE8] cursor-pointer"
+                          >
+                            Clear date
+                          </button>
+                        </div>
+                      </div>
+                    ))}
 
                     {draftQuote.conflicts.map((conflict) => (
                       <div
@@ -3277,10 +3359,11 @@ export function QuoteImportModal({
                       {draftQuote.paymentTermsSummary}
                     </p>
                   )}
-                  {draftQuote.paymentMilestones &&
-                    draftQuote.paymentMilestones.length > 0 && (
-                      <div className="space-y-1 pt-1">
-                        {draftQuote.paymentMilestones.map((m, idx) => {
+                  {activeMilestones.length > 0 && (
+                      <div className="space-y-1.5 pt-1">
+                        {activeMilestones.map((m, idx) => {
+                          const normalizedDueDate = normalizeIsoDate(m.dueDate);
+                          const hasUnresolvedDate = Boolean(m.dueDate && m.dueDate.trim() && !normalizedDueDate);
                           const computedDate = resolveRelativeDeadlineDate(
                             primarySelectedEvent?.date,
                             m.relativeDaysBeforeEvent
@@ -3288,23 +3371,76 @@ export function QuoteImportModal({
                           return (
                             <div
                               key={idx}
-                              className="flex items-center justify-between text-xs bg-[#FAF8F4] rounded-lg px-3 py-1.5"
+                              className={`text-xs rounded-lg px-3 py-2 space-y-1.5 ${
+                                hasUnresolvedDate
+                                  ? 'bg-[#FFFBEB] border border-[#F59E0B]/60'
+                                  : 'bg-[#FAF8F4]'
+                              }`}
                             >
-                              <span className="font-medium text-[#22201D]">{m.label}</span>
-                              <span className="text-[#6B655C]">
-                                {m.amount
-                                  ? formatShortCad(m.amount)
-                                  : m.percent
-                                    ? `${m.percent}%`
-                                    : ''}
-                                {computedDate
-                                  ? ` · Due ${computedDate} (${m.relativeDeadlineText ?? `${m.relativeDaysBeforeEvent}d prior`})`
-                                  : m.dueDate
-                                    ? ` · Due ${m.dueDate}`
-                                    : m.relativeDeadlineText
-                                      ? ` · ${m.relativeDeadlineText}`
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-medium text-[#22201D]">{m.label}</span>
+                                <span className={hasUnresolvedDate ? 'font-medium text-[#92400E]' : 'text-[#6B655C]'}>
+                                  {m.amount
+                                    ? formatShortCad(m.amount)
+                                    : m.percent
+                                      ? `${m.percent}%`
                                       : ''}
-                              </span>
+                                  {computedDate
+                                    ? ` · Due ${computedDate} (${m.relativeDeadlineText ?? `${m.relativeDaysBeforeEvent}d prior`})`
+                                    : normalizedDueDate
+                                      ? ` · Due ${normalizedDueDate}`
+                                      : hasUnresolvedDate
+                                        ? ` · Unresolved date: "${m.dueDate}"`
+                                        : m.relativeDeadlineText
+                                          ? ` · ${m.relativeDeadlineText}`
+                                          : ''}
+                                </span>
+                              </div>
+                              {(showLineItemEditor || hasUnresolvedDate) && (
+                                <div className="flex flex-wrap items-center gap-2 pt-1">
+                                  <input
+                                    type="date"
+                                    aria-label={`${m.label} milestone due date`}
+                                    value={normalizedDueDate ?? ''}
+                                    onChange={(e) => {
+                                      const nextIso = normalizeIsoDate(e.target.value);
+                                      updateActiveMilestone(idx, nextIso ? {
+                                        dueDate: nextIso,
+                                        relativeDaysBeforeEvent: undefined,
+                                        relativeDeadlineText: undefined,
+                                      } : { dueDate: undefined });
+                                    }}
+                                    className="rounded-lg border border-[#E5DED2] bg-white px-2.5 py-1 text-xs text-[#22201D]"
+                                  />
+                                  <input
+                                    type="text"
+                                    aria-label={`${m.label} milestone relative deadline`}
+                                    value={m.relativeDeadlineText ?? ''}
+                                    placeholder="Or relative / TBD text"
+                                    onChange={(e) =>
+                                      updateActiveMilestone(idx, {
+                                        dueDate: undefined,
+                                        relativeDeadlineText: e.target.value || undefined,
+                                      })
+                                    }
+                                    className="flex-1 min-w-[140px] rounded-lg border border-[#E5DED2] bg-white px-2.5 py-1 text-xs text-[#22201D]"
+                                  />
+                                  {(m.dueDate || m.relativeDeadlineText) && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateActiveMilestone(idx, {
+                                          dueDate: undefined,
+                                          relativeDeadlineText: undefined,
+                                        })
+                                      }
+                                      className="text-[11px] font-medium text-[#6B655C] hover:text-[#22201D] underline cursor-pointer"
+                                    >
+                                      Clear
+                                    </button>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           );
                         })}

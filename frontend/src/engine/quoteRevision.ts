@@ -4,6 +4,7 @@ import type {
 } from '../types/vowly.ts';
 
 import type { RevisionChange, RevisionDecision } from '../types/vowly.ts';
+import { normalizeQuoteMilestone } from '../../../shared/finance/dates.ts';
 import { hasIncompleteManualPricing } from './manualQuoteDraft.ts';
 export type { RevisionChange, RevisionDecision } from '../types/vowly.ts';
 
@@ -326,7 +327,9 @@ function paymentAmendment(
         ? undefined : next.relativeDeadlineText ?? milestone.relativeDeadlineText,
     };
   });
-  const schedule = [...milestones, ...amendments.filter((item) => !claimed.has(item))];
+  const schedule = [...milestones, ...amendments.filter((item) => !claimed.has(item))].map((item) =>
+    normalizeQuoteMilestone(item)
+  );
   let depositAmount = incoming.depositPercent !== undefined && incoming.depositAmount === undefined ? undefined
     : incoming.depositAmount ?? old.depositAmount;
   let depositPercent = incoming.depositAmount !== undefined && incoming.depositPercent === undefined ? undefined

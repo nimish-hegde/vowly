@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { EXTRA_GUEST_TREATMENTS, GUEST_PRICING_GROUP_PATTERN } from '../shared/finance/calculator.ts';
+import { findUnresolvedMilestoneDates, normalizeIsoDate, normalizeQuoteMilestone } from '../shared/finance/dates.ts';
 import { getVendorActiveQuote } from '../frontend/src/engine/financialCalculator.ts';
 import {
   applyApproveQuote,
@@ -48,11 +49,10 @@ const id: Check = (value) => typeof value === 'string' && /^[a-z0-9][a-z0-9_.:-]
 const flag: Check = (value) => typeof value === 'boolean';
 const number = (min = 0, max = 100_000_000): Check => (value) =>
   typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
-const date: Check = (value) => {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const parsed = new Date(value);
-  return Number.isFinite(parsed.valueOf()) && parsed.toISOString().startsWith(value);
-};
+const date: Check = (value) =>
+  typeof value === 'string' &&
+  /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+  normalizeIsoDate(value) === value;
 const dateOrEmpty: Check = (value) => value === '' || date(value);
 const count: Check = (value) => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 2000;
 const amount = number();
@@ -98,7 +98,7 @@ const includedPrice = object({
   label: text(), extractedHours: optional(amount), sourceExcerpt: text(), packageId: optional(id),
 });
 const quoteMilestone = object({
-  label: text(), amount: optional(amount), percent: optional(percent), dueDate: optional(dateOrEmpty),
+  label: text(), amount: optional(amount), percent: optional(percent), dueDate: optional(text(200)),
   relativeDaysBeforeEvent: optional(amount), relativeDeadlineText: optional(text()), sourceExcerpt: optional(text()),
 });
 const quotePackage = object({
@@ -237,7 +237,17 @@ function clearQuoteClientHistory(value: unknown): Quote {
   delete input.revisions;
   delete input.legacyReviewAcknowledged;
   delete input.attachmentPreview;
-  return { ...read<Quote>(quoteShape, input), manualEntry: true };
+  const quote = read<Quote>(quoteShape, input);
+  return {
+    ...quote,
+    paymentMilestones: quote.paymentMilestones?.map((m) => normalizeQuoteMilestone(m)),
+    packages: quote.packages?.map((pkg) =>
+      pkg.paymentMilestones
+        ? { ...pkg, paymentMilestones: pkg.paymentMilestones.map((m) => normalizeQuoteMilestone(m)) }
+        : pkg
+    ),
+    manualEntry: true,
+  };
 }
 
 function validateQuoteReferences(workspace: WeddingWorkspace, quote: Quote) {
@@ -298,6 +308,11 @@ function applyQuoteAction(workspace: WeddingWorkspace, args: unknown[], asDraft:
     return activity(result.workspace, `Saved draft quote for ${result.vendorName}.`, 'quote');
   }
   const note = args[3] == null ? undefined : read<string>(text(), args[3]);
+  const unresolvedTopLevel = findUnresolvedMilestoneDates(quote.paymentMilestones);
+  if (unresolvedTopLevel.length > 0 && !quote.packages?.some((p) => p.id === quote.selectedPackageId && p.paymentMilestones?.length)) {
+    const first = unresolvedTopLevel[0]!;
+    invalid(`Confirm a valid due date (YYYY-MM-DD) or convert "${first.label}" ("${first.rawDueDate}") to relative / TBD before approving.`);
+  }
   const result = applyApproveQuote(workspace, vendor?.id ?? null, metadata, quote, targetId, note);
   if (!result.approved) invalid(result.blockingReasons[0]);
   if (result.duplicate) return result.workspace;

@@ -300,3 +300,70 @@ test('Codex P1: folding a single package preserves explicit unknown gratuityBasi
   assert.equal(calc.gratuityUnresolved, true);
   assert.equal(calc.isEstimateComplete, false);
 });
+
+test('F1: normalizeProviderResponse normalizes unambiguous milestone dates and preserves relative or ambiguous terms', () => {
+  const normalized = normalizeProviderResponse({
+    vendorName: 'Studio Lumen',
+    category: 'photographer',
+    events: ['Ceremony', 'Reception'],
+    quoteKind: 'initial',
+    currency: 'CAD',
+    taxStatus: 'excluded',
+    taxPercent: 13,
+    gratuityStatus: 'unknown',
+    gratuityPercent: null,
+    packages: [
+      {
+        id: 'pkg-1',
+        name: 'Tier 1',
+        pricingType: 'flat',
+        amount: 2100,
+        inclusions: [],
+        sourceExcerpt: 'Tier 1 CAD $2,100',
+        paymentTerms: {
+          methodRule: 'etransfer',
+          milestones: [
+            { label: 'Retainer', amount: 500, dueDate: 'January 15, 2027' },
+            { label: 'Ambiguous', amount: 1600, dueDate: '03/04/2027' },
+          ],
+        },
+      },
+      {
+        id: 'pkg-2',
+        name: 'Tier 2',
+        pricingType: 'flat',
+        amount: 2800,
+        inclusions: [],
+        sourceExcerpt: 'Tier 2 CAD $2,800',
+        paymentTerms: {
+          methodRule: 'etransfer',
+          milestones: [
+            { label: 'Leap retainer', amount: 500, dueDate: 'February 29, 2028' },
+            { label: 'Invalid non-leap', amount: 2300, dueDate: 'February 29, 2027' },
+          ],
+        },
+      },
+    ],
+    lineItems: [],
+    paymentTerms: {
+      methodRule: 'etransfer',
+      milestones: [
+        { label: 'Retainer', amount: 500, dueDate: 'January 15, 2027', sourceExcerpt: 'Retainer $500 due January 15, 2027' },
+        { label: 'Second payment', amount: 800, dueDate: 'March 15, 2027', sourceExcerpt: 'second payment $800 due March 15, 2027' },
+        { label: 'Final payment', amount: 800, relativeDaysBeforeEvent: 30, relativeDeadlineText: '30 days before the wedding' },
+      ],
+    },
+    openQuestions: [],
+  }) as ExtractedQuote;
+
+  assert.equal(normalized.paymentTerms?.milestones?.[0]?.dueDate, '2027-01-15');
+  assert.equal(normalized.paymentTerms?.milestones?.[0]?.sourceExcerpt, 'Retainer $500 due January 15, 2027');
+  assert.equal(normalized.paymentTerms?.milestones?.[1]?.dueDate, '2027-03-15');
+  assert.equal(normalized.paymentTerms?.milestones?.[2]?.dueDate, undefined);
+  assert.equal(normalized.paymentTerms?.milestones?.[2]?.relativeDaysBeforeEvent, 30);
+
+  assert.equal(normalized.packages?.[0]?.paymentTerms?.milestones?.[0]?.dueDate, '2027-01-15');
+  assert.equal(normalized.packages?.[0]?.paymentTerms?.milestones?.[1]?.dueDate, '03/04/2027');
+  assert.equal(normalized.packages?.[1]?.paymentTerms?.milestones?.[0]?.dueDate, '2028-02-29');
+  assert.equal(normalized.packages?.[1]?.paymentTerms?.milestones?.[1]?.dueDate, 'February 29, 2027');
+});

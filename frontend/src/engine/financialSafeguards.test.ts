@@ -13,6 +13,7 @@ import {
   deriveBookingScheduleDefaults,
   detectLegacyQuoteReviewReasons,
   explainEventGuestCountImpact,
+  findUnresolvedMilestoneDates,
   formatCurrency,
   formatShortCurrency,
   formatSignedCurrency,
@@ -3363,4 +3364,56 @@ test('short quoted schedules retain one generic deadline and two unnamed install
   const reversed = derive([second, { ...first, label: 'Deposit' }]);
   assert.equal(reversed.depositDate, first.dueDate);
   assert.equal(reversed.balanceDueDate, second.dueDate);
+});
+
+test('F1 regression: date normalization, leap years, DST/timezone independence, ambiguous blockers, and Review resolution', () => {
+  // Unambiguous named-month & ISO dates
+  assert.equal(normalizeIsoDate('January 15, 2027'), '2027-01-15');
+  assert.equal(normalizeIsoDate('March 15, 2027'), '2027-03-15');
+  assert.equal(normalizeIsoDate('13th August, 2027'), '2027-08-13');
+  assert.equal(normalizeIsoDate('2027-01-15'), '2027-01-15');
+
+  // Leap-year rules (2024 & 2028 valid; 2027, 2100 invalid; 02-30 & 04-31 invalid)
+  assert.equal(normalizeIsoDate('2024-02-29'), '2024-02-29');
+  assert.equal(normalizeIsoDate('February 29, 2028'), '2028-02-29');
+  assert.equal(normalizeIsoDate('2000-02-29'), '2000-02-29');
+  assert.equal(normalizeIsoDate('2027-02-29'), null);
+  assert.equal(normalizeIsoDate('February 29, 2027'), null);
+  assert.equal(normalizeIsoDate('2100-02-29'), null);
+  assert.equal(normalizeIsoDate('2027-04-31'), null);
+
+  // Ambiguous numeric & incomplete formats must stay null (never silently guessed)
+  assert.equal(normalizeIsoDate('03/04/2027'), null);
+  assert.equal(normalizeIsoDate('01/15/2027'), null);
+  assert.equal(normalizeIsoDate('January 15'), null);
+  assert.equal(normalizeIsoDate('May 2027'), null);
+  assert.equal(normalizeIsoDate('Upon signing'), null);
+
+  // DST & UTC date arithmetic invariance
+  assert.equal(resolveRelativeDeadlineDate('2027-03-15', 2), '2027-03-13'); // crosses US spring-forward DST
+  assert.equal(resolveRelativeDeadlineDate('2027-11-08', 2), '2027-11-06'); // crosses US fall-back DST
+  assert.equal(resolveRelativeDeadlineDate('2028-03-01', 1), '2028-02-29'); // leap year Feb 29
+
+  // Ambiguous milestone date blocks quote approval with field-level blocker until fixed
+  const ws = createDemoWorkspace();
+  const ambiguousQuote = makeCleanQuote({
+    paymentMilestones: [
+      { label: 'Retainer', amount: 500, dueDate: '03/04/2027' },
+      { label: 'Final', amount: 500, relativeDaysBeforeEvent: 30 },
+    ],
+  });
+  assert.equal(findUnresolvedMilestoneDates(ambiguousQuote.paymentMilestones).length, 1);
+  const blockedCalc = calculateQuoteFinancials(ambiguousQuote, ws.events, [ws.events[0].id]);
+  assert.equal(blockedCalc.canApprove, false);
+  assert.ok(blockedCalc.blockingReasons.some((r) => r.includes('Retainer') && r.includes('03/04/2027')));
+
+  const resolvedQuote = {
+    ...ambiguousQuote,
+    paymentMilestones: [
+      { label: 'Retainer', amount: 500, dueDate: '2027-03-04' },
+      { label: 'Final', amount: 500, relativeDaysBeforeEvent: 30 },
+    ],
+  };
+  const okCalc = calculateQuoteFinancials(resolvedQuote, ws.events, [ws.events[0].id]);
+  assert.equal(okCalc.canApprove, true);
 });

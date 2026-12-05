@@ -1,3 +1,4 @@
+import { normalizeQuoteMilestone } from '../../../shared/finance/dates.ts';
 import type {
   CurrencyCode,
   CurrencySource,
@@ -1294,7 +1295,7 @@ export function mapBackendExtractionToFrontendResult(
             structuredInclusions: pkg.inclusions,
             deliveryTerms: pkg.deliveryTerms,
             paymentTermsSummary: pkgPayParts.length > 0 ? pkgPayParts.join(' · ') : undefined,
-            paymentMilestones: pkg.paymentTerms?.milestones,
+            paymentMilestones: pkg.paymentTerms?.milestones?.map((m) => normalizeQuoteMilestone(m)),
             depositAmount: pkg.paymentTerms?.depositAmount,
             depositPercent: pkg.paymentTerms?.depositPercent,
             evidenceId: pkgEvId,
@@ -1383,7 +1384,7 @@ export function mapBackendExtractionToFrontendResult(
     legacyReviewAcknowledged: true,
     paymentTermsSummary:
       paymentParts.join(' · ') || 'Confirm deposit and payment schedule with vendor.',
-    paymentMilestones: bq.paymentTerms?.milestones ?? [],
+    paymentMilestones: (bq.paymentTerms?.milestones ?? []).map((m) => normalizeQuoteMilestone(m)),
     depositAmount: bq.paymentTerms?.depositAmount,
     depositPercent: bq.paymentTerms?.depositPercent,
     clarificationQuestions: bq.openQuestions.map((q) => q.question),

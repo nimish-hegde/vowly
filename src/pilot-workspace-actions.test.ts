@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { calculateWorkspaceFinancials } from '../frontend/src/engine/financialCalculator.ts';
+import {
+  buildBookingMilestones,
+  calculateWorkspaceFinancials,
+  deriveBookingScheduleDefaults,
+} from '../frontend/src/engine/financialCalculator.ts';
 import { createManualQuoteDraft } from '../frontend/src/engine/manualQuoteDraft.ts';
+import { mapBackendExtractionToFrontendResult } from '../frontend/src/services/quoteExtractor.ts';
 import type { WeddingWorkspace } from '../frontend/src/types/vowly.ts';
 import { applyPilotWorkspaceAction, WorkspaceActionError } from './pilot-workspace-actions.ts';
 
@@ -505,4 +510,145 @@ test('hosted serialized actions save, resume, and approve valid package-only quo
   assert.equal(calculateWorkspaceFinancials(mixed).projectedSpend, 550);
   const lineOnly = send(workspace(), 'approveQuote', null, { ...details, isPreferred: true }, approvedQuote(), null, 'ven-line');
   assert.equal(calculateWorkspaceFinancials(lineOnly).projectedSpend, 100);
+});
+
+test('F1: normalizes January/March 2027 milestones on hosted draft/approve, rejects unresolved dates cleanly, and preserves booked/paid history', () => {
+  const send = (ws: WeddingWorkspace, type: string, ...args: unknown[]) =>
+    apply(ws, type, ...JSON.parse(JSON.stringify(args)));
+
+  const evtCeremony = {
+    id: 'evt-ceremony', name: 'Ceremony', date: '2027-09-11', dateDisplay: 'Sep 11, 2027',
+    time: '10:00 AM', location: 'Toronto', guestCount: 80, status: 'Early planning' as const,
+    budgetAllowance: 4000, tone: 'sage' as const,
+  };
+  const evtReception = {
+    ...evtCeremony, id: 'evt-reception', name: 'Reception', budgetAllowance: 18000,
+  };
+  let baseWs: WeddingWorkspace = { ...workspace(), events: [evtCeremony, evtReception] };
+
+  // Existing booked vendor + paid payment must stay intact throughout
+  const existingQuote = { ...approvedQuote(), id: 'q-booked' };
+  baseWs = send(baseWs, 'approveQuote', null, { ...details, name: 'Booked Florist', category: 'decor', eventIds: ['evt-ceremony'] }, existingQuote, null, 'ven-florist');
+  baseWs = send(baseWs, 'confirmBooking', {
+    vendorId: 'ven-florist',
+    contractTotal: 100,
+    milestones: [{ label: 'Deposit', amount: 100, dueDate: '2027-01-01', payer: 'Synthetic', status: 'Upcoming', reminderEnabled: true }],
+  });
+  const depositPaymentId = baseWs.payments[0]!.id;
+  baseWs = send(baseWs, 'markPaymentPaid', depositPaymentId, 'Synthetic', '2026-12-01');
+  assert.equal(calculateWorkspaceFinancials(baseWs).paidToDate, 100);
+
+  // 1. Reproduce UAT Q3 Studio Lumen payload with "January 15, 2027" & "March 15, 2027"
+  const rawMessage = 'Studio Lumen CAD $2,100 excl 13% HST. Retainer $500 due January 15, 2027; second payment $800 due March 15, 2027; final payment $800 due 30 days before the wedding.';
+  const mapped = mapBackendExtractionToFrontendResult({
+    session: {
+      id: 'sess-lumen',
+      draftQuote: {
+        vendorName: 'Studio Lumen',
+        category: 'photographer',
+        events: ['Ceremony', 'Reception'],
+        quoteKind: 'initial',
+        currency: 'CAD',
+        taxStatus: 'excluded',
+        taxPercent: 13,
+        gratuityStatus: 'unknown',
+        gratuityPercent: null,
+        lineItems: [
+          {
+            label: '8-hour wedding package',
+            pricingType: 'flat',
+            amount: 2100,
+            originalAmount: 2400,
+            chargeType: 'mandatory',
+            sourceExcerpt: 'CAD $2,100',
+          },
+        ],
+        paymentTerms: {
+          depositAmount: 500,
+          methodRule: 'etransfer',
+          milestones: [
+            { label: 'Retainer', amount: 500, dueDate: 'January 15, 2027', sourceExcerpt: 'Retainer $500 due January 15, 2027' },
+            { label: 'Second payment', amount: 800, dueDate: 'March 15, 2027', sourceExcerpt: 'second payment $800 due March 15, 2027' },
+            { label: 'Final payment', amount: 800, relativeDaysBeforeEvent: 30, relativeDeadlineText: '30 days before the wedding' },
+          ],
+        },
+        openQuestions: [],
+      },
+    },
+  }, { sourceType: 'pasted_message', sourceChannel: 'Email', rawText: rawMessage });
+
+  assert.equal(mapped.quote.paymentMilestones?.[0]?.dueDate, '2027-01-15');
+  assert.equal(mapped.quote.paymentMilestones?.[1]?.dueDate, '2027-03-15');
+  assert.equal(mapped.quote.paymentMilestones?.[2]?.dueDate, undefined);
+  assert.equal(mapped.quote.paymentMilestones?.[2]?.relativeDaysBeforeEvent, 30);
+
+  const lumenMeta = {
+    ...details, name: 'UAT Studio Lumen', category: 'photography' as const,
+    eventIds: ['evt-ceremony', 'evt-reception'], isPreferred: false,
+  };
+
+  // Save as Draft works and leaves financials untouched
+  const withDraft = send(baseWs, 'saveDraftQuote', null, lumenMeta, mapped.quote, 'ven-lumen');
+  assert.equal(calculateWorkspaceFinancials(withDraft).projectedSpend, 100);
+  assert.equal(calculateWorkspaceFinancials(withDraft).paidToDate, 100);
+  const savedDraft = withDraft.vendors.find((v) => v.id === 'ven-lumen')!.draftQuote!;
+  assert.equal(savedDraft.paymentMilestones?.[0]?.dueDate, '2027-01-15');
+  assert.equal(savedDraft.paymentMilestones?.[0]?.sourceExcerpt, 'Retainer $500 due January 15, 2027');
+  assert.equal(savedDraft.paymentMilestones?.[1]?.dueDate, '2027-03-15');
+  assert.ok(savedDraft.evidenceSpans.some((e) => e.excerpt === 'CAD $2,100'));
+
+  // Approve Quote succeeds (including direct raw date payload bypassing mapper) and calculates 2,373
+  const approved = send(withDraft, 'approveQuote', 'ven-lumen', { ...lumenMeta, isPreferred: true }, {
+    ...savedDraft,
+    paymentMilestones: [
+      { label: 'Retainer', amount: 500, dueDate: 'January 15, 2027', sourceExcerpt: 'Retainer $500 due January 15, 2027' },
+      { label: 'Second payment', amount: 800, dueDate: 'March 15, 2027', sourceExcerpt: 'second payment $800 due March 15, 2027' },
+      { label: 'Final payment', amount: 800, relativeDaysBeforeEvent: 30, relativeDeadlineText: '30 days before the wedding' },
+    ],
+  });
+  assert.equal(calculateWorkspaceFinancials(approved).projectedSpend, 2473); // $100 Florist + $2,373 Studio Lumen
+  assert.equal(calculateWorkspaceFinancials(approved).paidToDate, 100);
+  const approvedQuoteSaved = approved.vendors.find((v) => v.id === 'ven-lumen')!.quotes[0]!;
+  assert.equal(approvedQuoteSaved.paymentMilestones?.[0]?.dueDate, '2027-01-15');
+  assert.equal(approvedQuoteSaved.paymentMilestones?.[1]?.dueDate, '2027-03-15');
+
+  // 2. Verify multi-event anchor + 3-installment PR #50 reconciliation from saved quote
+  const scheduleUnresolved = deriveBookingScheduleDefaults(approvedQuoteSaved, approved.events, ['evt-ceremony', 'evt-reception'], 2373);
+  assert.equal(scheduleUnresolved.requiresEventAnchorSelection, true);
+  const scheduleResolved = deriveBookingScheduleDefaults(approvedQuoteSaved, approved.events, ['evt-ceremony', 'evt-reception'], 2373, 'evt-reception');
+  assert.equal(scheduleResolved.requiresEventAnchorSelection, false);
+  assert.equal(scheduleResolved.milestones[0]?.dueDate, '2027-01-15');
+  assert.equal(scheduleResolved.milestones[1]?.dueDate, '2027-03-15');
+  assert.equal(scheduleResolved.milestones[2]?.dueDate, '2027-08-12'); // 30 days before 2027-09-11
+  const bookingRows = buildBookingMilestones({
+    contractTotal: 2373, depositAmount: 500, depositDate: '2027-01-15', depositPayer: 'Synthetic',
+    coupleNames: 'Synthetic', balanceHasKnownDate: true, balanceDueDate: '2027-08-12',
+    balanceRelativeLabel: '', balancePayer: 'Unassigned',
+    explicitMilestones: scheduleResolved.milestones.map((m, idx) => (idx === 2 ? { ...m, amount: 1073 } : m)),
+    defaultPayer: 'Synthetic',
+  });
+  const afterBooking = send(approved, 'confirmBooking', { vendorId: 'ven-lumen', contractTotal: 2373, milestones: bookingRows });
+  assert.equal(calculateWorkspaceFinancials(afterBooking).committedSpend, 2473);
+  assert.equal(calculateWorkspaceFinancials(afterBooking).paidToDate, 100);
+
+  // 3. Ambiguous / invalid dates ("03/04/2027", "February 29, 2027") save as draft without changing financials,
+  //    but fail approveQuote with field-level actionable error until corrected in Review.
+  for (const [idx, badDate] of ['03/04/2027', 'February 29, 2027', '2100-02-29', 'January 15'].entries()) {
+    const ambiguousDraft = {
+      ...approvedQuote(),
+      id: `q-bad-${idx}`,
+      paymentMilestones: [{ label: 'Installment 1', amount: 100, dueDate: badDate }],
+    };
+    const vId = `ven-ambig-${idx}`;
+    const draftWs = send(baseWs, 'saveDraftQuote', null, { ...details, name: 'Ambiguous Dates', isPreferred: false }, ambiguousDraft, vId);
+    assert.equal(draftWs.vendors.find((v) => v.id === vId)?.draftQuote?.paymentMilestones?.[0]?.dueDate, badDate);
+    assert.equal(calculateWorkspaceFinancials(draftWs).projectedSpend, 100); // unchanged
+    assert.throws(
+      () => send(draftWs, 'approveQuote', vId, { ...details, name: 'Ambiguous Dates', isPreferred: true }, ambiguousDraft),
+      new RegExp(`Installment 1.*${badDate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
+    );
+    const corrected = { ...ambiguousDraft, paymentMilestones: [{ label: 'Installment 1', amount: 100, dueDate: '2027-03-04' }] };
+    const resolvedWs = send(draftWs, 'approveQuote', vId, { ...details, name: 'Ambiguous Dates', isPreferred: true }, corrected);
+    assert.equal(resolvedWs.vendors.find((v) => v.id === vId)?.quotes[0]?.paymentMilestones?.[0]?.dueDate, '2027-03-04');
+  }
 });

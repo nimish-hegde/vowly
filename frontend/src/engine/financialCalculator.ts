@@ -15,6 +15,8 @@ import type {
 import { findAmbiguousLegacyOvertimeItems } from './legacyOvertimeReview.ts';
 import { hasIncompleteManualPricing } from './manualQuoteDraft.ts';
 import { calculateQuote, hasCompleteCappedBase, roundMoney, type LineItem, type PackageOption, type PricingType, type TaxStatus } from '../../../shared/finance/calculator.ts';
+import { findUnresolvedMilestoneDates, normalizeIsoDate, normalizeQuoteMilestone } from '../../../shared/finance/dates.ts';
+export { findUnresolvedMilestoneDates, normalizeIsoDate, normalizeQuoteMilestone };
 
 export const ONTARIO_HST_RATE = 0.13;
 
@@ -651,6 +653,16 @@ export function calculateQuoteFinancials(
       'Review flagged source evidence warnings against the original document before approving.'
     );
   }
+  const activePackageOption = getSelectedPackageOption(quote).selectedPackage;
+  const activeMilestones =
+    activePackageOption?.paymentMilestones && activePackageOption.paymentMilestones.length > 0
+      ? activePackageOption.paymentMilestones
+      : quote.paymentMilestones;
+  for (const unresolved of findUnresolvedMilestoneDates(activeMilestones)) {
+    blockingReasons.push(
+      `Confirm a valid due date (YYYY-MM-DD) or convert "${unresolved.label}" ("${unresolved.rawDueDate}") to relative / TBD before approving.`
+    );
+  }
 
   let brochureSavings: QuoteCalculationResult['brochureSavings'] = null;
   if (quote.brochureReference) {
@@ -889,94 +901,6 @@ export function getVendorBookingEligibility(
 }
 
 export const DEFAULT_DEPOSIT_ALREADY_PAID = false;
-
-const MONTH_MAP: Record<string, number> = {
-  jan: 1,
-  january: 1,
-  feb: 2,
-  february: 2,
-  mar: 3,
-  march: 3,
-  apr: 4,
-  april: 4,
-  may: 5,
-  jun: 6,
-  june: 6,
-  jul: 7,
-  july: 7,
-  aug: 8,
-  august: 8,
-  sep: 9,
-  sept: 9,
-  september: 9,
-  oct: 10,
-  october: 10,
-  nov: 11,
-  november: 11,
-  dec: 12,
-  december: 12,
-};
-
-/**
- * Parses an ISO date ("2027-08-13") or human-readable date ("August 13, 2027",
- * "Aug 13, 2027", "13 August 2027") into a canonical YYYY-MM-DD string.
- * Returns null if the input is empty or not a concrete calendar date.
- */
-export function normalizeIsoDate(raw: string | undefined | null): string | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-
-  const isoMatch = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-  if (isoMatch) {
-    const y = Number(isoMatch[1]);
-    const m = Number(isoMatch[2]);
-    const d = Number(isoMatch[3]);
-    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-      return formatPaymentDate(y, m, d);
-    }
-  }
-
-  const slashMatch = trimmed.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/);
-  if (slashMatch) {
-    const y = Number(slashMatch[1]);
-    const m = Number(slashMatch[2]);
-    const d = Number(slashMatch[3]);
-    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-      return formatPaymentDate(y, m, d);
-    }
-  }
-
-  // "August 13, 2027" or "Aug 13 2027"
-  const mdyMatch = trimmed.match(/^([A-Za-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})$/);
-  if (mdyMatch) {
-    const m = MONTH_MAP[mdyMatch[1].toLowerCase()];
-    const d = Number(mdyMatch[2]);
-    const y = Number(mdyMatch[3]);
-    if (m && d >= 1 && d <= 31) {
-      return formatPaymentDate(y, m, d);
-    }
-  }
-
-  // "13 August 2027"
-  const dmyMatch = trimmed.match(/^(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+)\.?,?\s+(\d{4})$/);
-  if (dmyMatch) {
-    const d = Number(dmyMatch[1]);
-    const m = MONTH_MAP[dmyMatch[2].toLowerCase()];
-    const y = Number(dmyMatch[3]);
-    if (m && d >= 1 && d <= 31) {
-      return formatPaymentDate(y, m, d);
-    }
-  }
-
-  return null;
-}
-
-function formatPaymentDate(year: number, month: number, day: number): string | null {
-  const iso = [String(year).padStart(4, '0'), String(month).padStart(2, '0'), String(day).padStart(2, '0')].join('-');
-  const date = new Date(iso);
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === iso ? iso : null;
-}
 
 export type PaymentDueStatus = 'paid' | 'overdue' | 'due_today' | 'upcoming' | 'undated';
 
