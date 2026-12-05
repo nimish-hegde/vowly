@@ -244,6 +244,7 @@ test('text inference uses current workspace access and a reservation before any 
   let reserveState: ExtractionReservation = 'reserved';
   let enabled = true;
   let fail = false;
+  let noQuote = false;
   let calls = 0;
   const { request, session, removeTester } = await setup(t, {
     assets: { page: '', assets: new Map() },
@@ -261,6 +262,7 @@ test('text inference uses current workspace access and a reservation before any 
           calls++;
           assert.equal(text, '  Synthetic catering quote  ');
           if (fail) throw new Error('Sensitive provider exception');
+          if (noQuote) return { quote: null, actualMicros: null };
           return { quote, actualMicros: 120, sourceWarnings: ['Synthetic warning'] };
         },
       },
@@ -316,9 +318,20 @@ test('text inference uses current workspace access and a reservation before any 
   assert.doesNotMatch(await failed.text(), /Sensitive provider exception/);
   assert.equal((await post(uncertain)).status, 409);
   assert.deepEqual(charges, [120]);
+  fail = false;
+  noQuote = true;
+  const terminal = { ...body, requestId: randomUUID() };
+  const terminalFailure = await post(terminal);
+  assert.equal(terminalFailure.status, 502);
+  assert.equal((await terminalFailure.json() as { failedRequestId: string }).failedRequestId, terminal.requestId);
+  assert.equal((await post(terminal)).status, 409);
+  assert.deepEqual(charges, [120]);
+  noQuote = false;
+  assert.equal((await post({ ...terminal, requestId: randomUUID() })).status, 200);
+  assert.deepEqual(charges, [120, 120]);
   removeTester();
   assert.equal((await post(body)).status, 401);
-  assert.equal(calls, 2);
+  assert.equal(calls, 4);
 });
 
 test('pilot multimodal extraction checks private bytes, deduplicates dispatch and permits a proven safe retry', async (t) => {

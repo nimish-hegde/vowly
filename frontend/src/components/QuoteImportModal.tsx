@@ -249,6 +249,12 @@ export function QuoteImportModal({
   const [removingReviewAttachment, setRemovingReviewAttachment] = useState(false);
   const [removeReviewAttachmentError, setRemoveReviewAttachmentError] = useState<string | null>(null);
   const [sourceImageError, setSourceImageError] = useState(false);
+  const extractionRecovery = useRef<{
+    workspaceId: string;
+    text: string;
+    attachment: PilotQuoteAttachmentRef | null;
+    error: string;
+  } | null>(null);
   const pilotRequestIds = useRef(new Map<string, string>());
   const completedPilotRequests = useRef(new Set<string>());
   const pilotRequest = useRef<AbortController | null>(null);
@@ -331,6 +337,7 @@ export function QuoteImportModal({
   useEffect(() => () => {
     pilotRequestIds.current.clear();
     completedPilotRequests.current.clear();
+    extractionRecovery.current = null;
   }, [activeWorkspace.id]);
 
   // Rotate playful loading messages while extracting
@@ -435,6 +442,18 @@ export function QuoteImportModal({
     setSourceImageError(false);
 
     if (isPilot) {
+      const recovery = extractionRecovery.current;
+      extractionRecovery.current = null;
+      if (recovery?.workspaceId === activeWorkspace.id) {
+        const attachment = recovery.attachment;
+        setPilotUploadedAttachment(attachment);
+        setSourceType(attachment ? (attachment.mimeType === 'application/pdf' ? 'pdf' : 'screenshot') : 'pasted_message');
+        setSourceChannel(attachment ? 'Private quote attachment' : 'WhatsApp / Email message');
+        setSelectedPresetId(undefined);
+        setRawText(recovery.text);
+        setExtractError(recovery.error);
+        return;
+      }
       const pending = loadPendingPilotUpload(activeWorkspace.id);
       const alreadyLinked = Boolean(
         pending &&
@@ -708,6 +727,11 @@ export function QuoteImportModal({
 
   const handleDismissModal = async () => {
     if (uploadingAttachment || removingPilotUpload) return;
+    if (isPilot && step === 'input' && extractError) {
+      extractionRecovery.current = { workspaceId: activeWorkspace.id, text: rawText, attachment: selectedPilotAttachment ?? null, error: extractError };
+      onClose();
+      return;
+    }
     if (!isPilot || !pilotUploadedAttachment) {
       onClose();
       return;
@@ -1582,7 +1606,7 @@ export function QuoteImportModal({
                           disabled={!pilotShareApproved || !pilotSourceValid || pilotRequestComplete || uploadingAttachment || removingPilotUpload}
                           className="rounded-xl bg-[#486755] px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50"
                         >
-                          {pilotRequestComplete ? 'Extraction already requested' : priorPilotRequest ? 'Check extraction request' : 'Analyze quote with AI'}
+                          {pilotRequestComplete ? 'Extraction already requested' : priorPilotRequest ? 'Check extraction request' : extractError ? 'Retry extraction' : 'Analyze quote with AI'}
                         </button>
                       )}
                     </div>

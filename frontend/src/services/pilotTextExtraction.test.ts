@@ -63,6 +63,17 @@ test('transport errors keep the request reusable and give a manual path', async 
   assert.equal(bodies[0], bodies[1]);
 });
 
+test('only an application-confirmed 502 permits a fresh attempt', async (t) => {
+  let failure: object = {};
+  t.mock.method(globalThis, 'fetch', async () => Response.json(failure, { status: 502 }));
+  const attempt = () => extractPilotText('workspace-a', 'request-a', 'Synthetic quote', new AbortController().signal);
+  await assert.rejects(attempt(), /could not be confirmed/);
+  failure = { failedRequestId: 'another-request' };
+  await assert.rejects(attempt(), /could not be confirmed/);
+  failure = { failedRequestId: 'request-a' };
+  await assert.rejects(attempt(), PilotExtractionRetrySafe);
+});
+
 test('document extraction maps the existing file reference to a draft with unacknowledged evidence', async (t) => {
   const attachment = { attachmentId: 'file-a', fileName: 'synthetic.pdf', mimeType: 'application/pdf' as const, sizeBytes: 64 };
   const text = 'Synthetic accompanying note';
