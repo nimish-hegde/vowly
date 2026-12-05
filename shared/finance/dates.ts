@@ -140,7 +140,8 @@ export type MilestoneDeadlineEdit =
   | { kind: 'relative'; text: string }
   | { kind: 'clear' };
 
-const RELATIVE_DAYS_BEFORE_PATTERN = /^\s*(\d{1,4})\s*(?:days?|d)\s+(?:before|prior(?:\s+to)?)\b/i;
+const RELATIVE_EVENT_DEADLINE_PATTERN =
+  /^\s*(\d{1,4})\s*(?:days?|d)\s+(?:before|prior(?:\s+to)?)\s+(?:the\s+)?(?:wedding|event)(?:\s+(?:date|day))?\s*\.?\s*$/i;
 
 /**
  * Transitions a milestone deadline between exact calendar date, relative/TBD text,
@@ -176,7 +177,7 @@ export function applyMilestoneDeadlineEdit<
     return base;
   }
   base.relativeDeadlineText = edit.text;
-  const daysMatch = edit.text.match(RELATIVE_DAYS_BEFORE_PATTERN);
+  const daysMatch = edit.text.match(RELATIVE_EVENT_DEADLINE_PATTERN);
   if (daysMatch) {
     const days = Number(daysMatch[1]);
     if (Number.isSafeInteger(days) && days >= 0) {
