@@ -330,3 +330,89 @@ test('F5 staffing additive groups, repeated references, included+extra, mixed op
     assert.equal(blocked.imported.unconfirmedFees[0]?.mandatory, true, blockedExcerpt);
   }
 });
+
+test('F5 negotiated team-total vs per-unit and hourly team vs individual bases preserve frontend/backend parity', () => {
+  const runCase = (rawMessage: string, lineItems: unknown[]) => {
+    const raw = {
+      vendorName: 'Synthetic Bar Co.',
+      category: 'catering',
+      events: [],
+      quoteKind: 'initial',
+      currency: 'CAD',
+      taxStatus: 'included',
+      gratuityStatus: 'included',
+      lineItems,
+      openQuestions: [],
+    };
+    const validated = validateExtractedQuote(normalizeProviderResponse(raw), rawMessage);
+    assert.equal(validated.valid, true, JSON.stringify(validated));
+    const quote = validated.quote!;
+    const imported = importQuote({
+      id: 'parity-staffing-basis',
+      modality: 'text',
+      rawMessage,
+      mockExtraction: quote as BenchmarkCase['mockExtraction'],
+      calcContext: { guestCount: 150 },
+      expected: { category: 'catering', currency: 'CAD', quoteKind: 'initial', knownSubtotal: 0, unknownItemLabels: [] },
+    });
+    const backend = calculateQuoteTotal(quote, { guestCount: 150 });
+    const frontend = calculateQuoteFinancials(imported, [], [], 150);
+    assert.equal(frontend.preTaxTotal, backend.knownSubtotal, rawMessage);
+    assert.equal(frontend.negotiatedSavings, backend.negotiatedSavings, rawMessage);
+    return { quote, imported, backend, frontend };
+  };
+
+  // Exact reproduction: $250 total for 2 bartenders, normally $300 each -> $250, NOT $500
+  const repro = runCase(
+    '$250 total for 2 bartenders, normally $300 each',
+    [{ label: 'Bartenders', pricingType: 'flat', amount: 250, sourceExcerpt: '$250 total for 2 bartenders, normally $300 each' }],
+  );
+  assert.equal(repro.backend.knownSubtotal, 250);
+  assert.equal(repro.frontend.canApprove, true);
+  assert.equal(repro.frontend.isEstimateComplete, true);
+
+  // Historical before active: Normally $300 each, now $250 total for 2 bartenders -> $250
+  const reverseOrder = runCase(
+    'Normally $300 each, now $250 total for 2 bartenders',
+    [{ label: 'Bartenders', pricingType: 'flat', amount: 250, originalAmount: 300, sourceExcerpt: 'Normally $300 each, now $250 total for 2 bartenders' }],
+  );
+  assert.equal(reverseOrder.backend.knownSubtotal, 250);
+  assert.equal(reverseOrder.frontend.canApprove, true);
+
+  // Per-person active vs historical team total -> $500 (no bogus savings from total)
+  const perUnitVsHistTotal = runCase(
+    '2 bartenders at $250 each, normally $600 total',
+    [{ label: 'Bartenders', pricingType: 'flat', amount: 250, quantity: 2, originalAmount: 600, sourceExcerpt: '2 bartenders at $250 each, normally $600 total' }],
+  );
+  assert.equal(perUnitVsHistTotal.backend.knownSubtotal, 500);
+  assert.equal(perUnitVsHistTotal.backend.negotiatedSavings, 0);
+  assert.equal(perUnitVsHistTotal.frontend.canApprove, true);
+
+  // Team hourly vs individual hourly
+  const hourlyTeam = runCase(
+    'Normally $120/hour team rate, now $100/hour team rate for 2 photographers for 5 hours',
+    [{ label: 'Photographers', pricingType: 'per_hour', amount: 100, hours: 5, quantity: 5, originalAmount: 120, sourceExcerpt: 'Normally $120/hour team rate, now $100/hour team rate for 2 photographers for 5 hours' }],
+  );
+  assert.equal(hourlyTeam.backend.knownSubtotal, 500);
+  assert.equal(hourlyTeam.backend.negotiatedSavings, 100);
+  assert.equal(hourlyTeam.frontend.canApprove, true);
+
+  const hourlyPerUnit = runCase(
+    'Normally $100/hour team rate, now $45/hour each for 2 bartenders for 5 hours',
+    [{ label: 'Bartenders', pricingType: 'per_hour', amount: 45, hours: 5, quantity: 10, sourceExcerpt: 'Normally $100/hour team rate, now $45/hour each for 2 bartenders for 5 hours' }],
+  );
+  assert.equal(hourlyPerUnit.backend.knownSubtotal, 450);
+  assert.equal(hourlyPerUnit.frontend.canApprove, true);
+
+  // Ambiguous/conflicting pricing bases -> draft valid, approval blocked
+  for (const [text, pricingType, amount, extra] of [
+    ['2 bartenders at $250 each, normally $300 per hour each', 'flat', 250, { quantity: 2, originalAmount: 300 }],
+    ['2 bartenders: $250', 'flat', 250, {}],
+    ['2 bartenders at $100/hour for 5 hours', 'per_hour', 100, { hours: 5 }],
+  ] as const) {
+    const blocked = runCase(text, [{ label: 'Bartenders', pricingType, amount, ...extra, sourceExcerpt: text }]);
+    assert.equal(blocked.backend.knownSubtotal, 0, text);
+    assert.equal(blocked.frontend.canApprove, false, text);
+    assert.equal(blocked.frontend.isEstimateComplete, false, text);
+  }
+});

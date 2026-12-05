@@ -526,3 +526,123 @@ test('F5 distinguishes additive staffing groups, repeated references, included b
     assert.equal(calculateQuoteTotal(res.quote!).isEstimateComplete, false);
   }
 });
+
+test('F5 independently classifies active and historical staffing pricing bases across team totals, per-unit, hourly, and ambiguous rates', () => {
+  const buildQuote = (lineItems: unknown[], rawMessage: string) => {
+    const raw = {
+      vendorName: 'Synthetic Bar Co.',
+      category: 'catering',
+      events: [],
+      quoteKind: 'initial',
+      currency: 'CAD',
+      taxStatus: 'included',
+      gratuityStatus: 'included',
+      lineItems,
+      openQuestions: [],
+    };
+    return validateExtractedQuote(normalizeProviderResponse(raw), rawMessage);
+  };
+
+  // 1. Negotiated team total vs original per-person rate ($250 total, NOT $500)
+  for (const text of [
+    '$250 total for 2 bartenders, normally $300 each',
+    'Normally $300 each, now $250 total for 2 bartenders',
+  ]) {
+    for (const orig of [undefined, 300]) {
+      const res = buildQuote([
+        { label: 'Bartenders', pricingType: 'flat', amount: 250, ...(orig ? { originalAmount: orig } : {}), sourceExcerpt: text },
+      ], text);
+      assert.equal(res.valid, true, text);
+      assert.equal(res.quote?.lineItems[0]?.pricingType, 'flat', text);
+      assert.equal(res.quote?.lineItems[0]?.quantity, undefined, text);
+      assert.equal(res.quote?.lineItems[0]?.originalAmount, undefined, text);
+      assert.equal(calculateQuoteTotal(res.quote!).knownSubtotal, 250, text);
+    }
+  }
+  const discountedCrossText = '$350 total for 2 bartenders, normally $200 each';
+  const discountedCross = buildQuote([
+    { label: 'Bartenders', pricingType: 'flat', amount: 350, sourceExcerpt: discountedCrossText },
+  ], discountedCrossText);
+  assert.equal(calculateQuoteTotal(discountedCross.quote!).knownSubtotal, 350);
+
+  // 2. Negotiated per-person rate vs original team total
+  for (const text of [
+    '2 bartenders at $250 each, normally $600 total',
+    '2 bartenders at $250 each, normally $300 total',
+    'Normally $600 total for 2 bartenders, now $250 each',
+  ]) {
+    const res = buildQuote([
+      { label: 'Bartenders', pricingType: 'flat', amount: 250, quantity: 2, sourceExcerpt: text },
+    ], text);
+    assert.equal(res.valid, true, text);
+    assert.equal(res.quote?.lineItems[0]?.quantity, 2, text);
+    assert.equal(res.quote?.lineItems[0]?.originalAmount, undefined, text);
+    assert.equal(calculateQuoteTotal(res.quote!).knownSubtotal, 500, text);
+    assert.equal(calculateQuoteTotal(res.quote!).negotiatedSavings, 0, text);
+  }
+
+  // 3. Team totals with explicit staffing counts
+  for (const text of [
+    '$500 team rate for 2 bartenders',
+    '$500 flat fee for 2 photographers',
+    '$500 package price for 3 servers',
+  ]) {
+    const roleLabel = text.includes('photographer') ? 'Photographers' : text.includes('server') ? 'Servers' : 'Bartenders';
+    const res = buildQuote([
+      { label: roleLabel, pricingType: 'flat', amount: 500, sourceExcerpt: text },
+    ], text);
+    assert.equal(res.valid, true, text);
+    assert.equal(res.quote?.lineItems[0]?.quantity, undefined, text);
+    assert.equal(calculateQuoteTotal(res.quote!).knownSubtotal, 500, text);
+  }
+
+  // 4. Hourly team rates vs individual hourly rates (and historical before/after active)
+  const teamHourlyCrossText = '2 photographers at $100/hour team rate for 5 hours, normally $80/hour each';
+  const teamHourlyCross = buildQuote([
+    { label: 'Photographers', pricingType: 'per_hour', amount: 100, hours: 5, quantity: 5, sourceExcerpt: teamHourlyCrossText },
+  ], teamHourlyCrossText);
+  assert.equal(teamHourlyCross.quote?.lineItems[0]?.quantity, 5);
+  assert.equal(teamHourlyCross.quote?.lineItems[0]?.originalAmount, undefined);
+  assert.equal(calculateQuoteTotal(teamHourlyCross.quote!).knownSubtotal, 500);
+
+  const wrongTeamHourly = buildQuote([
+    { label: 'Photographers', pricingType: 'per_hour', amount: 100, hours: 5, quantity: 10, sourceExcerpt: '2 photographers, team rate $100 per hour for 5 hours' },
+  ], '2 photographers, team rate $100 per hour for 5 hours');
+  assert.equal(wrongTeamHourly.quote?.lineItems[0]?.pricingType, 'unknown');
+  assert.equal(wrongTeamHourly.quote?.lineItems[0]?.amount, null);
+
+  const teamHourlyNegotiatedText = 'Normally $120/hour team rate, now $100/hour team rate for 2 photographers for 5 hours';
+  const teamHourlyNegotiated = buildQuote([
+    { label: 'Photographers', pricingType: 'per_hour', amount: 100, hours: 5, originalAmount: 120, sourceExcerpt: teamHourlyNegotiatedText },
+  ], teamHourlyNegotiatedText);
+  assert.equal(teamHourlyNegotiated.quote?.lineItems[0]?.quantity, 5);
+  assert.equal(teamHourlyNegotiated.quote?.lineItems[0]?.originalAmount, 120);
+  assert.equal(calculateQuoteTotal(teamHourlyNegotiated.quote!).knownSubtotal, 500);
+  assert.equal(calculateQuoteTotal(teamHourlyNegotiated.quote!).negotiatedSavings, 100);
+
+  const indivHourlyCrossText = 'Normally $100/hour team rate, now $45/hour each for 2 bartenders for 5 hours';
+  const indivHourlyCross = buildQuote([
+    { label: 'Bartenders', pricingType: 'per_hour', amount: 45, hours: 5, quantity: 10, sourceExcerpt: indivHourlyCrossText },
+  ], indivHourlyCrossText);
+  assert.equal(indivHourlyCross.quote?.lineItems[0]?.quantity, 10);
+  assert.equal(indivHourlyCross.quote?.lineItems[0]?.originalAmount, undefined);
+  assert.equal(calculateQuoteTotal(indivHourlyCross.quote!).knownSubtotal, 450);
+
+  // 5. Ambiguous or conflicting pricing bases block approval cleanly
+  for (const [text, pricingType, amount, extra] of [
+    ['2 bartenders at $250 each, normally $300 per hour each', 'flat', 250, { quantity: 2, originalAmount: 300 }],
+    ['2 bartenders at $250 total each', 'flat', 250, {}],
+    ['2 bartenders at $100/hour for 5 hours', 'per_hour', 100, { hours: 5 }],
+    ['2 bartenders: $250', 'flat', 250, {}],
+    ['$250 for 2 bartenders, normally $300 each', 'flat', 250, {}],
+  ] as const) {
+    const res = buildQuote([
+      { label: 'Bartenders', pricingType, amount, ...extra, sourceExcerpt: text },
+    ], text);
+    assert.equal(res.valid, true, text);
+    assert.equal(res.quote?.lineItems[0]?.pricingType, 'unknown', text);
+    assert.equal(res.quote?.lineItems[0]?.amount, null, text);
+    assert.equal(res.quote?.lineItems[0]?.quantity, undefined, text);
+    assert.equal(calculateQuoteTotal(res.quote!).isEstimateComplete, false, text);
+  }
+});
