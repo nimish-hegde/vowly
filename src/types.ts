@@ -59,6 +59,8 @@ export interface LineItem extends GuestPricingFacts {
   pricingType: PricingType;
   /** Numeric price in the quote's currency, percentage value for 'percentage', or null when included or unknown/TBD. */
   amount: number | null;
+  /** Confirmed billable units for a fixed charge, or total staff-hours for hourly staffing. */
+  quantity?: number;
   /** Minimum guest count that applies to this item (e.g., 150-person minimum). */
   minGuests?: number;
   /** Base cap or included guest count, and the starting threshold for extra-guest charges. */

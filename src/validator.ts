@@ -1,3 +1,4 @@
+import { normalizeStaffingPricing } from './staffing-pricing.ts';
 import { EXTRA_GUEST_LABEL_PATTERN, EXTRA_GUEST_TREATMENTS, GUEST_PRICING_GROUP_PATTERN } from '../shared/finance/calculator.ts';
 import type {
   ChargeRequirement,
@@ -147,12 +148,13 @@ export function validateExtractedQuote(
   const hasAttachments = options?.hasAttachments === true;
   const rawNorm = !hasAttachments && rawMessage && rawMessage.trim() ? normalizeText(rawMessage) : undefined;
 
-  // Validate lineItems
-  if (!Array.isArray(raw.lineItems)) {
-    schemaErrors.push('lineItems must be an array');
-  } else {
-    raw.lineItems.forEach((entry, idx) => {
-      const path = `lineItems[${idx}]`;
+  function validateLines(lines: unknown, field: string) {
+    if (!Array.isArray(lines)) {
+      schemaErrors.push(field + ' must be an array');
+      return;
+    }
+    lines.forEach((entry, idx) => {
+      const path = field + '[' + idx + ']';
       if (!isObject(entry)) {
         schemaErrors.push(`${path} must be an object`);
         return;
@@ -185,6 +187,10 @@ export function validateExtractedQuote(
         schemaErrors.push(`${path}.extraGuestTreatment is invalid`);
       }
       checkOptionalNumber(entry, 'ratioGuests', path, schemaErrors);
+      if (entry.quantity !== undefined && (!isFiniteNumber(entry.quantity) || entry.quantity <= 0 ||
+          (entry.pricingType !== 'flat' && entry.pricingType !== 'per_hour'))) {
+        schemaErrors.push(path + '.quantity must be positive and applies only to flat or hourly items');
+      }
       checkOptionalNumber(entry, 'hours', path, schemaErrors);
       checkOptionalNumber(entry, 'percentageRate', path, schemaErrors);
       checkOptionalNumber(entry, 'customBasisAmount', path, schemaErrors);
@@ -269,6 +275,8 @@ export function validateExtractedQuote(
     });
   }
 
+  validateLines(raw.lineItems, 'lineItems');
+
   // Validate optional packages (mutually exclusive tiers)
   if (raw.packages !== undefined && raw.packages !== null) {
     if (!Array.isArray(raw.packages)) {
@@ -318,6 +326,7 @@ export function validateExtractedQuote(
             `${path}.gratuityStatus is invalid (got ${String(pkg.gratuityStatus)})`,
           );
         }
+        if (pkg.fees !== undefined) validateLines(pkg.fees, path + '.fees');
         if (typeof pkg.sourceExcerpt !== 'string' || pkg.sourceExcerpt.trim() === '') {
           if (hasAttachments && typeof pkg.pageReference === 'string' && pkg.pageReference.trim() !== '') {
             sourceErrors.push(
@@ -407,9 +416,13 @@ export function validateExtractedQuote(
   const parsed = schemaErrors.length === 0 ? raw as unknown as ExtractedQuote : undefined;
   // Keep a newly extracted draft editable when semantic facts are missing. The
   // calculator must not fall back to legacy label matching for these charges.
-  const quote = options?.requireGuestPricing && parsed ? {
+  const quote = parsed ? {
     ...parsed,
-    lineItems: parsed.lineItems.map((line): LineItem => {
+    packages: parsed.packages?.map((pkg) => Array.isArray(pkg.fees)
+      ? { ...pkg, fees: pkg.fees.map(normalizeStaffingPricing) } : pkg),
+    lineItems: parsed.lineItems.map((item): LineItem => {
+      const line = normalizeStaffingPricing(item);
+      if (!options?.requireGuestPricing) return line;
       if ((line.pricingType === 'per_extra_guest' && !line.extraGuestTreatment) ||
           ((line.pricingType === 'per_person' || line.pricingType === 'flat') &&
             line.guestThreshold != null && !line.guestPricingGroup) ||

@@ -136,6 +136,7 @@ Follow these rules strictly:
       c) ADDITIVE: For "$75/person for all guests, plus $10 per guest above 120", leave the base uncapped. Emit the extra fee as a "per_extra_guest" row with "guestThreshold": 120 and "extraGuestTreatment": "additive", even when the extra rate equals the base rate. Link it to the base only if it is part of the same service. An independent fee does not require a base.
       d) AMBIGUOUS TIER / EXTRA-GUEST PRICING: If a quote mentions an extra-guest rate or threshold but does NOT make clear whether it replaces the base per-person rate above N or adds on top of it (or omits the threshold N), NEVER guess. Emit "pricingType": "unknown" and "amount": null for the ambiguous extra-guest charge (or "conflictingOptions" if two rates conflict for the same guests) and add an "openQuestions" entry with "reason": "ambiguous_rule".
    - CONDITIONAL OVERTIME / ADDITIONAL HOURS: When a quote includes a base coverage duration (e.g., "$900 for 5 hours") and also lists an additional/overtime hourly rate (e.g., "$250 per additional hour"), extract the additional hourly rate with "pricingType": "per_hour", "chargeType": "conditional", and OMIT "hours" (do NOT set "hours": 1 unless the couple explicitly requested 1 overtime hour).
+   - STAFFING: Distinguish fixed crew counts, total flat fees, hourly rates, included services, optional staff, and explicit guest ratios. For "$250 per bartender, 2 required", use "flat", "amount": 250 and "quantity": 2. For a per-staff-hour rate, extract the rate and the stated duration; quote the staff count and duration verbatim in the same sourceExcerpt. Never use ratioGuests unless the source explicitly defines a guest block per unit. Unknown counts, conflicting requirements or missing hours stay unknown. Preserve optional status and source evidence.
    - When a fee scales by guest count blocks (for example, "$250 each, 1 required per 75 guests" or "$495 each, up to 150 guests per bartender"), use "pricingType": "per_guest_ratio", set "amount" to the per-unit price, set "ratioGuests" to the guest block size, and set "unitLabel" (e.g., "bartender"). Do NOT use "flat".
    - When a per-person rate has a guest minimum (e.g., "150-person minimum"), set "minGuests" on the line item (or package) and in "venueDetails.minGuests". NEVER copy "maxCapacity" (e.g., "max 190 guests", "fits up to 200") into "minGuests". Only set "minGuests" when the source explicitly states a minimum guest count or minimum guarantee.
    - Preserve structured "inclusions" with plain-language "name", optional "quantity", "unit", "durationHours", and "sourceExcerpt" where stated (e.g., 4 appetizers, 3 main dishes, 6 hours of photography, online gallery). Never output internal schema or snake_case tokens (such as "photography_coverage", "deliverables", or "included") in "name" or "unit". When a team member or service has its own coverage duration (e.g., "Second photographer for 5 hours"), set "name": "Second photographer", "quantity": 1, "unit": "photographer", and "durationHours": 5.
@@ -276,6 +277,7 @@ const GEMINI_RESPONSE_SCHEMA = {
           extraGuestTreatment: { type: 'STRING', enum: ['replacement', 'additive', 'restatement', 'unresolved'] },
           packageId: { type: 'STRING' },
           ratioGuests: { type: 'NUMBER' },
+          quantity: { type: 'NUMBER' },
           unitLabel: { type: 'STRING' },
           hours: { type: 'NUMBER' },
           percentageRate: { type: 'NUMBER' },
@@ -449,6 +451,7 @@ export const OLLAMA_RESPONSE_SCHEMA = {
           guestPricingGroup: { type: 'string' },
           extraGuestTreatment: { type: 'string', enum: ['replacement', 'additive', 'restatement', 'unresolved'] },
           ratioGuests: { type: 'number' },
+          quantity: { type: 'number' },
           hours: { type: 'number' },
           chargeType: { type: 'string', enum: ['mandatory', 'conditional', 'optional'] },
           optionalAddon: { type: 'boolean' },
@@ -752,7 +755,7 @@ export function normalizeProviderResponse(parsed: unknown): unknown {
       (typeof singlePackage.includedGuests === 'number' || typeof singlePackage.extraGuestRate === 'number');
     // Untiered single-package quotes can still be flattened.
     // If the model put a single package in packages[], fold it into lineItems only if not already duplicated.
-    if (singlePackage && !keepFlatGuestPackage && Array.isArray(obj.lineItems)) {
+    if (singlePackage && !keepFlatGuestPackage && !(Array.isArray(singlePackage.fees) && singlePackage.fees.length) && Array.isArray(obj.lineItems)) {
       const onlyPkg = obj.packages[0] as Record<string, unknown>;
       // Propagate package-level tax/gratuity onto top-level ONLY when top-level was unset/unknown
       if (

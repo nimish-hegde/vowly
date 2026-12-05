@@ -439,7 +439,9 @@ function formatPricedLine(line: ReturnType<typeof calculateQuote>['lines'][numbe
         : `${item.amount}% of ${basis.label} ($${basis.amount.toLocaleString('en-CA')})`;
     }
     case 'flat':
-      return item.amount === null ? 'Base package price unconfirmed (TBD)' : `${price} fixed`;
+      if (item.amount === null) return 'Base package price unconfirmed (TBD)';
+      return item.quantity !== undefined && item.quantity !== 1
+        ? price + ' × ' + item.quantity + ' units' : price + ' fixed';
   }
 }
 
