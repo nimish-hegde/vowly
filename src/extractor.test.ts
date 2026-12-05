@@ -1,3 +1,5 @@
+import { validateExtractedQuote } from './validator.ts';
+import { buildPilotGeminiTextRequest } from './extractor.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { calculateQuoteTotal } from './calculator.ts';
@@ -366,4 +368,18 @@ test('F1: normalizeProviderResponse normalizes unambiguous milestone dates and p
   assert.equal(normalized.packages?.[0]?.paymentTerms?.milestones?.[1]?.dueDate, '03/04/2027');
   assert.equal(normalized.packages?.[1]?.paymentTerms?.milestones?.[0]?.dueDate, '2028-02-29');
   assert.equal(normalized.packages?.[1]?.paymentTerms?.milestones?.[1]?.dueDate, 'February 29, 2027');
+});
+
+test('F5 preserves and validates staffing quantities and document evidence in package fees', () => {
+  assert.equal(buildPilotGeminiTextRequest('Synthetic', 512).generationConfig.responseSchema.properties.lineItems.items.properties.quantity.type, 'NUMBER');
+  const sourceExcerpt = '$50/hour per bartender, 2 bartenders, 5 hours';
+  const line = { label: 'Bartender', pricingType: 'per_guest_ratio', ratioGuests: 1, amount: 50, sourceExcerpt, pageReference: 'Page 2' };
+  const raw = { vendorName: 'Synthetic Staffing', category: 'catering', events: [], quoteKind: 'initial',
+    currency: 'CAD', taxStatus: 'included', gratuityStatus: 'included', lineItems: [], openQuestions: [],
+    packages: [{ id: 'pkg', name: 'Reception', pricingType: 'flat', amount: 1000, sourceExcerpt: 'Reception package', fees: [line] }] };
+  const output = validateExtractedQuote(normalizeProviderResponse(raw), '', { hasAttachments: true });
+  assert.equal(output.valid, true, JSON.stringify(output));
+  assert.deepEqual(output.quote?.packages?.[0]?.fees?.[0], {
+    ...line, pricingType: 'per_hour', ratioGuests: undefined, quantity: 10, hours: undefined,
+  });
 });

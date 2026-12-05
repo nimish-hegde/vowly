@@ -764,6 +764,7 @@ interface BackendLineItem {
   extraGuestTreatment?: Quote['lineItems'][number]['extraGuestTreatment'];
   packageId?: string;
   ratioGuests?: number;
+  quantity?: number;
   unitLabel?: string;
   hours?: number;
   percentageRate?: number;
@@ -1118,7 +1119,7 @@ export function mapBackendExtractionToFrontendResult(
         description: item.sourceExcerpt || 'Optional add-on',
         pricePreTax: addOnModel === 'percentage' ? (item.percentageRate ?? item.amount) : item.amount,
         pricingModel: addOnModel,
-        quantity: addOnModel === 'hourly' ? item.hours : undefined,
+        quantity: item.quantity ?? (addOnModel === 'hourly' ? item.hours : undefined),
         ratioDivisor: item.ratioGuests,
         unitLabel: item.unitLabel,
         minGuests: item.minGuests ?? (inheritedMinimum ? options?.pkgContext?.minGuests : undefined),
@@ -1144,6 +1145,7 @@ export function mapBackendExtractionToFrontendResult(
       pricingModel,
       unitPrice: pricingModel === 'percentage' ? (item.percentageRate ?? item.amount) : item.amount,
       extractedHours: item.hours,
+      quantity: item.quantity,
       chargeType: item.chargeType,
       sourceExcerpt: item.sourceExcerpt,
       ratioDivisor: item.ratioGuests,

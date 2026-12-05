@@ -698,7 +698,7 @@ function calculateLineItem(
       if (cap !== undefined && (!validGuestCount(cap) || cap === 0 || (item.minGuests ?? 0) > cap)) {
         return { total: null, pricingRuleError: true, note: 'Invalid included guest threshold' };
       }
-      return { total: workspace ? total(units) : item.amount, units,
+      return { total: total(units), units,
         ...(uncovered ? { pricingRuleError: true, note: coverageNote } : {}) };
     }
     case 'per_person': {
@@ -964,7 +964,8 @@ export function calculateQuote(quote: QuoteFacts, ctx: QuoteScenario = {}) {
       : item;
     const result = price(billableItem);
     if (selected && result.pricingRuleError) unresolvedAddOnPricingRuleCount += 1;
-    const amount = item.pricingType === 'flat' ? item.amount : roundMoney(result.total ?? 0);
+    const amount = item.pricingType === 'flat' && item.quantity === undefined
+      ? item.amount : roundMoney(result.total ?? 0);
     recordAddOn(item, selected, amount);
     if (selected && !result.duplicateGuestRate) bases.push({ item, total: result.pricingRuleError ? null : amount });
   }
