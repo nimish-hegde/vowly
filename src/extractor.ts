@@ -1,3 +1,4 @@
+import { normalizeQuoteMilestone } from '../shared/finance/dates.ts';
 import type { EvalCase, ExtractedQuote, ExtractionAttachment, TokenUsage } from './types.ts';
 
 export type ProviderName = 'mock' | 'ollama' | 'gemini';
@@ -123,7 +124,7 @@ Follow these rules strictly:
      b) "conditional": a stated charge whose cost depends on a choice, setup, location, or condition without explicit opt-in wording. Keep "optionalAddon": false.
      c) "optional": ONLY when the message uses explicit opt-in language (e.g., "optional", "upgrade available", "add-on if desired", "additional hours if needed"). Set "optionalAddon": true ONLY when "chargeType" is "optional".
    - Never mark a "mandatory" or "conditional" unpriced charge as "optional" or "optionalAddon": true.
-   - Always populate "paymentTerms" with "methodRule" ("cash_only", "etransfer", "card", "any", or "unknown" if unstated), plus any stated "depositAmount", "depositPercent", "scheduleNotes", and "milestones" (with "relativeDaysBeforeEvent" and "relativeDeadlineText"). Never add a deposit as a separate price in "lineItems".
+   - Always populate "paymentTerms" with "methodRule" ("cash_only", "etransfer", "card", "any", or "unknown" if unstated), plus any stated "depositAmount", "depositPercent", "scheduleNotes", and "milestones" (with "dueDate" formatted as YYYY-MM-DD only when a full unambiguous calendar date is stated, or "relativeDaysBeforeEvent" and "relativeDeadlineText" for relative/ambiguous deadlines — never guess a date or year). Never add a deposit as a separate price in "lineItems".
 7. Negotiated prices vs. genuine price conflicts (CRITICAL):
    - EXPLICIT NEGOTIATED PRICE: When a vendor states their normal/standard price alongside an explicitly discounted or negotiated price for the couple (e.g., "I normally charge $1,000, but I can do $900 for your engagement"), set "amount" to the active negotiated price (900) and "originalAmount" to the normal price (1000). Omit "originalAmount" when no separate original price was quoted. Do NOT populate "conflictingOptions" and do NOT create a conflict open question.
    - GENUINE PRICE CONFLICT (REQUIRES EXPLICIT HUMAN RESOLUTION): When two sources, channels, or dated messages (for example, an Instagram DM and an email, or an email and a PDF/contract/invoice) state different prices OR different pricing models (such as flat vs. per-person or per-hour) for the SAME service without the vendor explicitly stating that the newer message supersedes, updates, or replaces the earlier offer, NEVER silently resolve the conflict, NEVER treat either offer as authoritative, and NEVER emit two separate billable line items. Represent that service as ONE line item with ALL conflicting candidates recorded in "conflictingOptions" (each with its own "sourceLabel", "pricingType", "amount", and verbatim "sourceExcerpt"), and add a "conflict" entry in "openQuestions" so the couple must explicitly resolve it before approval. Always keep each candidate's "pricingType" paired with its own "amount" (never mix a flat dollar amount with "per_person") on both the line item and every entry in "conflictingOptions".
@@ -717,6 +718,22 @@ export function normalizeProviderResponse(parsed: unknown): unknown {
     }
   };
   sanitizeInclusions(obj.inclusions);
+  const normalizePaymentTerms = (pt: unknown) => {
+    if (typeof pt !== 'object' || pt === null || Array.isArray(pt)) return;
+    const ptObj = pt as Record<string, unknown>;
+    if (!Array.isArray(ptObj.milestones)) return;
+    ptObj.milestones = ptObj.milestones.map((rawMilestone) => {
+      if (typeof rawMilestone !== 'object' || rawMilestone === null || Array.isArray(rawMilestone)) {
+        return rawMilestone;
+      }
+      const milestone = normalizeQuoteMilestone(rawMilestone as { dueDate?: string; relativeDeadlineText?: string });
+      if (typeof milestone.relativeDeadlineText === 'string' && !milestone.relativeDeadlineText.trim()) {
+        delete milestone.relativeDeadlineText;
+      }
+      return milestone;
+    });
+  };
+  normalizePaymentTerms(obj.paymentTerms);
   if (Array.isArray(obj.packages)) {
     for (const rawPkg of obj.packages) {
       if (typeof rawPkg === 'object' && rawPkg !== null && !Array.isArray(rawPkg)) {
@@ -725,6 +742,7 @@ export function normalizeProviderResponse(parsed: unknown): unknown {
           delete pkgObj.gratuityBasis;
         }
         sanitizeInclusions(pkgObj.inclusions);
+        normalizePaymentTerms(pkgObj.paymentTerms);
       }
     }
     // Keep a flat package's included guests and overage together; flattening

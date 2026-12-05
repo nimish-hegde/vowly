@@ -1,7 +1,9 @@
+import { reconcileQuoteRevision } from './quoteRevision.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createDemoWorkspace } from '../data/demoWorkspace.ts';
 import {
+  applyMilestoneDeadlineEdit,
   applyMultiMilestoneEdits,
   applyReviewedLinePricing,
   buildBookingMilestones,
@@ -13,6 +15,7 @@ import {
   deriveBookingScheduleDefaults,
   detectLegacyQuoteReviewReasons,
   explainEventGuestCountImpact,
+  findUnresolvedMilestoneDates,
   formatCurrency,
   formatShortCurrency,
   formatSignedCurrency,
@@ -3363,4 +3366,424 @@ test('short quoted schedules retain one generic deadline and two unnamed install
   const reversed = derive([second, { ...first, label: 'Deposit' }]);
   assert.equal(reversed.depositDate, first.dueDate);
   assert.equal(reversed.balanceDueDate, second.dueDate);
+});
+
+test('F1 regression: date normalization, leap years, DST/timezone independence, ambiguous blockers, and Review resolution', () => {
+  // Unambiguous named-month & ISO dates
+  assert.equal(normalizeIsoDate('January 15, 2027'), '2027-01-15');
+  assert.equal(normalizeIsoDate('March 15, 2027'), '2027-03-15');
+  assert.equal(normalizeIsoDate('13th August, 2027'), '2027-08-13');
+  assert.equal(normalizeIsoDate('2027-01-15'), '2027-01-15');
+
+  // Leap-year rules (2024 & 2028 valid; 2027, 2100 invalid; 02-30 & 04-31 invalid)
+  assert.equal(normalizeIsoDate('2024-02-29'), '2024-02-29');
+  assert.equal(normalizeIsoDate('February 29, 2028'), '2028-02-29');
+  assert.equal(normalizeIsoDate('2000-02-29'), '2000-02-29');
+  assert.equal(normalizeIsoDate('2027-02-29'), null);
+  assert.equal(normalizeIsoDate('February 29, 2027'), null);
+  assert.equal(normalizeIsoDate('2100-02-29'), null);
+  assert.equal(normalizeIsoDate('2027-04-31'), null);
+
+  // Ambiguous numeric & incomplete formats must stay null (never silently guessed)
+  assert.equal(normalizeIsoDate('03/04/2027'), null);
+  assert.equal(normalizeIsoDate('01/15/2027'), null);
+  assert.equal(normalizeIsoDate('January 15'), null);
+  assert.equal(normalizeIsoDate('May 2027'), null);
+  assert.equal(normalizeIsoDate('Upon signing'), null);
+
+  // DST & UTC date arithmetic invariance
+  assert.equal(resolveRelativeDeadlineDate('2027-03-15', 2), '2027-03-13'); // crosses US spring-forward DST
+  assert.equal(resolveRelativeDeadlineDate('2027-11-08', 2), '2027-11-06'); // crosses US fall-back DST
+  assert.equal(resolveRelativeDeadlineDate('2028-03-01', 1), '2028-02-29'); // leap year Feb 29
+
+  // Ambiguous milestone date blocks quote approval with field-level blocker until fixed
+  const ws = createDemoWorkspace();
+  const ambiguousQuote = makeCleanQuote({
+    paymentMilestones: [
+      { label: 'Retainer', amount: 500, dueDate: '03/04/2027' },
+      { label: 'Final', amount: 500, relativeDaysBeforeEvent: 30 },
+    ],
+  });
+  assert.equal(findUnresolvedMilestoneDates(ambiguousQuote.paymentMilestones).length, 1);
+  const blockedCalc = calculateQuoteFinancials(ambiguousQuote, ws.events, [ws.events[0].id]);
+  assert.equal(blockedCalc.canApprove, false);
+  assert.ok(blockedCalc.blockingReasons.some((r) => r.includes('Retainer') && r.includes('03/04/2027')));
+
+  const resolvedQuote = {
+    ...ambiguousQuote,
+    paymentMilestones: [
+      { label: 'Retainer', amount: 500, dueDate: '2027-03-04' },
+      { label: 'Final', amount: 500, relativeDaysBeforeEvent: 30 },
+    ],
+  };
+  const okCalc = calculateQuoteFinancials(resolvedQuote, ws.events, [ws.events[0].id]);
+  assert.equal(okCalc.canApprove, true);
+});
+
+test('milestone deadline edits clear stale relativeDaysBeforeEvent across QuoteImportModal and BookingModal', () => {
+  const ws = createDemoWorkspace();
+  const event = { ...ws.events[0], date: '2027-09-11' };
+  const quote = makeCleanQuote();
+  const baseMilestone: {
+    label: string;
+    amount: number;
+    dueDate?: string;
+    relativeDaysBeforeEvent?: number;
+    relativeDeadlineText?: string;
+    sourceExcerpt?: string;
+  } = {
+    label: 'Final balance',
+    amount: 1500,
+    relativeDaysBeforeEvent: 30,
+    relativeDeadlineText: '30 days before event',
+    sourceExcerpt: 'Remaining $1,500 due 30 days before event',
+  };
+
+  const deriveAndBuild = (milestone: typeof baseMilestone) => {
+    const schedule = deriveBookingScheduleDefaults(
+      { ...quote, paymentMilestones: [milestone] },
+      [event],
+      [event.id],
+      1500,
+    );
+    const built = buildBookingMilestones({
+      contractTotal: 1500,
+      depositAmount: schedule.depositAmount,
+      depositHasKnownDate: schedule.depositHasKnownDate,
+      depositDate: schedule.depositDate,
+      depositRelativeLabel: schedule.depositRelativeLabel,
+      depositPayer: 'Alex & Jordan',
+      coupleNames: 'Alex & Jordan',
+      balanceHasKnownDate: schedule.balanceHasKnownDate,
+      balanceDueDate: schedule.balanceDueDate,
+      balanceRelativeLabel: schedule.balanceRelativeLabel,
+      balancePayer: 'Alex & Jordan',
+      explicitMilestones: schedule.milestones,
+    });
+    return { schedule, built };
+  };
+
+  // 1. 30 days changed to 60 days
+  const edited60 = applyMilestoneDeadlineEdit(baseMilestone, {
+    kind: 'relative',
+    text: '60 days before event',
+  });
+  assert.equal(edited60.relativeDaysBeforeEvent, 60);
+  assert.equal(edited60.relativeDeadlineText, '60 days before event');
+  assert.equal(edited60.dueDate, undefined);
+  assert.equal(edited60.amount, 1500);
+  assert.equal(edited60.sourceExcerpt, 'Remaining $1,500 due 30 days before event');
+
+  const res60 = deriveAndBuild(edited60);
+  assert.equal(res60.schedule.milestones[0]?.dueDate, '2027-07-13');
+  assert.equal(res60.schedule.milestones[0]?.hasKnownDate, true);
+  assert.equal(res60.built[0]?.dueDate, '2027-07-13');
+
+  // 2. 30 days changed to TBD
+  const editedTbd = applyMilestoneDeadlineEdit(baseMilestone, {
+    kind: 'relative',
+    text: 'TBD',
+  });
+  assert.equal(editedTbd.relativeDaysBeforeEvent, undefined);
+  assert.equal(editedTbd.relativeDeadlineText, 'TBD');
+  assert.equal(editedTbd.dueDate, undefined);
+  assert.equal(editedTbd.amount, 1500);
+  assert.equal(editedTbd.sourceExcerpt, 'Remaining $1,500 due 30 days before event');
+
+  const resTbd = deriveAndBuild(editedTbd);
+  assert.equal(resTbd.schedule.milestones[0]?.hasKnownDate, false);
+  assert.equal(resTbd.schedule.milestones[0]?.dueDate, '');
+  assert.equal(resTbd.schedule.milestones[0]?.relativeLabel, 'TBD');
+  assert.equal(resTbd.built[0]?.dueDate, null);
+  assert.equal(resTbd.built[0]?.status, 'Date TBD');
+  assert.equal(resTbd.built[0]?.relativeDueLabel, 'TBD');
+
+  // 3. Clearing an existing relative deadline
+  const cleared = applyMilestoneDeadlineEdit(baseMilestone, { kind: 'clear' });
+  assert.equal(cleared.relativeDaysBeforeEvent, undefined);
+  assert.equal(cleared.relativeDeadlineText, '');
+  assert.equal(cleared.dueDate, undefined);
+  assert.equal(cleared.amount, 1500);
+  assert.equal(cleared.sourceExcerpt, 'Remaining $1,500 due 30 days before event');
+
+  const resCleared = deriveAndBuild(cleared);
+  assert.equal(resCleared.schedule.milestones[0]?.hasKnownDate, false);
+  assert.equal(resCleared.schedule.milestones[0]?.dueDate, '');
+  assert.equal(resCleared.built[0]?.dueDate, null);
+  assert.equal(resCleared.built[0]?.status, 'Date TBD');
+
+  // 4. Switching between absolute and relative deadlines
+  const switchedExact = applyMilestoneDeadlineEdit(baseMilestone, {
+    kind: 'exact',
+    dueDate: '2027-06-01',
+  });
+  assert.equal(switchedExact.dueDate, '2027-06-01');
+  assert.equal(switchedExact.relativeDaysBeforeEvent, undefined);
+  assert.equal(switchedExact.relativeDeadlineText, undefined);
+
+  const resExact = deriveAndBuild(switchedExact);
+  assert.equal(resExact.schedule.milestones[0]?.dueDate, '2027-06-01');
+  assert.equal(resExact.schedule.milestones[0]?.hasKnownDate, true);
+  assert.equal(resExact.built[0]?.dueDate, '2027-06-01');
+
+  const switchedRelative = applyMilestoneDeadlineEdit(switchedExact, {
+    kind: 'relative',
+    text: '45 days before event',
+  });
+  assert.equal(switchedRelative.dueDate, undefined);
+  assert.equal(switchedRelative.relativeDaysBeforeEvent, 45);
+  assert.equal(switchedRelative.relativeDeadlineText, '45 days before event');
+
+  const resRelative = deriveAndBuild(switchedRelative);
+  assert.equal(resRelative.schedule.milestones[0]?.dueDate, '2027-07-28');
+  assert.equal(resRelative.schedule.milestones[0]?.hasKnownDate, true);
+  assert.equal(resRelative.built[0]?.dueDate, '2027-07-28');
+
+  // 5. Existing booked and paid obligations remain unchanged
+  const bookedVendor = {
+    ...ws.vendors[0],
+    id: 'v_deadline_test',
+    status: 'Booked' as const,
+    contractTotal: 1500,
+  };
+  const bookedWsBefore = {
+    ...ws,
+    events: [event],
+    vendors: [bookedVendor],
+    quotes: [{ ...quote, paymentMilestones: [baseMilestone] }],
+    payments: [
+      {
+        id: 'pay_existing_1',
+        vendorId: bookedVendor.id,
+        vendorName: bookedVendor.name,
+        label: 'Deposit',
+        amount: 500,
+        currency: 'USD' as const,
+        dueDate: '2027-02-01',
+        status: 'Paid' as const,
+        paidAt: '2027-02-01',
+        reminderEnabled: true,
+      },
+      {
+        id: 'pay_existing_2',
+        vendorId: bookedVendor.id,
+        vendorName: bookedVendor.name,
+        label: 'Final balance',
+        amount: 1000,
+        currency: 'USD' as const,
+        dueDate: '2027-08-12',
+        status: 'Upcoming' as const,
+        reminderEnabled: true,
+      },
+    ],
+  };
+  const bookedWsAfter = {
+    ...bookedWsBefore,
+    quotes: [{ ...quote, paymentMilestones: [edited60] }],
+  };
+  const finBefore = calculateWorkspaceFinancials(bookedWsBefore);
+  const finAfter = calculateWorkspaceFinancials(bookedWsAfter);
+  assert.equal(finAfter.paidToDate, 500);
+  assert.equal(finAfter.paidToDate, finBefore.paidToDate);
+  assert.equal(finAfter.committedSpend, finBefore.committedSpend);
+  assert.equal(bookedWsAfter.payments[0]?.amount, 500);
+  assert.equal(bookedWsAfter.payments[0]?.status, 'Paid');
+  assert.equal(bookedWsAfter.payments[1]?.dueDate, '2027-08-12');
+});
+
+test('relative deadline edits only infer relativeDaysBeforeEvent for unambiguous event/wedding anchors and preserve explicit multi-event anchor selection', () => {
+  const ws = createDemoWorkspace();
+  const eventA = { ...ws.events[0], id: 'evt_a', name: 'Sangeet', date: '2027-09-10' };
+  const eventB = { ...ws.events[0], id: 'evt_b', name: 'Wedding Reception', date: '2027-09-11' };
+  const quote = makeCleanQuote();
+  const baseMilestone: {
+    label: string;
+    amount: number;
+    dueDate?: string;
+    relativeDaysBeforeEvent?: number;
+    relativeDeadlineText?: string;
+    sourceExcerpt?: string;
+  } = {
+    label: 'Final balance',
+    amount: 1500,
+    relativeDaysBeforeEvent: 30,
+    relativeDeadlineText: '30 days before event',
+    sourceExcerpt: 'Remaining $1,500 due prior to milestone',
+  };
+
+  // 1. "30 days before event" -> valid event offset
+  const eventAnchor = applyMilestoneDeadlineEdit(baseMilestone, {
+    kind: 'relative',
+    text: '30 days before event',
+  });
+  assert.equal(eventAnchor.relativeDaysBeforeEvent, 30);
+  assert.equal(eventAnchor.relativeDeadlineText, '30 days before event');
+  assert.equal(eventAnchor.dueDate, undefined);
+  const schedEvent = deriveBookingScheduleDefaults(
+    { ...quote, paymentMilestones: [eventAnchor] },
+    [eventB],
+    [eventB.id],
+    1500,
+  );
+  assert.equal(schedEvent.milestones[0]?.hasKnownDate, true);
+  assert.equal(schedEvent.milestones[0]?.dueDate, '2027-08-12');
+  assert.equal(schedEvent.milestones[0]?.usesRelativeDeadline, true);
+
+  // 2. "30 days before the wedding" -> valid event offset
+  const weddingAnchor = applyMilestoneDeadlineEdit(baseMilestone, {
+    kind: 'relative',
+    text: '30 days before the wedding',
+  });
+  assert.equal(weddingAnchor.relativeDaysBeforeEvent, 30);
+  assert.equal(weddingAnchor.relativeDeadlineText, '30 days before the wedding');
+  assert.equal(weddingAnchor.dueDate, undefined);
+  const schedWedding = deriveBookingScheduleDefaults(
+    { ...quote, paymentMilestones: [weddingAnchor] },
+    [eventB],
+    [eventB.id],
+    1500,
+  );
+  assert.equal(schedWedding.milestones[0]?.hasKnownDate, true);
+  assert.equal(schedWedding.milestones[0]?.dueDate, '2027-08-12');
+  assert.equal(schedWedding.milestones[0]?.usesRelativeDeadline, true);
+
+  // 3. "30 days before contract signing" -> unresolved (must not infer event offset or invent date)
+  const signingAnchor = applyMilestoneDeadlineEdit(baseMilestone, {
+    kind: 'relative',
+    text: '30 days before contract signing',
+  });
+  assert.equal(signingAnchor.relativeDaysBeforeEvent, undefined);
+  assert.equal(signingAnchor.relativeDeadlineText, '30 days before contract signing');
+  assert.equal(signingAnchor.dueDate, undefined);
+  assert.equal(signingAnchor.sourceExcerpt, 'Remaining $1,500 due prior to milestone');
+  const schedSigning = deriveBookingScheduleDefaults(
+    { ...quote, paymentMilestones: [signingAnchor] },
+    [eventB],
+    [eventB.id],
+    1500,
+  );
+  assert.equal(schedSigning.milestones[0]?.hasKnownDate, false);
+  assert.equal(schedSigning.milestones[0]?.dueDate, '');
+  assert.equal(schedSigning.milestones[0]?.relativeLabel, '30 days before contract signing');
+  assert.equal(schedSigning.milestones[0]?.usesRelativeDeadline, false);
+  const builtSigning = buildBookingMilestones({
+    contractTotal: 1500,
+    depositAmount: schedSigning.depositAmount,
+    depositHasKnownDate: schedSigning.depositHasKnownDate,
+    depositDate: schedSigning.depositDate,
+    depositRelativeLabel: schedSigning.depositRelativeLabel,
+    depositPayer: 'Alex & Jordan',
+    coupleNames: 'Alex & Jordan',
+    balanceHasKnownDate: schedSigning.balanceHasKnownDate,
+    balanceDueDate: schedSigning.balanceDueDate,
+    balanceRelativeLabel: schedSigning.balanceRelativeLabel,
+    balancePayer: 'Alex & Jordan',
+    explicitMilestones: schedSigning.milestones,
+  });
+  assert.equal(builtSigning[0]?.dueDate, null);
+  assert.equal(builtSigning[0]?.status, 'Date TBD');
+  assert.equal(builtSigning[0]?.relativeDueLabel, '30 days before contract signing');
+
+  // 4. "30 days before delivery" -> unresolved
+  const deliveryAnchor = applyMilestoneDeadlineEdit(baseMilestone, {
+    kind: 'relative',
+    text: '30 days before delivery',
+  });
+  assert.equal(deliveryAnchor.relativeDaysBeforeEvent, undefined);
+  assert.equal(deliveryAnchor.relativeDeadlineText, '30 days before delivery');
+  assert.equal(deliveryAnchor.dueDate, undefined);
+  const schedDelivery = deriveBookingScheduleDefaults(
+    { ...quote, paymentMilestones: [deliveryAnchor] },
+    [eventB],
+    [eventB.id],
+    1500,
+  );
+  assert.equal(schedDelivery.milestones[0]?.hasKnownDate, false);
+  assert.equal(schedDelivery.milestones[0]?.dueDate, '');
+  assert.equal(schedDelivery.milestones[0]?.relativeLabel, '30 days before delivery');
+  assert.equal(schedDelivery.milestones[0]?.usesRelativeDeadline, false);
+
+  // 5. "TBD" -> unresolved
+  const tbdAnchor = applyMilestoneDeadlineEdit(baseMilestone, {
+    kind: 'relative',
+    text: 'TBD',
+  });
+  assert.equal(tbdAnchor.relativeDaysBeforeEvent, undefined);
+  assert.equal(tbdAnchor.relativeDeadlineText, 'TBD');
+  assert.equal(tbdAnchor.dueDate, undefined);
+  const schedTbd = deriveBookingScheduleDefaults(
+    { ...quote, paymentMilestones: [tbdAnchor] },
+    [eventB],
+    [eventB.id],
+    1500,
+  );
+  assert.equal(schedTbd.milestones[0]?.hasKnownDate, false);
+  assert.equal(schedTbd.milestones[0]?.dueDate, '');
+  assert.equal(schedTbd.milestones[0]?.relativeLabel, 'TBD');
+  assert.equal(schedTbd.milestones[0]?.usesRelativeDeadline, false);
+
+  // 6. Explicit multi-event anchor selection is preserved for valid event/wedding offsets
+  const multiUnselected = deriveBookingScheduleDefaults(
+    { ...quote, paymentMilestones: [weddingAnchor] },
+    [eventA, eventB],
+    [eventA.id, eventB.id],
+    1500,
+  );
+  assert.equal(multiUnselected.requiresEventAnchorSelection, true);
+  assert.equal(multiUnselected.milestones[0]?.hasKnownDate, false);
+  assert.equal(multiUnselected.milestones[0]?.dueDate, '');
+
+  const multiSelected = deriveBookingScheduleDefaults(
+    { ...quote, paymentMilestones: [weddingAnchor] },
+    [eventA, eventB],
+    [eventA.id, eventB.id],
+    1500,
+    eventB.id,
+  );
+  assert.equal(multiSelected.requiresEventAnchorSelection, false);
+  assert.equal(multiSelected.selectedAnchorEventId, eventB.id);
+  assert.equal(multiSelected.milestones[0]?.hasKnownDate, true);
+  assert.equal(multiSelected.milestones[0]?.dueDate, '2027-08-12');
+
+  // Non-event anchors remain unresolved even when an explicit event anchor is selected
+  const multiSigning = deriveBookingScheduleDefaults(
+    { ...quote, paymentMilestones: [signingAnchor] },
+    [eventA, eventB],
+    [eventA.id, eventB.id],
+    1500,
+    eventB.id,
+  );
+  assert.equal(multiSigning.requiresEventAnchorSelection, false);
+  assert.equal(multiSigning.milestones[0]?.hasKnownDate, false);
+  assert.equal(multiSigning.milestones[0]?.dueDate, '');
+  assert.equal(multiSigning.milestones[0]?.relativeLabel, '30 days before contract signing');
+  assert.equal(multiSigning.milestones[0]?.usesRelativeDeadline, false);
+});
+
+test('an explicit deadline clear survives a partial revision without changing the installment', () => {
+  const previous = makeCleanQuote({ paymentMilestones: [{
+    label: 'Deposit', amount: 250, dueDate: '2027-01-15', sourceExcerpt: 'Deposit $250',
+  }] });
+  const incoming = makeCleanQuote({ paymentMilestones: [
+    applyMilestoneDeadlineEdit({ label: 'Deposit', dueDate: '03/04/2027' }, { kind: 'clear' }),
+  ] });
+  const { quote } = reconcileQuoteRevision(previous, JSON.parse(JSON.stringify(incoming)));
+  const payment = quote.paymentMilestones?.[0];
+  assert.equal(payment?.dueDate, undefined);
+  assert.equal(payment?.relativeDaysBeforeEvent, undefined);
+  assert.equal(payment?.relativeDeadlineText, '');
+  assert.equal(payment?.amount, 250);
+  assert.equal(payment?.sourceExcerpt, 'Deposit $250');
+});
+
+test('an invalid legacy deadline blocks booking while an inactive quote-level deadline does not', () => {
+  const ws = createDemoWorkspace();
+  const ambiguous = makeCleanQuote({ paymentMilestones: [{ label: 'Balance', dueDate: '03/04/2027' }] });
+  const vendor = { ...ws.vendors[0], quotes: [ambiguous], activeQuoteId: ambiguous.id };
+  assert.match(getVendorBookingEligibility(vendor, ws.events).blockingReasons.join(' '), /due date for "Balance"/);
+  const withPackage = { ...ambiguous, packages: [{
+    id: 'only', name: 'Only package', pricingModel: 'flat' as const, unitPrice: 1000, inclusions: [],
+    paymentMilestones: [{ label: 'Balance', dueDate: '2027-04-03', amount: 1000 }],
+  }] };
+  assert.equal(calculateQuoteFinancials(withPackage, ws.events, vendor.eventIds).blockingReasons.some((reason) => /valid due date/.test(reason)), false);
 });
