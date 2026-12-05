@@ -646,3 +646,113 @@ test('F5 independently classifies active and historical staffing pricing bases a
     assert.equal(calculateQuoteTotal(res.quote!).isEstimateComplete, false, text);
   }
 });
+
+test('F5 parameterized pricing basis matrix: total/team precedence, guest ratios, historical isolation, and contradictions', () => {
+  const buildAndCheck = (
+    name: string,
+    excerpt: string,
+    inputLine: Record<string, unknown>,
+    guestCounts: number[],
+    expectedByGuest: number[],
+    expectedValidType: string,
+    expectedComplete: boolean,
+  ) => {
+    const raw = {
+      vendorName: 'Synthetic Bar Co.',
+      category: 'catering',
+      events: [],
+      quoteKind: 'initial',
+      currency: 'CAD',
+      taxStatus: 'included',
+      gratuityStatus: 'included',
+      lineItems: [{ label: 'Bartenders', ...inputLine, sourceExcerpt: excerpt }],
+      openQuestions: [],
+    };
+    const validated = validateExtractedQuote(normalizeProviderResponse(raw), excerpt);
+    assert.equal(validated.valid, true, name);
+    assert.equal(validated.quote?.lineItems[0]?.pricingType, expectedValidType, name);
+    guestCounts.forEach((guestCount, i) => {
+      const calc = calculateQuoteTotal(validated.quote!, { guestCount });
+      assert.equal(calc.knownSubtotal, expectedByGuest[i], `${name} @ ${guestCount} guests`);
+      assert.equal(calc.isEstimateComplete, expectedComplete, `${name} completeness @ ${guestCount}`);
+    });
+  };
+
+  const matrix: Array<{
+    name: string;
+    excerpt: string;
+    line: Record<string, unknown>;
+    guestCounts: number[];
+    expected: number[];
+    type: string;
+    complete: boolean;
+  }> = [
+    {
+      name: 'P1 event total with staffing ratio (extracted flat)',
+      excerpt: 'Bartenders: $500 total for the event, 1 bartender required per 75 guests',
+      line: { pricingType: 'flat', amount: 500 },
+      guestCounts: [50, 150, 300],
+      expected: [500, 500, 500],
+      type: 'flat',
+      complete: true,
+    },
+    {
+      name: 'P1 event total with staffing ratio (extracted per_guest_ratio)',
+      excerpt: '$500 total for the event, 1 bartender required per 75 guests',
+      line: { pricingType: 'per_guest_ratio', amount: 500, ratioGuests: 75 },
+      guestCounts: [50, 150, 300],
+      expected: [500, 500, 500],
+      type: 'flat',
+      complete: true,
+    },
+    {
+      name: 'fixed_total + guest ratio + historical per-staff rate',
+      excerpt: '$500 total for the event, 1 bartender required per 75 guests, normally $250 per bartender',
+      line: { pricingType: 'flat', amount: 500, originalAmount: 250 },
+      guestCounts: [50, 150, 300],
+      expected: [500, 500, 500],
+      type: 'flat',
+      complete: true,
+    },
+    {
+      name: 'team_hourly + guest ratio requirement',
+      excerpt: '$100/hour team rate for 5 hours, 1 bartender required per 75 guests',
+      line: { pricingType: 'per_hour', amount: 100, hours: 5, quantity: 5 },
+      guestCounts: [50, 150, 300],
+      expected: [500, 500, 500],
+      type: 'per_hour',
+      complete: true,
+    },
+    {
+      name: 'guest_ratio pricing scales ceil(guests / 75)',
+      excerpt: '$250 per bartender, 1 bartender required per 75 guests',
+      line: { pricingType: 'per_guest_ratio', amount: 250, ratioGuests: 75 },
+      guestCounts: [50, 150, 200],
+      expected: [250, 500, 750],
+      type: 'per_guest_ratio',
+      complete: true,
+    },
+    {
+      name: 'contradictory fixed_total vs per_staff + ratio blocks approval',
+      excerpt: '$500 total per bartender, 1 bartender required per 75 guests',
+      line: { pricingType: 'per_guest_ratio', amount: 500, ratioGuests: 75 },
+      guestCounts: [50, 150],
+      expected: [0, 0],
+      type: 'unknown',
+      complete: false,
+    },
+    {
+      name: 'individual_hourly + guest ratio blocks approval',
+      excerpt: '$50/hour per bartender for 5 hours, 1 bartender required per 75 guests',
+      line: { pricingType: 'per_hour', amount: 50, hours: 5 },
+      guestCounts: [50, 150],
+      expected: [0, 0],
+      type: 'unknown',
+      complete: false,
+    },
+  ];
+
+  for (const row of matrix) {
+    buildAndCheck(row.name, row.excerpt, row.line, row.guestCounts, row.expected, row.type, row.complete);
+  }
+});
