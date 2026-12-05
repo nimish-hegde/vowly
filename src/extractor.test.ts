@@ -397,3 +397,132 @@ test('F5 keeps a grounded hourly quote when the original rate is stated first', 
   assert.equal(result.knownSubtotal, 500);
   assert.equal(result.negotiatedSavings, 100);
 });
+
+test('F5 distinguishes additive staffing groups, repeated references, included base, mixed optionality, and conflicting counts', () => {
+  const buildQuote = (lineItems: unknown[], rawMessage: string) => {
+    const raw = {
+      vendorName: 'Synthetic Staffing',
+      category: 'catering',
+      events: [],
+      quoteKind: 'initial',
+      currency: 'CAD',
+      taxStatus: 'included',
+      gratuityStatus: 'included',
+      lineItems,
+      openQuestions: [],
+    };
+    return validateExtractedQuote(normalizeProviderResponse(raw), rawMessage);
+  };
+
+  // 1. Equal additive counts: 2 + 2 = 4 (both preserved quantity=4 and omitted quantity)
+  const equalText = '2 bartenders plus 2 additional bartenders at $250 each, all required';
+  for (const qty of [4, undefined]) {
+    const res = buildQuote([
+      { label: 'Bartenders', pricingType: 'flat', amount: 250, ...(qty ? { quantity: qty } : {}), sourceExcerpt: equalText },
+    ], equalText);
+    assert.equal(res.valid, true);
+    assert.equal(res.quote?.lineItems[0]?.pricingType, 'flat');
+    assert.equal(res.quote?.lineItems[0]?.quantity, 4);
+    assert.equal(calculateQuoteTotal(res.quote!).knownSubtotal, 1000);
+  }
+  const equalHourlyText = '2 bartenders plus 2 additional bartenders at $50/hour each for 5 hours, all required';
+  const equalHourly = buildQuote([
+    { label: 'Bartenders', pricingType: 'per_hour', amount: 50, hours: 5, quantity: 20, sourceExcerpt: equalHourlyText },
+  ], equalHourlyText);
+  assert.equal(equalHourly.valid, true);
+  assert.equal(equalHourly.quote?.lineItems[0]?.quantity, 20);
+  assert.equal(calculateQuoteTotal(equalHourly.quote!).knownSubtotal, 1000);
+
+  // 2. Unequal additive counts: 2 + 3 = 5
+  const unequalText = '2 bartenders plus 3 additional bartenders at $250 each, all required';
+  for (const qty of [5, undefined]) {
+    const res = buildQuote([
+      { label: 'Bartenders', pricingType: 'flat', amount: 250, ...(qty ? { quantity: qty } : {}), sourceExcerpt: unequalText },
+    ], unequalText);
+    assert.equal(res.valid, true);
+    assert.equal(res.quote?.lineItems[0]?.quantity, 5);
+    assert.equal(calculateQuoteTotal(res.quote!).knownSubtotal, 1250);
+  }
+
+  // 3. Repeated references to the same staffing group (must stay 2, never 4; contradicting qty=4 blocked)
+  const repeatText = '2 bartenders at $250 each (2 bartenders required)';
+  for (const qty of [2, undefined]) {
+    const res = buildQuote([
+      { label: 'Bartenders', pricingType: 'flat', amount: 250, ...(qty ? { quantity: qty } : {}), sourceExcerpt: repeatText },
+    ], repeatText);
+    assert.equal(res.valid, true);
+    assert.equal(res.quote?.lineItems[0]?.quantity, 2);
+    assert.equal(calculateQuoteTotal(res.quote!).knownSubtotal, 500);
+  }
+  const wrongRepeat = buildQuote([
+    { label: 'Bartenders', pricingType: 'flat', amount: 250, quantity: 4, sourceExcerpt: repeatText },
+  ], repeatText);
+  assert.equal(wrongRepeat.valid, true);
+  assert.equal(wrongRepeat.quote?.lineItems[0]?.pricingType, 'unknown');
+  assert.equal(wrongRepeat.quote?.lineItems[0]?.amount, null);
+
+  // 4. Included base staffing with separately charged additional staff
+  const includedPlusExtraText = '2 bartenders included in the package; 3 additional bartenders at $250 each';
+  const combinedExcerptExtra = buildQuote([
+    { label: 'Included bartenders', pricingType: 'included', amount: 0, sourceExcerpt: includedPlusExtraText },
+    { label: 'Additional bartenders', pricingType: 'flat', amount: 250, quantity: 3, sourceExcerpt: includedPlusExtraText },
+  ], includedPlusExtraText);
+  assert.equal(combinedExcerptExtra.valid, true);
+  assert.equal(combinedExcerptExtra.quote?.lineItems[0]?.pricingType, 'included');
+  assert.equal(combinedExcerptExtra.quote?.lineItems[1]?.quantity, 3);
+  assert.equal(calculateQuoteTotal(combinedExcerptExtra.quote!).knownSubtotal, 750);
+
+  const activeIncludeExtraText = 'Package includes 2 bartenders plus 3 additional bartenders at $250 each';
+  const activeIncludeExtra = buildQuote([
+    { label: 'Additional bartenders', pricingType: 'flat', amount: 250, sourceExcerpt: activeIncludeExtraText },
+  ], activeIncludeExtraText);
+  assert.equal(activeIncludeExtra.valid, true);
+  assert.equal(activeIncludeExtra.quote?.lineItems[0]?.quantity, 3);
+  assert.equal(calculateQuoteTotal(activeIncludeExtra.quote!).knownSubtotal, 750);
+
+  const wrongIncludedPlusExtra = buildQuote([
+    { label: 'Bartenders', pricingType: 'flat', amount: 250, quantity: 5, sourceExcerpt: includedPlusExtraText },
+  ], includedPlusExtraText);
+  assert.equal(wrongIncludedPlusExtra.quote?.lineItems[0]?.pricingType, 'unknown');
+  assert.equal(wrongIncludedPlusExtra.quote?.lineItems[0]?.amount, null);
+
+  // 5. Optional versus required additional staffing
+  const mixedOptionalText = '2 bartenders plus 2 optional additional bartenders at $250 each';
+  const mixedOptional = buildQuote([
+    { label: 'Bartenders', pricingType: 'flat', amount: 250, quantity: 4, chargeType: 'optional', optionalAddon: true, sourceExcerpt: mixedOptionalText },
+  ], mixedOptionalText);
+  assert.equal(mixedOptional.valid, true);
+  assert.equal(mixedOptional.quote?.lineItems[0]?.pricingType, 'unknown');
+  assert.equal(mixedOptional.quote?.lineItems[0]?.amount, null);
+  assert.equal(mixedOptional.quote?.lineItems[0]?.chargeType, 'mandatory');
+  assert.equal(mixedOptional.quote?.lineItems[0]?.optionalAddon, false);
+
+  const allOptionalAdditiveText = '2 bartenders plus 2 additional bartenders at $250 each, all optional';
+  const allOptionalAdditive = buildQuote([
+    { label: 'Bartenders', pricingType: 'flat', amount: 250, quantity: 4, sourceExcerpt: allOptionalAdditiveText },
+  ], allOptionalAdditiveText);
+  assert.equal(allOptionalAdditive.quote?.lineItems[0]?.pricingType, 'flat');
+  assert.equal(allOptionalAdditive.quote?.lineItems[0]?.quantity, 4);
+  assert.equal(allOptionalAdditive.quote?.lineItems[0]?.optionalAddon, true);
+  assert.equal(calculateQuoteTotal(allOptionalAdditive.quote!).knownSubtotal, 0);
+
+  // 6. Conflicting or ambiguous headcounts (valid draft save, unpriced to block approval)
+  for (const ambiguousText of [
+    '2 bartenders at $250 each; 3 bartenders required',
+    '2 bartenders or 3 bartenders at $250 each',
+    '2-3 bartenders at $250 each',
+    '2 bartenders plus additional bartenders at $250 each',
+    '2 bartenders and 2 bartenders at $250 each',
+    '2 bartenders plus 2 additional bartenders (3 bartenders total) at $250 each',
+  ]) {
+    const res = buildQuote([
+      { label: 'Bartenders', pricingType: 'flat', amount: 250, quantity: 2, sourceExcerpt: ambiguousText },
+    ], ambiguousText);
+    assert.equal(res.valid, true, ambiguousText);
+    assert.equal(res.quote?.lineItems[0]?.pricingType, 'unknown', ambiguousText);
+    assert.equal(res.quote?.lineItems[0]?.amount, null, ambiguousText);
+    assert.equal(res.quote?.lineItems[0]?.quantity, undefined, ambiguousText);
+    assert.deepEqual(calculateQuoteTotal(res.quote!).unknownItems, ['Bartenders']);
+    assert.equal(calculateQuoteTotal(res.quote!).isEstimateComplete, false);
+  }
+});

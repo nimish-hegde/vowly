@@ -419,9 +419,15 @@ export function validateExtractedQuote(
   const quote = parsed ? {
     ...parsed,
     packages: parsed.packages?.map((pkg) => Array.isArray(pkg.fees)
-      ? { ...pkg, fees: pkg.fees.map(normalizeStaffingPricing) } : pkg),
-    lineItems: parsed.lineItems.map((item): LineItem => {
-      const line = normalizeStaffingPricing(item);
+      ? {
+          ...pkg,
+          fees: pkg.fees.map((fee, idx, allFees) =>
+            normalizeStaffingPricing(fee, allFees.filter((_, otherIdx) => otherIdx !== idx)),
+          ),
+        }
+      : pkg),
+    lineItems: parsed.lineItems.map((item, idx, allItems): LineItem => {
+      const line = normalizeStaffingPricing(item, allItems.filter((_, otherIdx) => otherIdx !== idx));
       if (!options?.requireGuestPricing) return line;
       if ((line.pricingType === 'per_extra_guest' && !line.extraGuestTreatment) ||
           ((line.pricingType === 'per_person' || line.pricingType === 'flat') &&

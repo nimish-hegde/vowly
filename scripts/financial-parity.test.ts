@@ -232,3 +232,101 @@ for (const fixture of staffingCases) {
     }
   });
 }
+
+test('F5 staffing additive groups, repeated references, included+extra, mixed optionality, and conflicts preserve parity and approval gates', () => {
+  const runScenario = (rawMessage: string, lineItems: unknown[]) => {
+    const raw = {
+      vendorName: 'Synthetic Bar Co.',
+      category: 'catering',
+      events: [],
+      quoteKind: 'initial',
+      currency: 'CAD',
+      taxStatus: 'included',
+      gratuityStatus: 'included',
+      lineItems,
+      openQuestions: [],
+    };
+    const validated = validateExtractedQuote(normalizeProviderResponse(raw), rawMessage);
+    assert.equal(validated.valid, true, JSON.stringify(validated));
+    const quote = validated.quote!;
+    const imported = importQuote({
+      id: 'parity-staffing',
+      modality: 'text',
+      rawMessage,
+      mockExtraction: quote as BenchmarkCase['mockExtraction'],
+      calcContext: { guestCount: 150 },
+      expected: { category: 'catering', currency: 'CAD', quoteKind: 'initial', knownSubtotal: 0, unknownItemLabels: [] },
+    });
+    const backend = calculateQuoteTotal(quote, { guestCount: 150 });
+    const frontend = calculateQuoteFinancials(imported, [], [], 150);
+    assert.equal(frontend.preTaxTotal, backend.knownSubtotal);
+    return { quote, imported, backend, frontend };
+  };
+
+  // Equal additive counts (2 + 2 = 4) -> $1,000 and approvable
+  const equal = runScenario(
+    '2 bartenders plus 2 additional bartenders at $250 each, all required',
+    [{ label: 'Bartenders', pricingType: 'flat', amount: 250, quantity: 4, sourceExcerpt: '2 bartenders plus 2 additional bartenders at $250 each, all required' }],
+  );
+  assert.equal(equal.backend.knownSubtotal, 1000);
+  assert.equal(equal.frontend.canApprove, true);
+  assert.equal(equal.frontend.isEstimateComplete, true);
+
+  // Unequal additive counts (2 + 3 = 5) -> $1,250 and approvable
+  const unequal = runScenario(
+    '2 bartenders plus 3 additional bartenders at $250 each, all required',
+    [{ label: 'Bartenders', pricingType: 'flat', amount: 250, sourceExcerpt: '2 bartenders plus 3 additional bartenders at $250 each, all required' }],
+  );
+  assert.equal(unequal.backend.knownSubtotal, 1250);
+  assert.equal(unequal.frontend.canApprove, true);
+  assert.equal(unequal.frontend.isEstimateComplete, true);
+
+  // Repeated references to the same group -> $500 and approvable
+  const repeat = runScenario(
+    '2 bartenders at $250 each (2 bartenders required)',
+    [{ label: 'Bartenders', pricingType: 'flat', amount: 250, quantity: 2, sourceExcerpt: '2 bartenders at $250 each (2 bartenders required)' }],
+  );
+  assert.equal(repeat.backend.knownSubtotal, 500);
+  assert.equal(repeat.frontend.canApprove, true);
+
+  // Included base staffing + separately charged extra -> $750 and approvable
+  const includedPlusExtra = runScenario(
+    '2 bartenders included in the package; 3 additional bartenders at $250 each',
+    [
+      { label: 'Included bartenders', pricingType: 'included', amount: 0, sourceExcerpt: '2 bartenders included in the package; 3 additional bartenders at $250 each' },
+      { label: 'Additional bartenders', pricingType: 'flat', amount: 250, quantity: 3, sourceExcerpt: '2 bartenders included in the package; 3 additional bartenders at $250 each' },
+    ],
+  );
+  assert.equal(includedPlusExtra.backend.knownSubtotal, 750);
+  assert.equal(includedPlusExtra.frontend.canApprove, true);
+
+  // Optional vs required split -> $500 base required, +$500 optional when selected
+  const splitOptional = runScenario(
+    '2 bartenders required at $250 each; 2 optional additional bartenders at $250 each',
+    [
+      { label: 'Bartenders', pricingType: 'flat', amount: 250, quantity: 2, sourceExcerpt: '2 bartenders required at $250 each' },
+      { label: 'Optional bartenders', pricingType: 'flat', amount: 250, quantity: 2, chargeType: 'optional', optionalAddon: true, sourceExcerpt: '2 optional additional bartenders at $250 each' },
+    ],
+  );
+  assert.equal(splitOptional.backend.knownSubtotal, 500);
+  assert.equal(splitOptional.frontend.canApprove, true);
+  const selectedSplit = { ...splitOptional.imported, addOns: splitOptional.imported.addOns.map((a) => ({ ...a, selected: true })) };
+  assert.equal(calculateQuoteFinancials(selectedSplit, [], [], 150).preTaxTotal, 1000);
+
+  // Mixed optional + mandatory on one ambiguous line or conflicting headcount -> draft ok, blocks approval
+  for (const blockedExcerpt of [
+    '2 bartenders plus 2 optional additional bartenders at $250 each',
+    '2 bartenders at $250 each; 3 bartenders required',
+    '2 bartenders at $250 each (2 bartenders required)', // with wrong qty=4 below
+  ]) {
+    const badQty = blockedExcerpt.includes('2 bartenders required') ? 4 : 2;
+    const blocked = runScenario(
+      blockedExcerpt,
+      [{ label: 'Bartenders', pricingType: 'flat', amount: 250, quantity: badQty, chargeType: 'optional', optionalAddon: true, sourceExcerpt: blockedExcerpt }],
+    );
+    assert.equal(blocked.backend.knownSubtotal, 0);
+    assert.equal(blocked.frontend.canApprove, false, blockedExcerpt);
+    assert.equal(blocked.frontend.isEstimateComplete, false, blockedExcerpt);
+    assert.equal(blocked.imported.unconfirmedFees[0]?.mandatory, true, blockedExcerpt);
+  }
+});
