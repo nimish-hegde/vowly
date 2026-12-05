@@ -113,7 +113,7 @@ export async function handlePilotExtraction(
       await ledger.settle(identity, workspaceId, requestId, result.actualMicros);
     }
     if (!result.quote) {
-      workspaceJson(res, 502, { error: unavailable });
+      workspaceJson(res, 502, { error: unavailable, failedRequestId: requestId });
       return;
     }
     const sourceWarnings = result.sourceWarnings ?? [];

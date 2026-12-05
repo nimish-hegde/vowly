@@ -85,10 +85,17 @@ export async function extractPilotText(
       const error = await response.json().catch(() => null);
       if (error?.retrySafe === true) throw new PilotExtractionRetrySafe('Extraction did not start. You can retry or enter the quote manually.');
     }
-    if (response.status === 409 || response.status === 502) {
+    if (response.status === 502) {
+      const error = await response.json().catch(() => null);
+      if (error?.failedRequestId === requestId) {
+        throw new PilotExtractionRetrySafe('Extraction failed. Retry with the same source or continue with manual entry.');
+      }
+      throw new Error('Extraction could not be confirmed. Check this request again or enter the quote manually.');
+    }
+    if (response.status === 409) {
       throw new PilotExtractionUnavailable('No result is available for this request. You can still enter the quote manually.');
     }
-    if (response.status === 429) throw new Error('The extraction limit was reached. You can still enter the quote manually.');
+    if (response.status === 429) throw new Error('The extraction limit was reached. Try again later or continue with manual entry.');
     if ([401, 403].includes(response.status)) throw new Error('Extraction is unavailable for this workspace.');
     throw new Error('Extraction could not be completed. Your original source is still here for manual entry.');
   }
