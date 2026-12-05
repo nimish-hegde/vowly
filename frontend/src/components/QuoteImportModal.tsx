@@ -19,6 +19,7 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import {
+  applyMilestoneDeadlineEdit,
   applyReviewedLinePricing,
   calculateQuoteFinancials,
   CATEGORY_META,
@@ -31,6 +32,7 @@ import {
   normalizeIsoDate,
   uniqueQuoteEventId,
   resolveRelativeDeadlineDate,
+  type MilestoneDeadlineEdit,
 } from '../engine/financialCalculator';
 import { findAmbiguousLegacyOvertimeItems } from '../engine/legacyOvertimeReview';
 import { createManualQuoteDraft, hasIncompleteManualPricing } from '../engine/manualQuoteDraft';
@@ -582,10 +584,10 @@ export function QuoteImportModal({
     ? (selectedPackage?.paymentMilestones ?? [])
     : (draftQuote?.paymentMilestones ?? []);
   const unresolvedMilestoneDates = findUnresolvedMilestoneDates(activeMilestones);
-  const updateActiveMilestone = (index: number, patch: Partial<QuotePaymentMilestone>) => {
+  const updateActiveMilestoneDeadline = (index: number, edit: MilestoneDeadlineEdit) => {
     updateQuote((q) => {
       const patchList = (list: QuotePaymentMilestone[] | undefined) =>
-        (list ?? []).map((item, idx) => (idx === index ? { ...item, ...patch } : item));
+        (list ?? []).map((item, idx) => (idx === index ? applyMilestoneDeadlineEdit(item, edit) : item));
       if (
         q.selectedPackageId &&
         q.packages?.some((p) => p.id === q.selectedPackageId && p.paymentMilestones?.length)
@@ -2208,12 +2210,10 @@ export function QuoteImportModal({
                             type="date"
                             aria-label={`Confirm due date for ${item.label}`}
                             onChange={(e) => {
-                              const nextIso = normalizeIsoDate(e.target.value);
-                              if (nextIso) {
-                                updateActiveMilestone(item.index, {
-                                  dueDate: nextIso,
-                                  relativeDaysBeforeEvent: undefined,
-                                  relativeDeadlineText: undefined,
+                              if (normalizeIsoDate(e.target.value)) {
+                                updateActiveMilestoneDeadline(item.index, {
+                                  kind: 'exact',
+                                  dueDate: e.target.value,
                                 });
                               }
                             }}
@@ -2222,10 +2222,9 @@ export function QuoteImportModal({
                           <button
                             type="button"
                             onClick={() =>
-                              updateActiveMilestone(item.index, {
-                                dueDate: undefined,
-                                relativeDeadlineText:
-                                  activeMilestones[item.index]?.relativeDeadlineText || item.rawDueDate,
+                              updateActiveMilestoneDeadline(item.index, {
+                                kind: 'relative',
+                                text: activeMilestones[item.index]?.relativeDeadlineText || item.rawDueDate,
                               })
                             }
                             className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5DED2] bg-white hover:bg-[#F3EFE8] cursor-pointer"
@@ -2234,7 +2233,7 @@ export function QuoteImportModal({
                           </button>
                           <button
                             type="button"
-                            onClick={() => updateActiveMilestone(item.index, { dueDate: undefined })}
+                            onClick={() => updateActiveMilestoneDeadline(item.index, { kind: 'clear' })}
                             className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5DED2] bg-white hover:bg-[#F3EFE8] cursor-pointer"
                           >
                             Clear date
@@ -3402,14 +3401,12 @@ export function QuoteImportModal({
                                     type="date"
                                     aria-label={`${m.label} milestone due date`}
                                     value={normalizedDueDate ?? ''}
-                                    onChange={(e) => {
-                                      const nextIso = normalizeIsoDate(e.target.value);
-                                      updateActiveMilestone(idx, nextIso ? {
-                                        dueDate: nextIso,
-                                        relativeDaysBeforeEvent: undefined,
-                                        relativeDeadlineText: undefined,
-                                      } : { dueDate: undefined });
-                                    }}
+                                    onChange={(e) =>
+                                      updateActiveMilestoneDeadline(idx, {
+                                        kind: 'exact',
+                                        dueDate: e.target.value,
+                                      })
+                                    }
                                     className="rounded-lg border border-[#E5DED2] bg-white px-2.5 py-1 text-xs text-[#22201D]"
                                   />
                                   <input
@@ -3418,22 +3415,17 @@ export function QuoteImportModal({
                                     value={m.relativeDeadlineText ?? ''}
                                     placeholder="Or relative / TBD text"
                                     onChange={(e) =>
-                                      updateActiveMilestone(idx, {
-                                        dueDate: undefined,
-                                        relativeDeadlineText: e.target.value || undefined,
+                                      updateActiveMilestoneDeadline(idx, {
+                                        kind: 'relative',
+                                        text: e.target.value,
                                       })
                                     }
                                     className="flex-1 min-w-[140px] rounded-lg border border-[#E5DED2] bg-white px-2.5 py-1 text-xs text-[#22201D]"
                                   />
-                                  {(m.dueDate || m.relativeDeadlineText) && (
+                                  {(m.dueDate || m.relativeDeadlineText || m.relativeDaysBeforeEvent !== undefined) && (
                                     <button
                                       type="button"
-                                      onClick={() =>
-                                        updateActiveMilestone(idx, {
-                                          dueDate: undefined,
-                                          relativeDeadlineText: undefined,
-                                        })
-                                      }
+                                      onClick={() => updateActiveMilestoneDeadline(idx, { kind: 'clear' })}
                                       className="text-[11px] font-medium text-[#6B655C] hover:text-[#22201D] underline cursor-pointer"
                                     >
                                       Clear

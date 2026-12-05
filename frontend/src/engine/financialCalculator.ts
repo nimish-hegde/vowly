@@ -15,8 +15,20 @@ import type {
 import { findAmbiguousLegacyOvertimeItems } from './legacyOvertimeReview.ts';
 import { hasIncompleteManualPricing } from './manualQuoteDraft.ts';
 import { calculateQuote, hasCompleteCappedBase, roundMoney, type LineItem, type PackageOption, type PricingType, type TaxStatus } from '../../../shared/finance/calculator.ts';
-import { findUnresolvedMilestoneDates, normalizeIsoDate, normalizeQuoteMilestone } from '../../../shared/finance/dates.ts';
-export { findUnresolvedMilestoneDates, normalizeIsoDate, normalizeQuoteMilestone };
+import {
+  applyMilestoneDeadlineEdit,
+  findUnresolvedMilestoneDates,
+  normalizeIsoDate,
+  normalizeQuoteMilestone,
+  type MilestoneDeadlineEdit,
+} from '../../../shared/finance/dates.ts';
+export {
+  applyMilestoneDeadlineEdit,
+  findUnresolvedMilestoneDates,
+  normalizeIsoDate,
+  normalizeQuoteMilestone,
+  type MilestoneDeadlineEdit,
+};
 
 export const ONTARIO_HST_RATE = 0.13;
 

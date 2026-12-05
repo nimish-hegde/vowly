@@ -134,3 +134,54 @@ export function findUnresolvedMilestoneDates<T extends MilestoneDateFields>(
   });
   return unresolved;
 }
+
+export type MilestoneDeadlineEdit =
+  | { kind: 'exact'; dueDate: string }
+  | { kind: 'relative'; text: string }
+  | { kind: 'clear' };
+
+const RELATIVE_DAYS_BEFORE_PATTERN = /^\s*(\d{1,4})\s*(?:days?|d)\s+(?:before|prior(?:\s+to)?)\b/i;
+
+/**
+ * Transitions a milestone deadline between exact calendar date, relative/TBD text,
+ * and cleared state without leaving conflicting dueDate or stale relativeDaysBeforeEvent
+ * values behind, while preserving amounts, labels, and source evidence.
+ */
+export function applyMilestoneDeadlineEdit<
+  T extends {
+    dueDate?: string;
+    relativeDaysBeforeEvent?: number;
+    relativeDeadlineText?: string;
+  },
+>(milestone: T, edit: MilestoneDeadlineEdit): T {
+  const base: T = { ...milestone };
+  delete base.dueDate;
+  delete base.relativeDaysBeforeEvent;
+  delete base.relativeDeadlineText;
+
+  if (edit.kind === 'clear') {
+    return base;
+  }
+  if (edit.kind === 'exact') {
+    const normalized = normalizeIsoDate(edit.dueDate);
+    if (normalized) {
+      base.dueDate = normalized;
+    }
+    return base;
+  }
+  if (!edit.text.trim()) {
+    if (edit.text.length > 0) {
+      base.relativeDeadlineText = edit.text;
+    }
+    return base;
+  }
+  base.relativeDeadlineText = edit.text;
+  const daysMatch = edit.text.match(RELATIVE_DAYS_BEFORE_PATTERN);
+  if (daysMatch) {
+    const days = Number(daysMatch[1]);
+    if (Number.isSafeInteger(days) && days >= 0) {
+      base.relativeDaysBeforeEvent = days;
+    }
+  }
+  return base;
+}
