@@ -212,7 +212,8 @@ for (const fixture of staffingCases) {
       assert.equal(frontend.negotiatedSavings, 100);
       assert.equal(imported.lineItems[0]?.originalUnitPrice, fixture.mockExtraction.lineItems[0]?.originalAmount);
     }
-    if (['hourly-each', 'hourly-per-staff', 'included-value', 'negotiated-unit', 'negotiated-hour', 'team-hourly']
+    if (['hourly-each', 'hourly-per-staff', 'included-value', 'negotiated-unit', 'negotiated-hour', 'team-hourly',
+      'inclusion-dinner', 'inclusion-uniforms', 'inclusion-photography', 'inclusion-weighted-photography', 'inclusion-equipment']
       .some((suffix) => fixture.id === 'f5-staffing-' + suffix)) {
       assert.deepEqual(JSON.parse(JSON.stringify(quote.lineItems[0])), fixture.mockExtraction.lineItems[0]);
     }

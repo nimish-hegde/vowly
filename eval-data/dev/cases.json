@@ -2615,5 +2615,421 @@
       ],
       "openQuestions": []
     }
+  },
+  {
+    "id": "f5-staffing-inclusion-dinner",
+    "split": "dev",
+    "description": "Line-specific inclusion: dinner",
+    "rawMessage": "Dinner at $100 per person, includes 2 servers",
+    "calcContext": {
+      "guestCount": 100
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 10000,
+      "unknownItemLabels": []
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Dinner",
+          "pricingType": "per_person",
+          "amount": 100,
+          "sourceExcerpt": "Dinner at $100 per person, includes 2 servers"
+        }
+      ],
+      "openQuestions": []
+    }
+  },
+  {
+    "id": "f5-staffing-inclusion-uniforms",
+    "split": "dev",
+    "description": "Line-specific inclusion: uniforms",
+    "rawMessage": "2 bartenders at $250 each with uniforms included",
+    "calcContext": {
+      "guestCount": 100
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 500,
+      "unknownItemLabels": []
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Bartenders",
+          "pricingType": "flat",
+          "amount": 250,
+          "sourceExcerpt": "2 bartenders at $250 each with uniforms included",
+          "quantity": 2
+        }
+      ],
+      "openQuestions": []
+    }
+  },
+  {
+    "id": "f5-staffing-inclusion-photography",
+    "split": "dev",
+    "description": "Line-specific inclusion: photography",
+    "rawMessage": "Photography $2,000, includes assistant",
+    "calcContext": {
+      "guestCount": 100
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 2000,
+      "unknownItemLabels": []
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Photography",
+          "pricingType": "flat",
+          "amount": 2000,
+          "sourceExcerpt": "Photography $2,000, includes assistant"
+        }
+      ],
+      "openQuestions": []
+    }
+  },
+  {
+    "id": "f5-staffing-inclusion-weighted-photography",
+    "split": "dev",
+    "description": "Line-specific inclusion: weighted-photography",
+    "rawMessage": "Photography $2,000, includes 2 assistants and 1 server per 50 guests",
+    "calcContext": {
+      "guestCount": 100
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 2000,
+      "unknownItemLabels": []
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Photography",
+          "pricingType": "flat",
+          "amount": 2000,
+          "sourceExcerpt": "Photography $2,000, includes 2 assistants and 1 server per 50 guests"
+        }
+      ],
+      "openQuestions": []
+    }
+  },
+  {
+    "id": "f5-staffing-inclusion-explicit",
+    "split": "dev",
+    "description": "Line-specific inclusion: explicit",
+    "rawMessage": "2 bartenders at $250 each included in the package",
+    "calcContext": {
+      "guestCount": 100
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 0,
+      "unknownItemLabels": []
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Bartenders",
+          "pricingType": "flat",
+          "amount": 250,
+          "sourceExcerpt": "2 bartenders at $250 each included in the package",
+          "quantity": 2
+        }
+      ],
+      "openQuestions": []
+    }
+  },
+  {
+    "id": "f5-staffing-inclusion-separate",
+    "split": "dev",
+    "description": "Line-specific inclusion: separate",
+    "rawMessage": "2 bartenders at $250 each included in the package; 1 additional bartender at $250 each",
+    "calcContext": {
+      "guestCount": 100
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 250,
+      "unknownItemLabels": []
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Bartenders",
+          "pricingType": "included",
+          "amount": 0,
+          "sourceExcerpt": "2 bartenders at $250 each included in the package"
+        },
+        {
+          "label": "Additional bartender",
+          "pricingType": "flat",
+          "amount": 250,
+          "sourceExcerpt": "1 additional bartender at $250 each",
+          "quantity": 1
+        }
+      ],
+      "openQuestions": []
+    }
+  },
+  {
+    "id": "f5-staffing-inclusion-equipment",
+    "split": "dev",
+    "description": "Line-specific inclusion: equipment",
+    "rawMessage": "2 technicians at $50/hour each for 5 hours with equipment included",
+    "calcContext": {
+      "guestCount": 100
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 500,
+      "unknownItemLabels": []
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Technicians",
+          "pricingType": "per_hour",
+          "amount": 50,
+          "sourceExcerpt": "2 technicians at $50/hour each for 5 hours with equipment included",
+          "quantity": 10,
+          "hours": 5
+        }
+      ],
+      "openQuestions": []
+    }
+  },
+  {
+    "id": "f5-staffing-inclusion-excluded",
+    "split": "dev",
+    "description": "Line-specific inclusion: excluded",
+    "rawMessage": "Bartenders excluded from the package",
+    "calcContext": {
+      "guestCount": 100
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 0,
+      "unknownItemLabels": [
+        "Bartenders"
+      ]
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Bartenders",
+          "pricingType": "included",
+          "amount": 0,
+          "sourceExcerpt": "Bartenders excluded from the package"
+        }
+      ],
+      "openQuestions": []
+    }
+  },
+  {
+    "id": "f5-staffing-inclusion-ambiguous",
+    "split": "dev",
+    "description": "Line-specific inclusion: ambiguous",
+    "rawMessage": "2 bartenders at $250 each may be included",
+    "calcContext": {
+      "guestCount": 100
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 0,
+      "unknownItemLabels": [
+        "Bartenders"
+      ]
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Bartenders",
+          "pricingType": "flat",
+          "amount": 250,
+          "sourceExcerpt": "2 bartenders at $250 each may be included",
+          "quantity": 2
+        }
+      ],
+      "openQuestions": []
+    }
+  },
+  {
+    "id": "f5-staffing-inclusion-negated",
+    "split": "dev",
+    "description": "Line-specific inclusion: negated",
+    "rawMessage": "Bartenders not included",
+    "calcContext": {
+      "guestCount": 100
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 0,
+      "unknownItemLabels": [
+        "Bartenders"
+      ]
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Bartenders",
+          "pricingType": "included",
+          "amount": 0,
+          "sourceExcerpt": "Bartenders not included"
+        }
+      ],
+      "openQuestions": []
+    }
+  },
+  {
+    "id": "f5-staffing-inclusion-combined",
+    "split": "dev",
+    "description": "Line-specific inclusion: combined",
+    "rawMessage": "2 bartenders at $250 each included in the package; additional bartenders cost $250 each",
+    "calcContext": {
+      "guestCount": 100
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 0,
+      "unknownItemLabels": [
+        "Bartenders"
+      ]
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Bartenders",
+          "pricingType": "flat",
+          "amount": 250,
+          "sourceExcerpt": "2 bartenders at $250 each included in the package; additional bartenders cost $250 each"
+        }
+      ],
+      "openQuestions": []
+    }
   }
 ]

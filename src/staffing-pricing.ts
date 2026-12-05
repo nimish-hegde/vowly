@@ -4,7 +4,8 @@ const staffRole = '(?:bartenders?|bar\\s*staff|servers?|waiters?|waitresses|wait
 const guestUnit = '(?:guests?|persons?|people|attendees?)';
 const money = '\\$\\s*([\\d,]+(?:\\.\\d{1,2})?)(?!\\d|\\.\\d)';
 const roles = new RegExp('\\b' + staffRole + '\\b', 'gi');
-const count = '(?<![\\d.,-])(\\d+|one|two|three|four|five|six|seven|eight|nine|ten)';
+const countToken = '\\d+|one|two|three|four|five|six|seven|eight|nine|ten';
+const count = '(?<![\\d.,-])(' + countToken + ')';
 const fixedCount = new RegExp(count + '\\s+(?:(?:optional|extra|additional)\\s+)?' + staffRole + '\\b', 'gi');
 const guestBlock = new RegExp('(?<![$\\d.])\\b(?:(\\d+|one)\\s+(?:' + staffRole + '\\s+)?(?:required\\s+)?)?(?:per|for every|/)\\s*([\\d,]+)\\s+' + guestUnit + '\\b', 'gi');
 const guestsPerStaff = new RegExp('\\b([\\d,]+)\\s+' + guestUnit + '\\s+per\\s+' + staffRole + '\\b', 'gi');
@@ -12,9 +13,15 @@ const staffRate = new RegExp('(?:\\bper\\s+|/)\\s*' + staffRole + '\\b', 'i');
 const hourlyRate = /(?:\/\s*|per\s+)(?:hours?|hrs?|hr)\b|\bhourly\b/i;
 const eachRate = new RegExp(money + '\\s*(?:(?:CAD|USD)\\s*)?(?:(?:/|per\\s+)\\s*(?:hours?|hrs?|hr)\\b\\s*)?each\\b(?!\\s+(?:event|hour|guest|person|day|shift|package)\\b)', 'i');
 const perGuestPrice = new RegExp(money + '\\s*(?:(?:CAD|USD)\\s*)?(?:/\\s*|per\\s+)' + guestUnit + '\\b', 'i');
+const explicitFlatTotal = new RegExp('^flat\\s+[^$.;!?\\n]*' + money + '[.!]?$|' + money + '\\s+total\\b', 'i');
 const currencyAmount = new RegExp(money, 'g');
 const originalRate = new RegExp('\\b(?:normally|regularly|usual(?:ly)?|standard rate(?: of)?)\\s*[:=]?\\s*' + money, 'gi');
-const includedStaff = new RegExp(staffRole + '\\b[^.;!?\\n]*\\bincluded\\b|\\bincludes?\\s+(?:\\d+\\s+)?' + staffRole + '\\b', 'i');
+// Only an inclusion predicate attached directly to the priced staff role can waive the charge.
+const staffSubject = '(?:(?:' + countToken + ')\\s+)?(?:licensed\\s+)?(' + staffRole + ')\\b(?:\\s+service)?';
+const staffingValue = '(?:\\s+at\\s+' + money + '\\s*(?:each|per\\s+' + staffRole + '))?';
+const inclusionClause = new RegExp('^' + staffSubject + staffingValue +
+  '[\\s,]+(?:(?:is|are)\\s+)?(?:(not|may be|might be|could be)\\s+)?(included|excluded)\\b', 'i');
+const inclusionTail = /^(?:\s+in\s+(?:(?:the|this|your)\s+)?package)?[.!]?$/i;
 const countWords = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 const number = (text: string) => Number(text.replaceAll(',', ''));
 
@@ -25,20 +32,32 @@ function unpriced(item: LineItem): LineItem {
 /** Normalize only pricing facts supported by the cited line. Leave unclear obligations for review. */
 export function normalizeStaffingPricing(item: LineItem): LineItem {
   if (typeof item.sourceExcerpt !== 'string') return item.pricingType === 'per_guest_ratio' ? unpriced(item) : item;
-  const source = item.sourceExcerpt;
-  const distinctRoles = new Set([...source.matchAll(roles)].map(([role]) => role.toLowerCase().replace(/s$/, '')));
-  const staff = distinctRoles.size > 0;
+  const source = item.sourceExcerpt.trim();
+  const roleNames = (text: string) => [...text.matchAll(roles)].map(([role]) => role.toLowerCase().replace(/s$/, ''));
+  const labelRoles = roleNames(item.label);
+  const distinctRoles = new Set(roleNames(source));
+  const genericStaffLabel = /^(?:staff(?:ing)?|crew)(?:\s+(?:fee|charge))?$/i.test(item.label.trim());
+  const staff = labelRoles.some((role) => distinctRoles.has(role)) || (genericStaffLabel && distinctRoles.size === 1);
   const hourly = hourlyRate.test(source);
-  const unitRate = staffRate.test(source) || ((staff || [...item.label.matchAll(roles)].length > 0) && eachRate.test(source));
-  const included = staff && includedStaff.test(source) && !/\b(?:not\s+included|excluded|included\s+(?:if|only|up to))\b/i.test(source);
-  if (included) {
-    // Do not waive an additional fee when the excerpt combines two obligations.
-    if (/\bincluded\b[^]*\b(?:additional|extra|another|beyond|over)\b/i.test(source)) return unpriced(item);
-    if (item.pricingType === 'included') return item;
-    return { ...item, pricingType: 'included', amount: 0, quantity: undefined, ratioGuests: undefined };
+  const unitRate = (staff && staffRate.test(source)) ||
+    ((staff || (distinctRoles.size === 0 && labelRoles.length > 0)) && eachRate.test(source));
+  const inclusion = staff ? source.match(inclusionClause) : null;
+  if (inclusion) {
+    const [, subject, , qualifier, predicate] = inclusion;
+    const appliesToItem = genericStaffLabel || labelRoles.includes(subject!.toLowerCase().replace(/s$/, ''));
+    if (appliesToItem) {
+      if (distinctRoles.size !== 1 || qualifier || predicate?.toLowerCase() !== 'included' || !inclusionTail.test(source.slice(inclusion[0].length).trimEnd())) {
+        return unpriced(item);
+      }
+      return item.pricingType === 'included' ? item
+        : { ...item, pricingType: 'included', amount: 0, quantity: undefined, ratioGuests: undefined };
+    }
   }
-  if (item.pricingType === 'included') {
-    return !unitRate && !(staff && /\b(?:not\s+included|excluded|included\s+(?:if|only|up to))\b/i.test(source)) ? item : unpriced(item);
+  if (item.pricingType === 'included') return unitRate ? unpriced(item) : item;
+  // Incidental staffing in a dinner, photography package, or other priced item is not its billing basis.
+  if (!staff && !unitRate && item.pricingType !== 'per_guest_ratio') {
+    return item.pricingType === 'flat' && item.quantity !== undefined && explicitFlatTotal.test(source)
+      ? { ...item, quantity: undefined } : item;
   }
   if (perGuestPrice.test(source) && !unitRate && item.pricingType !== 'per_guest_ratio') return item;
   const blocks = [...source.matchAll(guestBlock)];
@@ -53,7 +72,7 @@ export function normalizeStaffingPricing(item: LineItem): LineItem {
       return unpriced(item);
     }
     // An explicit single total has no billable multiplier.
-    return item.quantity !== undefined && item.pricingType === 'flat' && /\b(?:flat|total)\b/i.test(source)
+    return item.quantity !== undefined && item.pricingType === 'flat' && explicitFlatTotal.test(source)
       ? { ...item, quantity: undefined } : item;
   }
 
