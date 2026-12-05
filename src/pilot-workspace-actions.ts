@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { EXTRA_GUEST_TREATMENTS, GUEST_PRICING_GROUP_PATTERN } from '../shared/finance/calculator.ts';
-import { findUnresolvedMilestoneDates, normalizeIsoDate, normalizeQuoteMilestone } from '../shared/finance/dates.ts';
+import { normalizeIsoDate, normalizeQuoteMilestone } from '../shared/finance/dates.ts';
 import { getVendorActiveQuote } from '../frontend/src/engine/financialCalculator.ts';
 import {
   applyApproveQuote,
@@ -308,11 +308,6 @@ function applyQuoteAction(workspace: WeddingWorkspace, args: unknown[], asDraft:
     return activity(result.workspace, `Saved draft quote for ${result.vendorName}.`, 'quote');
   }
   const note = args[3] == null ? undefined : read<string>(text(), args[3]);
-  const unresolvedTopLevel = findUnresolvedMilestoneDates(quote.paymentMilestones);
-  if (unresolvedTopLevel.length > 0 && !quote.packages?.some((p) => p.id === quote.selectedPackageId && p.paymentMilestones?.length)) {
-    const first = unresolvedTopLevel[0]!;
-    invalid(`Confirm a valid due date (YYYY-MM-DD) or convert "${first.label}" ("${first.rawDueDate}") to relative / TBD before approving.`);
-  }
   const result = applyApproveQuote(workspace, vendor?.id ?? null, metadata, quote, targetId, note);
   if (!result.approved) invalid(result.blockingReasons[0]);
   if (result.duplicate) return result.workspace;

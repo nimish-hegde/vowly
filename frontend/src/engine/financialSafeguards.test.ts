@@ -1,3 +1,4 @@
+import { reconcileQuoteRevision } from './quoteRevision.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createDemoWorkspace } from '../data/demoWorkspace.ts';
@@ -3500,7 +3501,7 @@ test('milestone deadline edits clear stale relativeDaysBeforeEvent across QuoteI
   // 3. Clearing an existing relative deadline
   const cleared = applyMilestoneDeadlineEdit(baseMilestone, { kind: 'clear' });
   assert.equal(cleared.relativeDaysBeforeEvent, undefined);
-  assert.equal(cleared.relativeDeadlineText, undefined);
+  assert.equal(cleared.relativeDeadlineText, '');
   assert.equal(cleared.dueDate, undefined);
   assert.equal(cleared.amount, 1500);
   assert.equal(cleared.sourceExcerpt, 'Remaining $1,500 due 30 days before event');
@@ -3757,4 +3758,32 @@ test('relative deadline edits only infer relativeDaysBeforeEvent for unambiguous
   assert.equal(multiSigning.milestones[0]?.dueDate, '');
   assert.equal(multiSigning.milestones[0]?.relativeLabel, '30 days before contract signing');
   assert.equal(multiSigning.milestones[0]?.usesRelativeDeadline, false);
+});
+
+test('an explicit deadline clear survives a partial revision without changing the installment', () => {
+  const previous = makeCleanQuote({ paymentMilestones: [{
+    label: 'Deposit', amount: 250, dueDate: '2027-01-15', sourceExcerpt: 'Deposit $250',
+  }] });
+  const incoming = makeCleanQuote({ paymentMilestones: [
+    applyMilestoneDeadlineEdit({ label: 'Deposit', dueDate: '03/04/2027' }, { kind: 'clear' }),
+  ] });
+  const { quote } = reconcileQuoteRevision(previous, JSON.parse(JSON.stringify(incoming)));
+  const payment = quote.paymentMilestones?.[0];
+  assert.equal(payment?.dueDate, undefined);
+  assert.equal(payment?.relativeDaysBeforeEvent, undefined);
+  assert.equal(payment?.relativeDeadlineText, '');
+  assert.equal(payment?.amount, 250);
+  assert.equal(payment?.sourceExcerpt, 'Deposit $250');
+});
+
+test('an invalid legacy deadline blocks booking while an inactive quote-level deadline does not', () => {
+  const ws = createDemoWorkspace();
+  const ambiguous = makeCleanQuote({ paymentMilestones: [{ label: 'Balance', dueDate: '03/04/2027' }] });
+  const vendor = { ...ws.vendors[0], quotes: [ambiguous], activeQuoteId: ambiguous.id };
+  assert.match(getVendorBookingEligibility(vendor, ws.events).blockingReasons.join(' '), /due date for "Balance"/);
+  const withPackage = { ...ambiguous, packages: [{
+    id: 'only', name: 'Only package', pricingModel: 'flat' as const, unitPrice: 1000, inclusions: [],
+    paymentMilestones: [{ label: 'Balance', dueDate: '2027-04-03', amount: 1000 }],
+  }] };
+  assert.equal(calculateQuoteFinancials(withPackage, ws.events, vendor.eventIds).blockingReasons.some((reason) => /valid due date/.test(reason)), false);
 });

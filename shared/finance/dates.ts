@@ -55,7 +55,7 @@ export function formatCalendarIsoDate(year: number, month: number, day: number):
  * relative, or ambiguous numeric slash/dash formats (e.g. "03/04/2027", "01/15/2027").
  */
 export function normalizeIsoDate(raw: string | undefined | null): string | null {
-  if (!raw) return null;
+  if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
 
@@ -101,7 +101,7 @@ export interface MilestoneDateFields {
  * can require explicit human resolution without inventing or dropping data.
  */
 export function normalizeQuoteMilestone<T extends { dueDate?: string }>(milestone: T): T {
-  if (milestone.dueDate === undefined) return milestone;
+  if (typeof milestone.dueDate !== 'string') return milestone;
   const trimmed = milestone.dueDate.trim();
   if (!trimmed) {
     const copy = { ...milestone };
@@ -161,22 +161,17 @@ export function applyMilestoneDeadlineEdit<
   delete base.relativeDeadlineText;
 
   if (edit.kind === 'clear') {
+    // An explicit empty deadline survives partial-revision merging and JSON transport.
+    base.relativeDeadlineText = '';
     return base;
   }
   if (edit.kind === 'exact') {
     const normalized = normalizeIsoDate(edit.dueDate);
-    if (normalized) {
-      base.dueDate = normalized;
-    }
-    return base;
+    return normalized ? { ...base, dueDate: normalized } : milestone;
   }
-  if (!edit.text.trim()) {
-    if (edit.text.length > 0) {
-      base.relativeDeadlineText = edit.text;
-    }
-    return base;
-  }
-  base.relativeDeadlineText = edit.text;
+  const text = edit.text.trim();
+  if (!text) return milestone;
+  base.relativeDeadlineText = text;
   const daysMatch = edit.text.match(RELATIVE_EVENT_DEADLINE_PATTERN);
   if (daysMatch) {
     const days = Number(daysMatch[1]);

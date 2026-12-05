@@ -726,7 +726,11 @@ export function normalizeProviderResponse(parsed: unknown): unknown {
       if (typeof rawMilestone !== 'object' || rawMilestone === null || Array.isArray(rawMilestone)) {
         return rawMilestone;
       }
-      return normalizeQuoteMilestone(rawMilestone as { dueDate?: string });
+      const milestone = normalizeQuoteMilestone(rawMilestone as { dueDate?: string; relativeDeadlineText?: string });
+      if (typeof milestone.relativeDeadlineText === 'string' && !milestone.relativeDeadlineText.trim()) {
+        delete milestone.relativeDeadlineText;
+      }
+      return milestone;
     });
   };
   normalizePaymentTerms(obj.paymentTerms);

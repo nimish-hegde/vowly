@@ -23,15 +23,16 @@ import {
   applyReviewedLinePricing,
   calculateQuoteFinancials,
   CATEGORY_META,
+  deriveBookingScheduleDefaults,
   findUnresolvedMilestoneDates,
   formatCurrency,
   formatShortCad,
   getEffectiveQuoteDeliveryTerms,
   getEffectiveQuoteInclusions,
+  getEffectiveQuotePaymentSchedule,
   getSelectedPackageOption,
   normalizeIsoDate,
   uniqueQuoteEventId,
-  resolveRelativeDeadlineDate,
   type MilestoneDeadlineEdit,
 } from '../engine/financialCalculator';
 import { findAmbiguousLegacyOvertimeItems } from '../engine/legacyOvertimeReview';
@@ -67,7 +68,6 @@ import {
   PilotQuoteAttachmentRef,
   Quote,
   QuoteLineItem,
-  QuotePaymentMilestone,
   RevisionDecision,
   TaxHandling,
   Vendor,
@@ -274,6 +274,8 @@ export function QuoteImportModal({
   const [activeEvidenceId, setActiveEvidenceId] = useState<string | null>(null);
   const [mobilePane, setMobilePane] = useState<'extracted' | 'source'>('extracted');
   const [feeInputs, setFeeInputs] = useState<Record<string, string>>({});
+  const [pendingDeadlineEdits, setPendingDeadlineEdits] = useState<Partial<Record<number, MilestoneDeadlineEdit>>>({});
+  const hasPendingDeadlineEdit = Object.keys(pendingDeadlineEdits).length > 0;
   const [showLineItemEditor, setShowLineItemEditor] = useState(false);
   const [showVendorDetails, setShowVendorDetails] = useState(false);
   const [vendorNamePromptOpen, setVendorNamePromptOpen] = useState(false);
@@ -351,6 +353,7 @@ export function QuoteImportModal({
     setUnlinkedNotice(null);
     setExtractionMetaLabel(null);
     setShowLineItemEditor(false);
+    setPendingDeadlineEdits({});
     setShowVendorDetails(false);
     setVendorNamePromptOpen(false);
     setShowRevisionDetails(false);
@@ -566,7 +569,7 @@ export function QuoteImportModal({
     revisionBlockers.push('Resume the saved draft before approving a different quote.');
   }
   const eventRequired = !onCompleteForOnboarding && selectedEventIds.length === 0;
-  const canApproveWithVendor = Boolean(isVendorNameValid && !eventRequired && (
+  const canApproveWithVendor = Boolean(isVendorNameValid && !eventRequired && !hasPendingDeadlineEdit && (
     revisionDraft
       ? revisionPreview && (
           (revisionPreview.duplicate && !revisionBlockers.length) || (
@@ -577,32 +580,27 @@ export function QuoteImportModal({
       : calc?.canApprove && !legacyOvertimeItems.length && !revisionBlockers.length
   ));
   const selectedPackage = draftQuote ? getSelectedPackageOption(draftQuote).selectedPackage : undefined;
-  const usesPackageMilestones = Boolean(
-    selectedPackage?.paymentMilestones && selectedPackage.paymentMilestones.length > 0
-  );
-  const activeMilestones = usesPackageMilestones
-    ? (selectedPackage?.paymentMilestones ?? [])
-    : (draftQuote?.paymentMilestones ?? []);
+  const activeMilestones = draftQuote ? getEffectiveQuotePaymentSchedule(draftQuote).milestones : [];
   const unresolvedMilestoneDates = findUnresolvedMilestoneDates(activeMilestones);
+  const schedulePreview = deriveBookingScheduleDefaults(
+    draftQuote ?? undefined, onboardingEventsPreview,
+    onCompleteForOnboarding ? ['onboarding-preview-evt'] : bookedRevision && linkedVendor ? linkedVendor.eventIds : selectedEventIds,
+    calc?.estimatedAllInTotal ?? 0,
+  );
+  const discardMilestoneDeadlineEdit = (index: number) => setPendingDeadlineEdits((previous) => {
+    const next = { ...previous };
+    delete next[index];
+    return next;
+  });
   const updateActiveMilestoneDeadline = (index: number, edit: MilestoneDeadlineEdit) => {
     updateQuote((q) => {
-      const patchList = (list: QuotePaymentMilestone[] | undefined) =>
-        (list ?? []).map((item, idx) => (idx === index ? applyMilestoneDeadlineEdit(item, edit) : item));
-      if (
-        q.selectedPackageId &&
-        q.packages?.some((p) => p.id === q.selectedPackageId && p.paymentMilestones?.length)
-      ) {
-        return {
-          ...q,
-          packages: q.packages.map((p) =>
-            p.id === q.selectedPackageId
-              ? { ...p, paymentMilestones: patchList(p.paymentMilestones) }
-              : p
-          ),
-        };
-      }
-      return { ...q, paymentMilestones: patchList(q.paymentMilestones) };
+      const { packageId, milestones } = getEffectiveQuotePaymentSchedule(q);
+      const updated = milestones.map((item, idx) => idx === index ? applyMilestoneDeadlineEdit(item, edit) : item);
+      return packageId
+        ? { ...q, packages: q.packages?.map((p) => p.id === packageId ? { ...p, paymentMilestones: updated } : p) }
+        : { ...q, paymentMilestones: updated };
     });
+    discardMilestoneDeadlineEdit(index);
   };
   const editableLineItems = [...(draftQuote?.lineItems ?? []), ...(selectedPackage?.fees ?? [])];
 
@@ -1043,7 +1041,7 @@ export function QuoteImportModal({
   };
 
   const handleSave = async (asDraft: boolean) => {
-    if (!draftQuote) return;
+    if (!draftQuote || hasPendingDeadlineEdit) return;
     if (!asDraft && !canApproveWithVendor) return;
     setSaveError(false);
 
@@ -2116,6 +2114,7 @@ export function QuoteImportModal({
                             <button
                               key={pkg.id}
                               type="button"
+                              disabled={hasPendingDeadlineEdit}
                               onClick={() =>
                                 updateQuote((q) => ({
                                   ...q,
@@ -2197,49 +2196,10 @@ export function QuoteImportModal({
                       </button>
                     )}
 
-                    {unresolvedMilestoneDates.map((item) => (
-                      <div key={`unresolved-date-${item.index}`} className="rounded-xl bg-white border border-[#E5DED2] p-3 space-y-2">
-                        <div className="text-xs font-semibold text-[#22201D]">
-                          Confirm due date for “{item.label}”
-                        </div>
-                        <p className="text-[11px] text-[#6B655C]">
-                          “{item.rawDueDate}” is not a verified YYYY-MM-DD calendar date. Choose an exact date or mark it relative / TBD before approving, or Save as Draft.
-                        </p>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <input
-                            type="date"
-                            aria-label={`Confirm due date for ${item.label}`}
-                            onChange={(e) => {
-                              if (normalizeIsoDate(e.target.value)) {
-                                updateActiveMilestoneDeadline(item.index, {
-                                  kind: 'exact',
-                                  dueDate: e.target.value,
-                                });
-                              }
-                            }}
-                            className="rounded-lg border border-[#E5DED2] bg-white px-2.5 py-1.5 text-xs text-[#22201D]"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateActiveMilestoneDeadline(item.index, {
-                                kind: 'relative',
-                                text: activeMilestones[item.index]?.relativeDeadlineText || item.rawDueDate,
-                              })
-                            }
-                            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5DED2] bg-white hover:bg-[#F3EFE8] cursor-pointer"
-                          >
-                            Keep as relative / TBD
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => updateActiveMilestoneDeadline(item.index, { kind: 'clear' })}
-                            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5DED2] bg-white hover:bg-[#F3EFE8] cursor-pointer"
-                          >
-                            Clear date
-                          </button>
-                        </div>
-                      </div>
+                    {unresolvedMilestoneDates.map(({ index, label, rawDueDate }) => (
+                      <p key={index} className="text-xs text-[#92400E]">
+                        Confirm the due date for “{label}” (“{rawDueDate}”) in Payment schedule, or save as a draft.
+                      </p>
                     ))}
 
                     {draftQuote.conflicts.map((conflict) => (
@@ -2489,6 +2449,7 @@ export function QuoteImportModal({
                           <button
                             key={pkg.id}
                             type="button"
+                            disabled={hasPendingDeadlineEdit}
                             onClick={() =>
                               updateQuote((q) => ({
                                 ...q,
@@ -3363,10 +3324,10 @@ export function QuoteImportModal({
                         {activeMilestones.map((m, idx) => {
                           const normalizedDueDate = normalizeIsoDate(m.dueDate);
                           const hasUnresolvedDate = Boolean(m.dueDate && m.dueDate.trim() && !normalizedDueDate);
-                          const computedDate = resolveRelativeDeadlineDate(
-                            primarySelectedEvent?.date,
-                            m.relativeDaysBeforeEvent
-                          );
+                          const deadline = schedulePreview.milestones[idx];
+                          const pending = pendingDeadlineEdits[idx];
+                          const canApply = pending?.kind === 'exact' ? Boolean(normalizeIsoDate(pending.dueDate))
+                            : pending?.kind === 'relative' && Boolean(pending.text.trim());
                           return (
                             <div
                               key={idx}
@@ -3384,55 +3345,50 @@ export function QuoteImportModal({
                                     : m.percent
                                       ? `${m.percent}%`
                                       : ''}
-                                  {computedDate
-                                    ? ` · Due ${computedDate} (${m.relativeDeadlineText ?? `${m.relativeDaysBeforeEvent}d prior`})`
-                                    : normalizedDueDate
-                                      ? ` · Due ${normalizedDueDate}`
-                                      : hasUnresolvedDate
-                                        ? ` · Unresolved date: "${m.dueDate}"`
-                                        : m.relativeDeadlineText
-                                          ? ` · ${m.relativeDeadlineText}`
-                                          : ''}
+                                  {hasUnresolvedDate
+                                    ? ' · Unresolved date: “' + m.dueDate + '”'
+                                    : deadline?.hasKnownDate
+                                      ? ' · Due ' + deadline.dueDate
+                                      : ' · ' + (deadline?.relativeLabel || 'Date TBD')}
+                                  {!hasUnresolvedDate && schedulePreview.requiresEventAnchorSelection && deadline?.usesRelativeDeadline &&
+                                    ' · Choose the linked event when booking.'
+                                  }
                                 </span>
                               </div>
-                              {(showLineItemEditor || hasUnresolvedDate) && (
-                                <div className="flex flex-wrap items-center gap-2 pt-1">
-                                  <input
-                                    type="date"
-                                    aria-label={`${m.label} milestone due date`}
-                                    value={normalizedDueDate ?? ''}
-                                    onChange={(e) =>
-                                      updateActiveMilestoneDeadline(idx, {
-                                        kind: 'exact',
-                                        dueDate: e.target.value,
-                                      })
-                                    }
-                                    className="rounded-lg border border-[#E5DED2] bg-white px-2.5 py-1 text-xs text-[#22201D]"
-                                  />
-                                  <input
-                                    type="text"
-                                    aria-label={`${m.label} milestone relative deadline`}
-                                    value={m.relativeDeadlineText ?? ''}
-                                    placeholder="Or relative / TBD text"
-                                    onChange={(e) =>
-                                      updateActiveMilestoneDeadline(idx, {
-                                        kind: 'relative',
-                                        text: e.target.value,
-                                      })
-                                    }
-                                    className="flex-1 min-w-[140px] rounded-lg border border-[#E5DED2] bg-white px-2.5 py-1 text-xs text-[#22201D]"
-                                  />
-                                  {(m.dueDate || m.relativeDeadlineText || m.relativeDaysBeforeEvent !== undefined) && (
-                                    <button
-                                      type="button"
-                                      onClick={() => updateActiveMilestoneDeadline(idx, { kind: 'clear' })}
-                                      className="text-[11px] font-medium text-[#6B655C] hover:text-[#22201D] underline cursor-pointer"
-                                    >
-                                      Clear
+                              <div className="flex flex-wrap items-center gap-2 pt-1">
+                                <input
+                                  type="date"
+                                  aria-label={m.label + ' milestone due date'}
+                                  value={pending?.kind === 'exact' ? pending.dueDate : pending ? '' : normalizedDueDate ?? ''}
+                                  onChange={(e) => setPendingDeadlineEdits((prev) => ({ ...prev, [idx]: { kind: 'exact', dueDate: e.target.value } }))}
+                                  className="rounded-lg border border-[#E5DED2] bg-white px-2.5 py-1 text-xs text-[#22201D]"
+                                />
+                                <input
+                                  type="text"
+                                  aria-label={m.label + ' milestone relative deadline'}
+                                  value={pending?.kind === 'relative' ? pending.text : pending ? '' : m.relativeDeadlineText ?? ''}
+                                  placeholder="Or relative / TBD text"
+                                  maxLength={4000}
+                                  onChange={(e) => setPendingDeadlineEdits((prev) => ({ ...prev, [idx]: { kind: 'relative', text: e.target.value } }))}
+                                  className="flex-1 min-w-[140px] rounded-lg border border-[#E5DED2] bg-white px-2.5 py-1 text-xs text-[#22201D]"
+                                />
+                                {pending && (
+                                  <>
+                                    <button type="button" disabled={!canApply} onClick={() => updateActiveMilestoneDeadline(idx, pending)}
+                                      className="rounded-lg border border-[#E5DED2] bg-white px-2 py-1 font-medium disabled:opacity-50">
+                                      Apply deadline
                                     </button>
-                                  )}
-                                </div>
-                              )}
+                                    <button type="button" onClick={() => discardMilestoneDeadlineEdit(idx)} className="underline">
+                                      Cancel deadline edit
+                                    </button>
+                                  </>
+                                )}
+                                {(pending || m.dueDate || m.relativeDeadlineText || m.relativeDaysBeforeEvent !== undefined) && (
+                                  <button type="button" onClick={() => updateActiveMilestoneDeadline(idx, { kind: 'clear' })} className="underline">
+                                    Clear date
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           );
                         })}
@@ -3582,7 +3538,9 @@ export function QuoteImportModal({
             )}
             <div className="px-5 py-3.5 bg-white border-t border-[#E5DED2] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
               <div className="text-xs text-[#6B655C]">
-                {revisionDraft
+                {hasPendingDeadlineEdit
+                  ? 'Apply, clear or cancel your pending deadline edits before saving.'
+                  : revisionDraft
                   ? canApproveWithVendor
                     ? 'Approving updates the active quote and preserves its revision history.'
                     : 'Resolve the revision for approval or save your review as a draft.'
@@ -3593,8 +3551,9 @@ export function QuoteImportModal({
               <div className="flex items-center gap-2.5 justify-end shrink-0">
                 <button
                   type="button"
+                  disabled={hasPendingDeadlineEdit}
                   onClick={() => handleSave(true)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl border border-[#D7CBEB] bg-[#EFEAF8] text-[#4C3B70] hover:bg-[#E5DCF4] whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl border border-[#D7CBEB] bg-[#EFEAF8] text-[#4C3B70] hover:bg-[#E5DCF4] whitespace-nowrap cursor-pointer disabled:opacity-50"
                 >
                   <Save className="w-3.5 h-3.5" />
                   {revisionDraft ? 'Save revision draft' : 'Save as Draft'}

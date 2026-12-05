@@ -313,7 +313,8 @@ function paymentAmendment(
     const next = matchFor(milestone);
     if (!next) return milestone;
     claimed.add(next);
-    const hasTextualDeadline = Boolean(next.relativeDeadlineText?.trim()) &&
+    // An empty relative deadline explicitly clears the previous date.
+    const hasTextualDeadline = next.relativeDeadlineText !== undefined &&
       next.dueDate === undefined && next.relativeDaysBeforeEvent === undefined;
     return {
       ...supplied(milestone, next),

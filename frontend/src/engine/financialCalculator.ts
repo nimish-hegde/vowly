@@ -226,6 +226,15 @@ export function getSelectedPackageOption(quote: Quote): {
   return { hasMultiplePackages: true, selectedPackage: chosen };
 }
 
+export function getEffectiveQuotePaymentSchedule(quote: Quote) {
+  const selectedPackage = getSelectedPackageOption(quote).selectedPackage;
+  const packageWithSchedule = selectedPackage?.paymentMilestones?.length ? selectedPackage : undefined;
+  return {
+    packageId: packageWithSchedule?.id,
+    milestones: packageWithSchedule?.paymentMilestones ?? quote.paymentMilestones ?? [],
+  };
+}
+
 export function getEffectiveQuoteInclusions(quote: Quote): string[] {
   const { selectedPackage } = getSelectedPackageOption(quote);
   if (selectedPackage) {
@@ -665,12 +674,7 @@ export function calculateQuoteFinancials(
       'Review flagged source evidence warnings against the original document before approving.'
     );
   }
-  const activePackageOption = getSelectedPackageOption(quote).selectedPackage;
-  const activeMilestones =
-    activePackageOption?.paymentMilestones && activePackageOption.paymentMilestones.length > 0
-      ? activePackageOption.paymentMilestones
-      : quote.paymentMilestones;
-  for (const unresolved of findUnresolvedMilestoneDates(activeMilestones)) {
+  for (const unresolved of findUnresolvedMilestoneDates(getEffectiveQuotePaymentSchedule(quote).milestones)) {
     blockingReasons.push(
       `Confirm a valid due date (YYYY-MM-DD) or convert "${unresolved.label}" ("${unresolved.rawDueDate}") to relative / TBD before approving.`
     );
@@ -841,6 +845,9 @@ export function getVendorBookingEligibility(
 
   if (activeQuote) {
     const calc = calculateQuoteFinancials(activeQuote, events, vendor.eventIds);
+    for (const { label } of findUnresolvedMilestoneDates(getEffectiveQuotePaymentSchedule(activeQuote).milestones)) {
+      blockingReasons.push('Confirm the due date for "' + label + '" before booking.');
+    }
     if (calc.guestCountMissing) {
       blockingReasons.push('Enter the event guest count for per-guest pricing before booking.');
     }
@@ -1058,10 +1065,7 @@ export function deriveBookingScheduleDefaults(
   selectedAnchorEventId?: string
 ): BookingScheduleDefaults {
   const { selectedPackage } = quote ? getSelectedPackageOption(quote) : { selectedPackage: undefined };
-  const rawMilestones =
-    selectedPackage?.paymentMilestones && selectedPackage.paymentMilestones.length > 0
-      ? selectedPackage.paymentMilestones
-      : quote?.paymentMilestones ?? [];
+  const rawMilestones = quote ? getEffectiveQuotePaymentSchedule(quote).milestones : [];
 
   const matchingEvents = events.filter((e) => vendorEventIds.includes(e.id));
   const candidateAnchorEvents = [...matchingEvents]
