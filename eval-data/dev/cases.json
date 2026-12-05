@@ -2107,5 +2107,513 @@
       ],
       "openQuestions": []
     }
+  },
+  {
+    "id": "f5-staffing-hourly-each",
+    "split": "dev",
+    "description": "Staffing stabilization: hourly-each",
+    "rawMessage": "2 bartenders at $50/hour each for 5 hours",
+    "calcContext": {
+      "guestCount": 120
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 500,
+      "unknownItemLabels": []
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Staff",
+          "pricingType": "per_hour",
+          "amount": 50,
+          "sourceExcerpt": "2 bartenders at $50/hour each for 5 hours",
+          "quantity": 10,
+          "hours": 5
+        }
+      ],
+      "openQuestions": []
+    }
+  },
+  {
+    "id": "f5-staffing-hourly-per-staff",
+    "split": "dev",
+    "description": "Staffing stabilization: hourly-per-staff",
+    "rawMessage": "2 bartenders for 5 hours at $50 per bartender per hour",
+    "calcContext": {
+      "guestCount": 120
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 500,
+      "unknownItemLabels": []
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Staff",
+          "pricingType": "per_hour",
+          "amount": 50,
+          "sourceExcerpt": "2 bartenders for 5 hours at $50 per bartender per hour",
+          "quantity": 10,
+          "hours": 5
+        }
+      ],
+      "openQuestions": []
+    }
+  },
+  {
+    "id": "f5-staffing-hourly-duration-missing",
+    "split": "dev",
+    "description": "Staffing stabilization: hourly-duration-missing",
+    "rawMessage": "2 bartenders at $50/hour each",
+    "calcContext": {
+      "guestCount": 120
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 0,
+      "unknownItemLabels": [
+        "Staff"
+      ]
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Staff",
+          "pricingType": "per_hour",
+          "amount": 50,
+          "sourceExcerpt": "2 bartenders at $50/hour each",
+          "quantity": 10,
+          "hours": 5
+        }
+      ],
+      "openQuestions": []
+    }
+  },
+  {
+    "id": "f5-staffing-hourly-count-missing",
+    "split": "dev",
+    "description": "Staffing stabilization: hourly-count-missing",
+    "rawMessage": "Bartenders at $50/hour each for 5 hours",
+    "calcContext": {
+      "guestCount": 120
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 0,
+      "unknownItemLabels": [
+        "Staff"
+      ]
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Staff",
+          "pricingType": "per_hour",
+          "amount": 50,
+          "sourceExcerpt": "Bartenders at $50/hour each for 5 hours",
+          "quantity": 10,
+          "hours": 5
+        }
+      ],
+      "openQuestions": []
+    }
+  },
+  {
+    "id": "f5-staffing-included-value",
+    "split": "dev",
+    "description": "Staffing stabilization: included-value",
+    "rawMessage": "2 bartenders at $250 each included in the package",
+    "calcContext": {
+      "guestCount": 120
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 0,
+      "unknownItemLabels": []
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Staff",
+          "pricingType": "included",
+          "amount": 0,
+          "sourceExcerpt": "2 bartenders at $250 each included in the package"
+        }
+      ],
+      "openQuestions": []
+    }
+  },
+  {
+    "id": "f5-staffing-included-plus-extra",
+    "split": "dev",
+    "description": "Staffing stabilization: included-plus-extra",
+    "rawMessage": "2 bartenders at $250 each included in the package; 1 additional bartender at $250 each",
+    "calcContext": {
+      "guestCount": 120
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 250,
+      "unknownItemLabels": []
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Staff",
+          "pricingType": "included",
+          "amount": 0,
+          "sourceExcerpt": "2 bartenders at $250 each included in the package"
+        },
+        {
+          "label": "Staff",
+          "pricingType": "flat",
+          "amount": 250,
+          "sourceExcerpt": "1 additional bartender at $250 each",
+          "quantity": 1
+        }
+      ],
+      "openQuestions": []
+    }
+  },
+  {
+    "id": "f5-staffing-negotiated-unit",
+    "split": "dev",
+    "description": "Staffing stabilization: negotiated-unit",
+    "rawMessage": "2 bartenders at $250 each, normally $300 each",
+    "calcContext": {
+      "guestCount": 120
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 500,
+      "unknownItemLabels": [],
+      "negotiatedSavings": 100
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Staff",
+          "pricingType": "flat",
+          "amount": 250,
+          "sourceExcerpt": "2 bartenders at $250 each, normally $300 each",
+          "quantity": 2,
+          "originalAmount": 300
+        }
+      ],
+      "openQuestions": []
+    }
+  },
+  {
+    "id": "f5-staffing-negotiated-hour",
+    "split": "dev",
+    "description": "Staffing stabilization: negotiated-hour",
+    "rawMessage": "2 bartenders at $50/hour each for 5 hours, normally $60/hour each",
+    "calcContext": {
+      "guestCount": 120
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 500,
+      "unknownItemLabels": [],
+      "negotiatedSavings": 100
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Staff",
+          "pricingType": "per_hour",
+          "amount": 50,
+          "sourceExcerpt": "2 bartenders at $50/hour each for 5 hours, normally $60/hour each",
+          "quantity": 10,
+          "hours": 5,
+          "originalAmount": 60
+        }
+      ],
+      "openQuestions": []
+    }
+  },
+  {
+    "id": "f5-staffing-conflicting-rates",
+    "split": "dev",
+    "description": "Staffing stabilization: conflicting-rates",
+    "rawMessage": "2 bartenders at $250 each or $300 each",
+    "calcContext": {
+      "guestCount": 120
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 0,
+      "unknownItemLabels": [
+        "Staff"
+      ]
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Staff",
+          "pricingType": "flat",
+          "amount": 250,
+          "sourceExcerpt": "2 bartenders at $250 each or $300 each",
+          "quantity": 2,
+          "originalAmount": 300
+        }
+      ],
+      "openQuestions": []
+    }
+  },
+  {
+    "id": "f5-staffing-conflicting-bases",
+    "split": "dev",
+    "description": "Staffing stabilization: conflicting-bases",
+    "rawMessage": "2 bartenders at $250 each, normally $300 per hour each",
+    "calcContext": {
+      "guestCount": 120
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 0,
+      "unknownItemLabels": [
+        "Staff"
+      ]
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Staff",
+          "pricingType": "flat",
+          "amount": 250,
+          "sourceExcerpt": "2 bartenders at $250 each, normally $300 per hour each",
+          "quantity": 2,
+          "originalAmount": 300
+        }
+      ],
+      "openQuestions": []
+    }
+  },
+  {
+    "id": "f5-staffing-servers-hourly",
+    "split": "dev",
+    "description": "Staffing stabilization: servers-hourly",
+    "rawMessage": "3 servers at $40/hour each for 4 hours",
+    "calcContext": {
+      "guestCount": 120
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 480,
+      "unknownItemLabels": []
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Staff",
+          "pricingType": "per_hour",
+          "amount": 40,
+          "sourceExcerpt": "3 servers at $40/hour each for 4 hours",
+          "quantity": 12,
+          "hours": 4
+        }
+      ],
+      "openQuestions": []
+    }
+  },
+  {
+    "id": "f5-staffing-photography-hourly",
+    "split": "dev",
+    "description": "Staffing stabilization: photography-hourly",
+    "rawMessage": "2 photographers for 5 hours at $100 per photographer per hour",
+    "calcContext": {
+      "guestCount": 120
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 1000,
+      "unknownItemLabels": []
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Staff",
+          "pricingType": "per_hour",
+          "amount": 100,
+          "sourceExcerpt": "2 photographers for 5 hours at $100 per photographer per hour",
+          "quantity": 10,
+          "hours": 5
+        }
+      ],
+      "openQuestions": []
+    }
+  },
+  {
+    "id": "f5-staffing-team-hourly",
+    "split": "dev",
+    "description": "Staffing stabilization: team-hourly",
+    "rawMessage": "2 photographers, team rate $100 per hour for 5 hours",
+    "calcContext": {
+      "guestCount": 120
+    },
+    "expected": {
+      "category": "catering",
+      "currency": "CAD",
+      "quoteKind": "initial",
+      "knownSubtotal": 500,
+      "unknownItemLabels": []
+    },
+    "mockExtraction": {
+      "vendorName": "Synthetic Staffing",
+      "category": "catering",
+      "events": [
+        "Reception"
+      ],
+      "quoteKind": "initial",
+      "currency": "CAD",
+      "taxStatus": "included",
+      "gratuityStatus": "included",
+      "lineItems": [
+        {
+          "label": "Staff",
+          "pricingType": "per_hour",
+          "amount": 100,
+          "sourceExcerpt": "2 photographers, team rate $100 per hour for 5 hours",
+          "quantity": 5,
+          "hours": 5
+        }
+      ],
+      "openQuestions": []
+    }
   }
 ]

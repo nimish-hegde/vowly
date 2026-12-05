@@ -1,3 +1,4 @@
+import { normalizeProviderResponse } from '../src/extractor.ts';
 import { validateExtractedQuote } from '../src/validator.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -191,7 +192,8 @@ const staffingCases: BenchmarkCase[] = JSON.parse(
 
 for (const fixture of staffingCases) {
   test('staffing validation, financial parity and review: ' + fixture.id, () => {
-    const validated = validateExtractedQuote(fixture.mockExtraction, fixture.rawMessage);
+    const providerOutput = normalizeProviderResponse(structuredClone(fixture.mockExtraction));
+    const validated = validateExtractedQuote(providerOutput, fixture.rawMessage);
     assert.equal(validated.valid, true, JSON.stringify(validated));
     const quote = validated.quote!;
     const imported = importQuote({ ...fixture, mockExtraction: quote });
@@ -203,7 +205,17 @@ for (const fixture of staffingCases) {
     const needsReview = fixture.expected.unknownItemLabels.length > 0;
     assert.equal(frontend.canApprove, !needsReview);
     assert.equal(frontend.isEstimateComplete, !needsReview);
-    assert.equal(imported.evidenceSpans[0]?.excerpt, fixture.rawMessage);
+    assert.deepEqual(imported.evidenceSpans.map((span) => span.excerpt),
+      [...new Set(fixture.mockExtraction.lineItems.map((item) => item.sourceExcerpt))]);
+    if (fixture.id.includes('negotiated')) {
+      assert.equal(backend.negotiatedSavings, 100);
+      assert.equal(frontend.negotiatedSavings, 100);
+      assert.equal(imported.lineItems[0]?.originalUnitPrice, fixture.mockExtraction.lineItems[0]?.originalAmount);
+    }
+    if (['hourly-each', 'hourly-per-staff', 'included-value', 'negotiated-unit', 'negotiated-hour', 'team-hourly']
+      .some((suffix) => fixture.id === 'f5-staffing-' + suffix)) {
+      assert.deepEqual(JSON.parse(JSON.stringify(quote.lineItems[0])), fixture.mockExtraction.lineItems[0]);
+    }
     if (needsReview) {
       assert.equal(quote.lineItems[0]?.amount, null);
       assert.equal(imported.unconfirmedFees[0]?.status, 'unconfirmed');

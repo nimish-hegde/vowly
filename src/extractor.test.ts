@@ -380,6 +380,20 @@ test('F5 preserves and validates staffing quantities and document evidence in pa
   const output = validateExtractedQuote(normalizeProviderResponse(raw), '', { hasAttachments: true });
   assert.equal(output.valid, true, JSON.stringify(output));
   assert.deepEqual(output.quote?.packages?.[0]?.fees?.[0], {
-    ...line, pricingType: 'per_hour', ratioGuests: undefined, quantity: 10, hours: undefined,
+    ...line, pricingType: 'per_hour', ratioGuests: undefined, quantity: 10,
   });
+});
+
+test('F5 keeps a grounded hourly quote when the original rate is stated first', () => {
+  const sourceExcerpt = 'Normally $60/hour each, now $50/hour each for 2 bartenders for 5 hours';
+  const line = { label: 'Bartenders', pricingType: 'per_hour', amount: 50, originalAmount: 60,
+    quantity: 10, hours: 5, sourceExcerpt, chargeType: 'mandatory', isThirdParty: true };
+  const raw = { vendorName: 'Synthetic Staffing', category: 'catering', events: [], quoteKind: 'initial',
+    currency: 'CAD', taxStatus: 'included', gratuityStatus: 'included', lineItems: [line], openQuestions: [] };
+  const validated = validateExtractedQuote(normalizeProviderResponse(raw), sourceExcerpt);
+  assert.equal(validated.valid, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(validated.quote?.lineItems[0])), line);
+  const result = calculateQuoteTotal(validated.quote!);
+  assert.equal(result.knownSubtotal, 500);
+  assert.equal(result.negotiatedSavings, 100);
 });
