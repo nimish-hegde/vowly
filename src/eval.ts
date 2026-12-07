@@ -229,6 +229,10 @@ export function gradeExtraction(
     const target = normalizeLineItemLabel(expectedUnknown);
     const found = gotUnknowns.some((g) => g.includes(target));
     if (!found) {
+      criticalFinancialError = true;
+      releaseBlockers.push(
+        `Critical financial error: omitted expected mandatory/TBD fee matching "${expectedUnknown}" (got: [${calc.unknownItems.join(', ')}])`,
+      );
       failures.push(
         `missing unknown fee matching "${expectedUnknown}" (got: [${calc.unknownItems.join(', ')}])`,
       );

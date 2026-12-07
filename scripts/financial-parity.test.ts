@@ -580,3 +580,66 @@ test('guest blocks and staffing ratios round up consistently and remain approvab
     }
   }
 });
+
+test('F5 parity preserves descriptive "or"/time staffing quotes and single-alternative staffing price conflicts', () => {
+  const buildAndCompare = (rawMessage: string, lineItems: unknown[]) => {
+    const raw = {
+      vendorName: 'Synthetic Bar Co.',
+      category: 'catering',
+      events: [],
+      quoteKind: 'initial',
+      currency: 'CAD',
+      taxStatus: 'included',
+      gratuityStatus: 'included',
+      lineItems,
+      openQuestions: [],
+    };
+    const validated = validateExtractedQuote(normalizeProviderResponse(raw), rawMessage);
+    assert.equal(validated.valid, true);
+    const quote = validated.quote!;
+    const imported = importQuote({
+      id: 'parity-or-conflict',
+      modality: 'text',
+      rawMessage,
+      mockExtraction: quote as BenchmarkCase['mockExtraction'],
+      calcContext: { guestCount: 150 },
+      expected: { category: 'catering', currency: 'CAD', quoteKind: 'initial', knownSubtotal: 0, unknownItemLabels: [] },
+    });
+    return {
+      quote,
+      imported,
+      backend: calculateQuoteTotal(quote, { guestCount: 150 }),
+      frontend: calculateQuoteFinancials(imported, [], [], 150),
+    };
+  };
+
+  for (const okText of ['2 bartenders at $250 each for beer or wine', '2 bartenders at $250 each from 5-10pm']) {
+    const ok = buildAndCompare(okText, [{ label: 'Bartenders', pricingType: 'flat', amount: 250, sourceExcerpt: okText }]);
+    assert.equal(ok.backend.knownSubtotal, 500, okText);
+    assert.equal(ok.frontend.preTaxTotal, 500, okText);
+    assert.equal(ok.frontend.canApprove, true, okText);
+  }
+
+  const conflictText = '2 bartenders at $250 each (DM) or $300 each (Contract)';
+  const conflict = buildAndCompare(conflictText, [{
+    label: 'Bartenders',
+    pricingType: 'flat',
+    amount: 250,
+    conflictingOptions: [{ sourceLabel: 'Contract', pricingType: 'flat', amount: 300, sourceExcerpt: '$300 each (Contract)' }],
+    sourceExcerpt: conflictText,
+  }]);
+  assert.equal(conflict.backend.priceConflicts.length, 1);
+  assert.equal(conflict.frontend.canApprove, false);
+  assert.equal(conflict.imported.conflicts.length, 1);
+  assert.equal(conflict.imported.conflicts[0]?.options.length, 2);
+
+  // Resolving to the Contract option ($300 each) yields 2 * $300 = $600 identically
+  const resolvedFrontend = {
+    ...conflict.imported,
+    lineItems: conflict.imported.lineItems.map((li) => ({ ...li, unitPrice: 300 })),
+    conflicts: conflict.imported.conflicts.map((c) => ({ ...c, resolvedOptionId: c.options[1]?.id })),
+  };
+  const resolvedCalc = calculateQuoteFinancials(resolvedFrontend, [], [], 150);
+  assert.equal(resolvedCalc.preTaxTotal, 600);
+  assert.equal(resolvedCalc.canApprove, true);
+});

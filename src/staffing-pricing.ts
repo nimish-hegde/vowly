@@ -1,4 +1,4 @@
-import { OVERTIME_PATTERN } from '../shared/finance/calculator.ts';
+import { normalizeConflictingOptions, OVERTIME_PATTERN } from '../shared/finance/calculator.ts';
 import type { LineItem } from './types.ts';
 
 const staffRole = '(?:bartenders?|bar\\s*staff|servers?|waiters?|waitresses|waitstaff|photographers?|videographers?|guards?|coordinators?|officiants?|attendants?|technicians?|assistants?|staff(?: members?)?|crew(?: members?)?)';
@@ -36,6 +36,18 @@ const clauseJoinerLookahead = new RegExp(
 );
 const unquantifiedStaffModifier = new RegExp(`\\b(?:additional|extra|more|another|optional)\\s+${staffRole}\\b`, 'gi');
 const trailingPlusBareRole = new RegExp(`(?:\\+|\\bplus\\b|\\bin addition to\\b|\\bon top of\\b)\\s+${staffRole}\\b`, 'gi');
+const ambiguousOrUncertainty = new RegExp(
+  `${money}[^$;\\n]{0,24}\\bor\\b[^$;\\n]{0,24}${money}|` +
+  `\\b(?:${countToken})\\s+(?:(?:${staffModifier}\\s+)*${staffRole}\\s+)?or\\s+(?:${countToken})\\s+(?:${staffModifier}\\s+)*${staffRole}\\b|` +
+  `\\b\\d+(?:\\.\\d+)?\\s*(?:hours?|hrs?)\\s+or\\s+\\d+(?:\\.\\d+)?\\s*(?:hours?|hrs?)\\b|` +
+  `\\b(?:each|per\\s+${staffRole})\\s+or\\s+(?:total|flat|team|per\\s+hour)\\b|` +
+  `\\b(?:total|flat|team)\\s+or\\s+(?:each|per\\s+${staffRole})\\b`,
+  'i',
+);
+const ambiguousCountRange = new RegExp(`(?<![\\d.:-])\\d+\\s*[-–]\\s*\\d+\\s+(?:(?:${staffModifier}\\s+)*${staffRole})\\b`, 'i');
+const ambiguousPriceRange = /\$\s*[\d,]+(?:\.\d{1,2})?\s*[-–]\s*\$?\s*[\d,]+(?:\.\d{1,2})?/;
+const ambiguousDurationRange = /(?<![\d.:-])\d+(?:\.\d+)?\s*[-–]\s*\d+(?:\.\d+)?\s*(?:hours?|hrs?)\b/i;
+const uncertaintyKeywords = /\b(?:TBD|TBC|at least|quantity to be confirmed|approx(?:imately)?|about|around|roughly|estimated|if needed|as needed)\b/i;
 const rangeWords = new RegExp(`\\b(?:${countToken})\\s+to\\s+(?:${countToken})\\b`, 'i');
 const countWords = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 const number = (text: string) => Number(text.replaceAll(',', ''));
@@ -263,51 +275,57 @@ function reconcileStaffMentions(
 }
 
 /** Normalize only pricing facts supported by the cited line. Leave unclear obligations for review. */
-export function normalizeStaffingPricing(item: LineItem, siblingLines: readonly LineItem[] = []): LineItem {
-  if (typeof item.sourceExcerpt !== 'string') return item.pricingType === 'per_guest_ratio' ? unpriced(item) : item;
-  const source = item.sourceExcerpt.trim();
-  if (item.pricingType === 'per_hour' && item.chargeType === 'conditional' &&
-      (OVERTIME_PATTERN.test(source) || OVERTIME_PATTERN.test(item.label))) {
-    if (item.hours === undefined && item.quantity === undefined) return item;
+export function normalizeStaffingPricing(rawItem: LineItem, siblingLines: readonly LineItem[] = []): LineItem {
+  if (typeof rawItem.sourceExcerpt !== 'string') return rawItem.pricingType === 'per_guest_ratio' ? unpriced(rawItem) : rawItem;
+  const source = rawItem.sourceExcerpt.trim();
+  if (rawItem.pricingType === 'per_hour' && rawItem.chargeType === 'conditional' &&
+      (OVERTIME_PATTERN.test(source) || OVERTIME_PATTERN.test(rawItem.label))) {
+    if (rawItem.hours === undefined && rawItem.quantity === undefined) return rawItem;
     // Only preserve units explicitly requested as overtime. A coverage duration is a baseline.
     const requests = [...source.matchAll(/(?:^|[,;.]\s*)(\d+(?:\.\d+)?)\s+(?:overtime|extra|additional)\s+(?:hours?|hrs?)\s+(?:requested|confirmed|booked)(?=\s*[,;.]|\s*$)/gi)];
     const requested = requests.length === 1 ? Number(requests[0]![1]) : undefined;
-    const quantity = requested === (item.quantity ?? item.hours) ? requested : undefined;
-    return { ...item, hours: undefined, quantity };
+    const quantity = requested === (rawItem.quantity ?? rawItem.hours) ? requested : undefined;
+    return { ...rawItem, hours: undefined, quantity };
   }
   const roleNames = (text: string) => [...text.matchAll(roles)].map(([role]) => role.toLowerCase().replace(/s$/, ''));
-  const labelRoles = roleNames(item.label);
+  const labelRoles = roleNames(rawItem.label);
   const distinctRoles = new Set(roleNames(source));
-  const genericStaffLabel = /^(?:staff(?:ing)?|crew)(?:\s+(?:fee|charge))?$/i.test(item.label.trim());
+  const genericStaffLabel = /^(?:staff(?:ing)?|crew)(?:\s+(?:fee|charge))?$/i.test(rawItem.label.trim());
   const staff = labelRoles.some((role) => distinctRoles.has(role)) || (genericStaffLabel && distinctRoles.size === 1);
 
   const inclusionResult = staff
-    ? resolveStaffInclusion(source, item, siblingLines, genericStaffLabel, labelRoles, distinctRoles)
+    ? resolveStaffInclusion(source, rawItem, siblingLines, genericStaffLabel, labelRoles, distinctRoles)
     : { done: false as const, billableSource: source };
   if (inclusionResult.done) return inclusionResult.item;
 
+  let workingItem = rawItem;
+  const resolvedConflicts = workingItem.conflictingOptions?.length ? normalizeConflictingOptions(workingItem) : [];
+  if (workingItem.conflictingOptions?.length && resolvedConflicts.length < 2) {
+    workingItem = { ...workingItem, conflictingOptions: undefined };
+  }
+
   const billableSource = inclusionResult.billableSource;
   const allCurrencyMentions = [...billableSource.matchAll(currencyAmount)];
-  const histSplit = allCurrencyMentions.length >= 2
+  const histSplit = allCurrencyMentions.length >= 2 && !workingItem.conflictingOptions?.length
     ? splitHistoricalAndActive(billableSource)
     : { activeText: billableSource, multipleHistorical: false };
   const activeText = histSplit.activeText;
   const activePerStaff = hasPerStaffUnit(activeText, staff, labelRoles.length > 0);
 
-  if (item.pricingType === 'included') return activePerStaff ? unpriced(item) : item;
+  if (workingItem.pricingType === 'included') return activePerStaff ? unpriced(workingItem) : workingItem;
   // Guest-block services already have a validated denominator and need no staffing numerator.
   if (!staff && !activePerStaff) {
-    return item.pricingType === 'flat' && item.quantity !== undefined && (explicitTotalCue.test(source) || flatTotalCue.test(source))
-      ? { ...item, quantity: undefined } : item;
+    return workingItem.pricingType === 'flat' && workingItem.quantity !== undefined && (explicitTotalCue.test(source) || flatTotalCue.test(source))
+      ? { ...workingItem, quantity: undefined } : workingItem;
   }
-  if (perGuestPrice.test(activeText) && !activePerStaff && item.pricingType !== 'per_guest_ratio') return item;
-  if (staff && [...billableSource.matchAll(fixedCount)].length > 0 && item.amount !== null && allCurrencyMentions.length === 0) {
-    return unpriced(item);
+  if (perGuestPrice.test(activeText) && !activePerStaff && workingItem.pricingType !== 'per_guest_ratio') return workingItem;
+  if (staff && [...billableSource.matchAll(fixedCount)].length > 0 && workingItem.amount !== null && allCurrencyMentions.length === 0) {
+    return unpriced(workingItem);
   }
 
   const required = /\brequired\b/i.test(billableSource) && !/\bnot\s+required\b/i.test(billableSource);
   const optional = /\b(?:optional|if desired|on request)\b/i.test(billableSource) && !/\bnot\s+optional\b/i.test(billableSource);
-  const normalized: LineItem = { ...item, ratioGuests: undefined };
+  const normalized: LineItem = { ...workingItem, ratioGuests: undefined };
   if (required && !optional) {
     normalized.chargeType = 'mandatory';
     normalized.optionalAddon = false;
@@ -316,19 +334,120 @@ export function normalizeStaffingPricing(item: LineItem, siblingLines: readonly 
     normalized.optionalAddon = true;
   }
 
+  const hasNonPriceRangeOrUncertainty =
+    uncertaintyKeywords.test(billableSource) ||
+    ambiguousCountRange.test(billableSource) ||
+    ambiguousPriceRange.test(billableSource) ||
+    ambiguousDurationRange.test(billableSource) ||
+    rangeWords.test(billableSource);
+
+  if (resolvedConflicts.length >= 2) {
+    const clearConflict = (target: LineItem) => forceMandatoryUnpriced({ ...target, conflictingOptions: undefined });
+    const allPrices = new Set(allCurrencyMentions.map((m) => number(m[1]!)));
+    const hasCountOrBasisConflict =
+      new RegExp(`\\b(?:each|per\\s+${staffRole})\\s+or\\s+(?:total|flat|team|per\\s+hour)\\b|\\b(?:total|flat|team)\\s+or\\s+(?:each|per\\s+${staffRole})\\b`, 'i').test(billableSource) ||
+      new RegExp(`\\b(?:${countToken})\\s+(?:(?:${staffModifier}\\s+)*${staffRole}\\s+)?or\\s+(?:${countToken})\\s+(?:${staffModifier}\\s+)*${staffRole}\\b`, 'i').test(billableSource) ||
+      /\b\d+(?:\.\d+)?\s*(?:hours?|hrs?)\s+or\s+\d+(?:\.\d+)?\s*(?:hours?|hrs?)\b/i.test(billableSource);
+
+    if ((optional && required) || distinctRoles.size > 1 || workingItem.optionalAddon === true ||
+        workingItem.chargeType === 'optional' || normalized.chargeType === 'optional' ||
+        workingItem.amount === null || workingItem.pricingType === 'unknown' ||
+        !allPrices.has(workingItem.amount) || hasNonPriceRangeOrUncertainty || hasCountOrBasisConflict) {
+      return clearConflict(normalized);
+    }
+
+    const expectedType = workingItem.pricingType;
+    if (!resolvedConflicts.every((opt) => opt.pricingType === expectedType && Number.isFinite(opt.amount) && opt.amount >= 0)) {
+      return clearConflict(normalized);
+    }
+    const concreteOptBases = resolvedConflicts
+      .map((opt) => {
+        const excerpt = opt.sourceExcerpt?.trim();
+        if (!excerpt) return 'unspecified';
+        const hasOptRatio = [...excerpt.matchAll(guestBlock)].length > 0 || [...excerpt.matchAll(guestsPerStaff)].length > 0;
+        return classifyClauseBasis(excerpt, staff, labelRoles.length > 0, hasOptRatio);
+      })
+      .filter((b) => b !== 'unspecified');
+    if (concreteOptBases.some((b) => b === 'ambiguous') || new Set(concreteOptBases).size > 1) {
+      return clearConflict(normalized);
+    }
+
+    const conflictBlocks = [...billableSource.matchAll(guestBlock)];
+    const conflictCapBlocks = [...billableSource.matchAll(guestsPerStaff)];
+    const stripped = conflictBlocks.reduce((acc, m) => acc.replace(m[0], ''), billableSource);
+    const cMentions = extractStaffMentions(stripped);
+    const cReconciled = cMentions.length > 0 ? reconcileStaffMentions(cMentions, stripped) : null;
+    if (hasUnquantifiedStaff(stripped, cMentions) || (cReconciled && !cReconciled.ok) ||
+        (cMentions.length > 0 && /\b(?:up to|at most|minimum|maximum)\b/i.test(stripped))) {
+      return clearConflict(normalized);
+    }
+    const cCount = cReconciled?.ok ? cReconciled.count : undefined;
+    const isPkg = /\b(?:package|shoot|coverage|session|photography|videography|bundle)\b/i.test(workingItem.label) ||
+      new RegExp(`\\b(?:with|includ(?:ing|es))\\s+(?:${countToken})\\s+(?:${staffModifier}\\s+)*${staffRole}\\b`, 'i').test(billableSource);
+    const isPureRole = new RegExp(`^(?:(?:additional|extra|optional|included)\\s+)*(?:${staffRole}|staff(?:ing)?|crew)(?:\\s+(?:fee|charge|service))?$`, 'i').test(workingItem.label.trim());
+
+    if (expectedType === 'flat') {
+      if (hasPerStaffUnit(billableSource, staff, labelRoles.length > 0)) {
+        if (!cCount || (workingItem.quantity !== undefined && workingItem.quantity !== cCount)) return clearConflict(normalized);
+        return { ...normalized, quantity: cCount, ratioGuests: undefined };
+      }
+      if (explicitTotalCue.test(billableSource) || flatTotalCue.test(billableSource)) {
+        if (workingItem.quantity !== undefined && workingItem.quantity !== 1 && (cCount === undefined || workingItem.quantity !== cCount)) {
+          return clearConflict(normalized);
+        }
+        return { ...normalized, quantity: undefined, ratioGuests: undefined };
+      }
+      if (cCount && cCount > 1 && !(workingItem.quantity === undefined && isPkg && !isPureRole)) {
+        return clearConflict(normalized);
+      }
+      if (cCount === 1) {
+        if (workingItem.quantity !== undefined && workingItem.quantity !== 1) return clearConflict(normalized);
+        return { ...normalized, quantity: 1, ratioGuests: undefined };
+      }
+      return { ...normalized, ratioGuests: undefined };
+    }
+
+    if (expectedType === 'per_hour') {
+      const durations = new Set([...billableSource.matchAll(/(?<![\d.,-])(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\b/gi)].map((m) => Number(m[1])));
+      const [hours] = durations;
+      if (durations.size !== 1 || !hours) return clearConflict(normalized);
+      if (explicitTotalCue.test(billableSource) && !hasPerStaffUnit(billableSource, staff, labelRoles.length > 0)) {
+        return workingItem.quantity !== undefined && workingItem.quantity !== hours
+          ? clearConflict(normalized)
+          : { ...normalized, quantity: hours, ratioGuests: undefined };
+      }
+      if (!cCount || conflictBlocks.length > 0 || conflictCapBlocks.length > 0 ||
+          (!hasPerStaffUnit(billableSource, staff, labelRoles.length > 0) && cCount > 1)) {
+        return clearConflict(normalized);
+      }
+      const expectedStaffHours = cCount * hours;
+      return workingItem.quantity !== undefined && workingItem.quantity !== expectedStaffHours
+        ? clearConflict(normalized)
+        : { ...normalized, quantity: expectedStaffHours, ratioGuests: undefined };
+    }
+
+    if (expectedType === 'per_guest_ratio') {
+      if (typeof workingItem.ratioGuests !== 'number' || !Number.isFinite(workingItem.ratioGuests) || workingItem.ratioGuests <= 0) {
+        return clearConflict(normalized);
+      }
+      return { ...normalized, ratioGuests: workingItem.ratioGuests };
+    }
+
+    return clearConflict(normalized);
+  }
+
   const activePrices = new Set([...activeText.matchAll(currencyAmount)].map((m) => number(m[1]!)));
   const hasValidOriginal = !histSplit.multipleHistorical && histSplit.histText !== undefined &&
-    histSplit.originalAmount !== undefined && activePrices.size === 1 && item.amount !== null &&
-    activePrices.has(item.amount) && (item.originalAmount === undefined || item.originalAmount === histSplit.originalAmount);
+    histSplit.originalAmount !== undefined && activePrices.size === 1 && workingItem.amount !== null &&
+    activePrices.has(workingItem.amount) && (workingItem.originalAmount === undefined || workingItem.originalAmount === histSplit.originalAmount);
 
-  if ((optional && required) || distinctRoles.size > 1 || item.amount === null ||
-      histSplit.multipleHistorical || activePrices.size !== 1 || !activePrices.has(item.amount) ||
-      item.conflictingOptions?.length ||
-      /\b(?:TBD|TBC|at least|or|quantity to be confirmed|approx(?:imately)?|about|around|roughly|estimated|if needed|as needed)\b/i.test(billableSource) ||
-      /\d\s*[-–]\s*\d/.test(billableSource) || rangeWords.test(billableSource)) {
+  if ((optional && required) || distinctRoles.size > 1 || workingItem.amount === null ||
+      histSplit.multipleHistorical || activePrices.size !== 1 || !activePrices.has(workingItem.amount) ||
+      hasNonPriceRangeOrUncertainty || ambiguousOrUncertainty.test(billableSource)) {
     return optional && required ? forceMandatoryUnpriced(normalized) : unpriced(normalized);
   }
-  if (item.originalAmount !== undefined && !hasValidOriginal) return unpriced(normalized);
+  if (workingItem.originalAmount !== undefined && !hasValidOriginal) return unpriced(normalized);
+  const item = workingItem;
 
   const blocks = [...activeText.matchAll(guestBlock)];
   const capacityBlocks = [...activeText.matchAll(guestsPerStaff)];

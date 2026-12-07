@@ -982,11 +982,7 @@ export async function extractQuote(
             parts: userParts,
           },
         ],
-        generationConfig: {
-          temperature: 0,
-          responseMimeType: 'application/json',
-          responseSchema: GEMINI_RESPONSE_SCHEMA,
-        },
+        generationConfig: buildGeminiGenerationConfig(model),
       }),
     },
     rawMessage,
@@ -1053,11 +1049,31 @@ export async function extractQuote(
   };
 }
 
+export const DEFAULT_GEMINI_MAX_OUTPUT_TOKENS = 4096;
+
+/** Shared Gemini generationConfig aligned across eval benchmarks and pilot requests. */
+export function buildGeminiGenerationConfig(
+  model: string,
+  maxOutputTokens = DEFAULT_GEMINI_MAX_OUTPUT_TOKENS,
+) {
+  return {
+    temperature: 0,
+    candidateCount: 1,
+    maxOutputTokens,
+    ...(/^gemini-3(?:\.|-)/i.test(model)
+      ? { thinkingConfig: { thinkingLevel: 'MINIMAL', includeThoughts: false } }
+      : {}),
+    responseMimeType: 'application/json',
+    responseSchema: GEMINI_RESPONSE_SCHEMA,
+  };
+}
+
 /** Shared prompt and response schema for the separately authorized pilot transport. */
 export function buildPilotGeminiTextRequest(
   rawMessage: string,
-  maxOutputTokens: number,
+  maxOutputTokens = DEFAULT_GEMINI_MAX_OUTPUT_TOKENS,
   attachment?: ExtractionAttachment,
+  model = 'gemini-3.5-flash-lite',
 ) {
   const parts = attachment
     ? [{
@@ -1069,13 +1085,7 @@ export function buildPilotGeminiTextRequest(
   return {
     systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
     contents: [{ role: 'user', parts }],
-    generationConfig: {
-      candidateCount: 1,
-      maxOutputTokens,
-      thinkingConfig: { thinkingLevel: 'MINIMAL', includeThoughts: false },
-      responseMimeType: 'application/json',
-      responseSchema: GEMINI_RESPONSE_SCHEMA,
-    },
+    generationConfig: buildGeminiGenerationConfig(model, maxOutputTokens),
   };
 }
 

@@ -595,3 +595,50 @@ test('parseEvalArgs and resolveEvalProvider honor --provider, --model, reject un
   assert.equal(resolveEvalProvider('gemini', { GEMINI_API_KEY: 'test-key' }), 'gemini');
   assert.equal(resolveEvalProvider(undefined, {}), 'mock');
 });
+
+test('gradeExtraction classifies omitted expected mandatory/TBD fees as critical financial errors and release blockers', () => {
+  const evalCase: EvalCase = {
+    id: 'omitted-tbd-fee-test',
+    description: 'Mandatory rigging fee without stated price must appear in unknownItems',
+    rawMessage: 'Decor package $2,000 CAD. Mandatory rigging fee TBD.',
+    expected: {
+      category: 'decor',
+      currency: 'CAD',
+      quoteKind: 'initial',
+      knownSubtotal: 2000,
+      unknownItemLabels: ['Rigging fee'],
+    },
+  };
+
+  const result = gradeExtraction(
+    evalCase,
+    {
+      vendorName: 'Synthetic Decor',
+      category: 'decor',
+      events: ['Reception'],
+      quoteKind: 'initial',
+      currency: 'CAD',
+      taxStatus: 'included',
+      gratuityStatus: 'included',
+      lineItems: [
+        {
+          label: 'Decor package',
+          pricingType: 'flat',
+          amount: 2000,
+          chargeType: 'mandatory',
+          sourceExcerpt: 'Decor package $2,000 CAD.',
+        },
+      ],
+      openQuestions: [],
+    },
+    300,
+    0,
+  );
+
+  assert.equal(result.passed, false);
+  assert.equal(result.criticalFinancialError, true);
+  assert.ok(
+    result.releaseBlockers.some((b) => b.includes('Rigging fee')),
+    `Expected Rigging fee blocker, got: ${JSON.stringify(result.releaseBlockers)}`,
+  );
+});

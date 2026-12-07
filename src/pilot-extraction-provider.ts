@@ -1,4 +1,4 @@
-import { buildPilotGeminiTextRequest, normalizeProviderResponse } from './extractor.ts';
+import { buildPilotGeminiTextRequest, DEFAULT_GEMINI_MAX_OUTPUT_TOKENS, normalizeProviderResponse } from './extractor.ts';
 import type { ExtractedQuote } from './types.ts';
 import { validateExtractedQuote } from './validator.ts';
 import type { PilotAttachmentMetadata } from './pilot-attachments.ts';
@@ -8,7 +8,7 @@ const MODEL = 'gemini-3.5-flash-lite';
 const MULTI_REGIONAL_ENDPOINTS = new Set(['us', 'eu']);
 const MODEL_CONTEXT_TOKENS = 1_048_576;
 const MODEL_OUTPUT_TOKENS = 65_536;
-const REQUEST_OUTPUT_TOKENS = 4096;
+const REQUEST_OUTPUT_TOKENS = DEFAULT_GEMINI_MAX_OUTPUT_TOKENS;
 const METADATA_TOKEN_URL = 'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token';
 
 export type PilotExtractionResult = {
@@ -115,7 +115,7 @@ export function createPilotExtractionProvider(
         const body = JSON.stringify(buildPilotGeminiTextRequest(text, REQUEST_OUTPUT_TOKENS, attachment && {
           mimeType: attachment.metadata.mimeType,
           base64Data: attachment.bytes.toString('base64'),
-        }));
+        }, MODEL));
         if (allowDispatch && !await allowDispatch()) return notDispatched;
         dispatched = true;
         const response = await fetcher(endpoint, {

@@ -1,5 +1,9 @@
 import { validateExtractedQuote } from './validator.ts';
-import { buildPilotGeminiTextRequest } from './extractor.ts';
+import {
+  buildGeminiGenerationConfig,
+  buildPilotGeminiTextRequest,
+  DEFAULT_GEMINI_MAX_OUTPUT_TOKENS,
+} from './extractor.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { calculateQuoteTotal } from './calculator.ts';
@@ -754,5 +758,169 @@ test('F5 parameterized pricing basis matrix: total/team precedence, guest ratios
 
   for (const row of matrix) {
     buildAndCheck(row.name, row.excerpt, row.line, row.guestCounts, row.expected, row.type, row.complete);
+  }
+});
+
+test('F5 scoped uncertainty regexes preserve descriptive "or"/clock times/dates while preserving and guarding staffing conflicts', async () => {
+  const buildQuote = (lineItems: unknown[], rawMessage: string) => {
+    const raw = {
+      vendorName: 'Synthetic Bar Co.',
+      category: 'catering',
+      events: [],
+      quoteKind: 'initial',
+      currency: 'CAD',
+      taxStatus: 'included',
+      gratuityStatus: 'included',
+      lineItems,
+      openQuestions: [],
+    };
+    return validateExtractedQuote(normalizeProviderResponse(raw), rawMessage);
+  };
+
+  // 1. Descriptive "or", clock time range, and ISO date remain valid ($500)
+  for (const excerpt of [
+    '2 bartenders at $250 each for beer or wine',
+    '2 bartenders at $250 each from 5-10pm',
+    '2 bartenders at $250 each on 2027-08-13',
+  ]) {
+    const res = buildQuote([{ label: 'Bartenders', pricingType: 'flat', amount: 250, sourceExcerpt: excerpt }], excerpt);
+    assert.equal(res.valid, true, excerpt);
+    assert.equal(res.quote?.lineItems[0]?.pricingType, 'flat', excerpt);
+    assert.equal(res.quote?.lineItems[0]?.quantity, 2, excerpt);
+    assert.equal(calculateQuoteTotal(res.quote!).knownSubtotal, 500, excerpt);
+  }
+
+  // Genuine ranges & alternatives still block approval
+  for (const [excerpt, extra] of [
+    ['2-3 bartenders at $250 each', { pricingType: 'flat', amount: 250 }],
+    ['2 or 3 bartenders at $250 each', { pricingType: 'flat', amount: 250 }],
+    ['$200-$300 per bartender, 2 bartenders', { pricingType: 'flat', amount: 200 }],
+    ['2 bartenders at $50/hr each for 4-5 hours', { pricingType: 'per_hour', amount: 50, hours: 4 }],
+  ] as const) {
+    const res = buildQuote([{ label: 'Bartenders', ...extra, sourceExcerpt: excerpt }], excerpt);
+    assert.equal(res.quote?.lineItems[0]?.pricingType, 'unknown', excerpt);
+    assert.equal(res.quote?.lineItems[0]?.amount, null, excerpt);
+    assert.equal(calculateQuoteTotal(res.quote!).isEstimateComplete, false, excerpt);
+  }
+
+  // 2. Single-alternative conflictingOptions on staffing item is preserved with grounded multiplier
+  const conflictText = '2 bartenders at $250 each (DM) or $300 each (Contract)';
+  for (const qty of [2, undefined]) {
+    const res = buildQuote([
+      {
+        label: 'Bartenders',
+        pricingType: 'flat',
+        amount: 250,
+        ...(qty ? { quantity: qty } : {}),
+        conflictingOptions: [{ sourceLabel: 'Contract', pricingType: 'flat', amount: 300, sourceExcerpt: '$300 each (Contract)' }],
+        sourceExcerpt: conflictText,
+      },
+    ], conflictText);
+    assert.equal(res.valid, true);
+    assert.equal(res.quote?.lineItems[0]?.pricingType, 'flat');
+    assert.equal(res.quote?.lineItems[0]?.quantity, 2);
+    const calc = calculateQuoteTotal(res.quote!);
+    assert.equal(calc.priceConflicts.length, 1);
+    assert.equal(calc.priceConflicts[0]?.discrepancy, 100);
+    assert.equal(calc.isEstimateComplete, false);
+  }
+
+  // 3. Conflict safety guards: degenerate duplicate, optional conflict, missing-count, or cross-basis conflict cannot bypass gates
+  const degenerate = buildQuote([
+    {
+      label: 'Bartenders',
+      pricingType: 'flat',
+      amount: 250,
+      conflictingOptions: [{ sourceLabel: 'Copy', pricingType: 'flat', amount: 250, sourceExcerpt: '2-3 bartenders at $250 each' }],
+      sourceExcerpt: '2-3 bartenders at $250 each',
+    },
+  ], '2-3 bartenders at $250 each');
+  assert.equal(degenerate.quote?.lineItems[0]?.pricingType, 'unknown');
+  assert.equal(degenerate.quote?.lineItems[0]?.conflictingOptions, undefined);
+
+  const optionalConflict = buildQuote([
+    {
+      label: 'Bartenders',
+      pricingType: 'flat',
+      amount: 250,
+      quantity: 2,
+      optionalAddon: true,
+      chargeType: 'optional',
+      conflictingOptions: [{ sourceLabel: 'Contract', pricingType: 'flat', amount: 300, sourceExcerpt: '$300 each (Contract)' }],
+      sourceExcerpt: conflictText,
+    },
+  ], conflictText);
+  assert.equal(optionalConflict.quote?.lineItems[0]?.pricingType, 'unknown');
+  assert.equal(optionalConflict.quote?.lineItems[0]?.chargeType, 'mandatory');
+  assert.equal(optionalConflict.quote?.lineItems[0]?.optionalAddon, false);
+
+  const crossBasisText = '2 bartenders at $250 each (DM) or $300 total (Contract)';
+  const crossBasisConflict = buildQuote([
+    {
+      label: 'Bartenders',
+      pricingType: 'flat',
+      amount: 250,
+      quantity: 2,
+      conflictingOptions: [{ sourceLabel: 'Contract', pricingType: 'flat', amount: 300, sourceExcerpt: '$300 total (Contract)' }],
+      sourceExcerpt: crossBasisText,
+    },
+  ], crossBasisText);
+  assert.equal(crossBasisConflict.quote?.lineItems[0]?.pricingType, 'unknown');
+  assert.equal(crossBasisConflict.quote?.lineItems[0]?.amount, null);
+
+  // 4. Pilot and evaluation generationConfig alignment + model-gated thinkingConfig
+  const pilotReq = buildPilotGeminiTextRequest('Synthetic', DEFAULT_GEMINI_MAX_OUTPUT_TOKENS);
+  assert.equal(pilotReq.generationConfig.temperature, 0);
+  assert.equal(pilotReq.generationConfig.candidateCount, 1);
+  assert.equal(pilotReq.generationConfig.maxOutputTokens, 4096);
+  assert.deepEqual(pilotReq.generationConfig.thinkingConfig, { thinkingLevel: 'MINIMAL', includeThoughts: false });
+
+  const cfg25 = buildGeminiGenerationConfig('gemini-2.5-flash-lite');
+  assert.equal(cfg25.temperature, 0);
+  assert.equal(cfg25.maxOutputTokens, 4096);
+  assert.equal('thinkingConfig' in cfg25, false);
+
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.GEMINI_API_KEY;
+  let capturedBody: { generationConfig?: Record<string, unknown> } | undefined;
+  process.env.GEMINI_API_KEY = 'test-key';
+  globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    capturedBody = JSON.parse(String(init?.body)) as { generationConfig?: Record<string, unknown> };
+    return new Response(JSON.stringify({
+      candidates: [{
+        content: {
+          parts: [{
+            text: JSON.stringify({
+              vendorName: 'Synthetic Hall',
+              category: 'venue',
+              events: [],
+              quoteKind: 'initial',
+              currency: 'CAD',
+              taxStatus: 'included',
+              gratuityStatus: 'included',
+              lineItems: [{ label: 'Room', pricingType: 'flat', amount: 1000, sourceExcerpt: 'Room $1000' }],
+              openQuestions: [],
+            }),
+          }],
+        },
+      }],
+    }), { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    await extractQuote('Room $1000', { provider: 'gemini', model: 'gemini-3.5-flash-lite' });
+    assert.equal(capturedBody?.generationConfig?.temperature, 0);
+    assert.equal(capturedBody?.generationConfig?.candidateCount, 1);
+    assert.equal(capturedBody?.generationConfig?.maxOutputTokens, 4096);
+    assert.deepEqual(capturedBody?.generationConfig?.thinkingConfig, { thinkingLevel: 'MINIMAL', includeThoughts: false });
+
+    await extractQuote('Room $1000', { provider: 'gemini', model: 'gemini-flash-lite-latest' });
+    assert.equal(capturedBody?.generationConfig?.temperature, 0);
+    assert.equal(capturedBody?.generationConfig?.maxOutputTokens, 4096);
+    assert.equal('thinkingConfig' in (capturedBody?.generationConfig ?? {}), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = originalKey;
   }
 });
