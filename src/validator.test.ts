@@ -150,3 +150,60 @@ test('validates conflictingOptions verbatim excerpts, unknown category, and reje
   assert.equal(badChargeRes.valid, false);
   assert.ok(badChargeRes.schemaErrors.some((e) => e.includes('optionalAddon cannot be true')));
 });
+
+test('F5: new extractions mark bartender and bar-staff charges unresolved for Quote Review while preserving other services', () => {
+  const source =
+    'Two bartenders required at CAD $250 each. Bar staff setup $200. Shuttle service: $200 per 50 guests.';
+  const extracted = {
+    vendorName: 'Synthetic Bar Co.',
+    category: 'catering',
+    events: ['Reception'],
+    quoteKind: 'initial',
+    currency: 'CAD',
+    taxStatus: 'included',
+    gratuityStatus: 'included',
+    lineItems: [
+      {
+        label: 'Bartenders',
+        pricingType: 'per_guest_ratio',
+        amount: 250,
+        ratioGuests: 1,
+        unitLabel: 'bartender',
+        sourceExcerpt: 'Two bartenders required at CAD $250 each',
+      },
+      {
+        label: 'Bar staff setup',
+        pricingType: 'flat',
+        amount: 200,
+        sourceExcerpt: 'Bar staff setup $200',
+      },
+      {
+        label: 'Shuttle service',
+        pricingType: 'per_guest_ratio',
+        amount: 200,
+        ratioGuests: 50,
+        unitLabel: 'shuttle',
+        sourceExcerpt: 'Shuttle service: $200 per 50 guests',
+      },
+    ],
+    openQuestions: [],
+  };
+
+  const res = validateExtractedQuote(extracted, source, { requireGuestPricing: true });
+  assert.equal(res.valid, true);
+  assert.equal(res.quote?.lineItems[0]?.label, 'Bartenders');
+  assert.equal(res.quote?.lineItems[0]?.sourceExcerpt, 'Two bartenders required at CAD $250 each');
+  assert.equal(res.quote?.lineItems[0]?.pricingType, 'unknown');
+  assert.equal(res.quote?.lineItems[0]?.amount, null);
+  assert.equal(res.quote?.lineItems[0]?.ratioGuests, undefined);
+  assert.equal(res.quote?.lineItems[0]?.chargeType, 'mandatory');
+  assert.equal(res.quote?.lineItems[0]?.optionalAddon, false);
+
+  assert.equal(res.quote?.lineItems[1]?.label, 'Bar staff setup');
+  assert.equal(res.quote?.lineItems[1]?.sourceExcerpt, 'Bar staff setup $200');
+  assert.equal(res.quote?.lineItems[1]?.pricingType, 'unknown');
+  assert.equal(res.quote?.lineItems[1]?.amount, null);
+
+  // Unrelated services stay untouched
+  assert.deepEqual(res.quote?.lineItems[2], extracted.lineItems[2]);
+});

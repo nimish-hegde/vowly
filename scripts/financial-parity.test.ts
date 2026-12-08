@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { calculateQuoteTotal } from '../src/calculator.ts';
+import { validateExtractedQuote } from '../src/validator.ts';
 import { calculateQuoteFinancials } from '../frontend/src/engine/financialCalculator.ts';
 import { mapBackendExtractionToFrontendResult } from '../frontend/src/services/quoteExtractor.ts';
 import type { BenchmarkCase } from './generate-multimodal-holdout.ts';
@@ -182,4 +183,80 @@ test('guest minimum, incremental overage, staffing ratio, food gratuity and tax 
     });
     assert.deepEqual(frontend, backend);
   }
+});
+
+test('F5 manual bartender pricing blocks approval on $30,000 mispricing and resolves cleanly to $500 or Included ($0)', () => {
+  const source = 'Two bartenders required at CAD $250 each';
+  const badExtraction = {
+    vendorName: 'Synthetic Bar Co.',
+    category: 'catering',
+    events: ['Reception'],
+    quoteKind: 'initial',
+    currency: 'CAD',
+    taxStatus: 'included',
+    gratuityStatus: 'included',
+    lineItems: [
+      {
+        label: 'Bartenders',
+        pricingType: 'per_guest_ratio',
+        amount: 250,
+        ratioGuests: 1,
+        unitLabel: 'bartender',
+        sourceExcerpt: source,
+      },
+    ],
+    openQuestions: [],
+  };
+
+  const validated = validateExtractedQuote(badExtraction, source, { requireGuestPricing: true });
+  assert.equal(validated.valid, true);
+  const draftQuote = validated.quote!;
+
+  // 1. Unresolved state: original $30,000 mispricing becomes $0 unconfirmed fee and blocks approval
+  const backendUnresolved = calculateQuoteTotal(draftQuote, { guestCount: 120 });
+  assert.equal(backendUnresolved.knownSubtotal, 0);
+  assert.deepEqual(backendUnresolved.unknownItems, ['Bartenders']);
+
+  const frontendQuote = mapBackendExtractionToFrontendResult(
+    { session: { draftQuote } },
+    { sourceType: 'pasted_message', sourceChannel: 'Synthetic F5 replay', rawText: source, guestCount: 120 },
+  ).quote;
+  assert.equal(frontendQuote.unconfirmedFees.length, 1);
+  assert.equal(frontendQuote.unconfirmedFees[0]?.label, 'Bartenders');
+  assert.equal(frontendQuote.unconfirmedFees[0]?.description, source);
+  assert.equal(frontendQuote.unconfirmedFees[0]?.status, 'unconfirmed');
+  assert.equal(frontendQuote.unconfirmedFees[0]?.mandatory, true);
+
+  const frontendUnresolved = calculateQuoteFinancials(frontendQuote, [], [], 120);
+  assert.equal(frontendUnresolved.preTaxTotal, 0);
+  assert.equal(frontendUnresolved.canApprove, false);
+  assert.equal(frontendUnresolved.isEstimateComplete, false);
+
+  // 2. User enters $500 flat total in Quote Review -> $500 charge, approvable
+  const resolved500Quote = {
+    ...frontendQuote,
+    unconfirmedFees: frontendQuote.unconfirmedFees.map((f) => ({
+      ...f,
+      status: 'confirmed_amount' as const,
+      confirmedAmount: 500,
+    })),
+  };
+  const frontend500 = calculateQuoteFinancials(resolved500Quote, [], [], 120);
+  assert.equal(frontend500.preTaxTotal, 500);
+  assert.equal(frontend500.canApprove, true);
+  assert.equal(frontend500.isEstimateComplete, true);
+
+  // 3. User marks service Included in Quote Review -> $0 charge, approvable
+  const resolvedIncludedQuote = {
+    ...frontendQuote,
+    unconfirmedFees: frontendQuote.unconfirmedFees.map((f) => ({
+      ...f,
+      status: 'waived_or_included' as const,
+      confirmedAmount: 0,
+    })),
+  };
+  const frontendIncluded = calculateQuoteFinancials(resolvedIncludedQuote, [], [], 120);
+  assert.equal(frontendIncluded.preTaxTotal, 0);
+  assert.equal(frontendIncluded.canApprove, true);
+  assert.equal(frontendIncluded.isEstimateComplete, true);
 });
