@@ -259,4 +259,89 @@ test('F5 manual bartender pricing blocks approval on $30,000 mispricing and reso
   assert.equal(frontendIncluded.preTaxTotal, 0);
   assert.equal(frontendIncluded.canApprove, true);
   assert.equal(frontendIncluded.isEstimateComplete, true);
+
+  // 4. 10% staffing surcharge targeting Bartenders across unconfirmed, confirmed ($500), Included / Waived, and missing target
+  const surchargeSource = `${source}. 10% staffing surcharge on bartenders.`;
+  const surchargeExtraction = {
+    ...badExtraction,
+    lineItems: [
+      ...badExtraction.lineItems,
+      {
+        label: 'Staffing surcharge',
+        pricingType: 'percentage' as const,
+        amount: 10,
+        percentageRate: 10,
+        percentageBasis: 'specific_line_items' as const,
+        percentageTargetLabels: ['Bartenders'],
+        sourceExcerpt: '10% staffing surcharge on bartenders',
+      },
+    ],
+  };
+  const surchargeValidated = validateExtractedQuote(surchargeExtraction, surchargeSource, { requireGuestPricing: true });
+  assert.equal(surchargeValidated.valid, true);
+  const surchargeDraft = surchargeValidated.quote!;
+  const surchargeFrontendQuote = mapBackendExtractionToFrontendResult(
+    { session: { draftQuote: surchargeDraft } },
+    { sourceType: 'pasted_message', sourceChannel: 'Synthetic F5 replay', rawText: surchargeSource, guestCount: 120 },
+  ).quote;
+
+  // 4a. Unconfirmed -> approval blocked
+  const surchargeUnconfirmed = calculateQuoteFinancials(surchargeFrontendQuote, [], [], 120);
+  assert.equal(surchargeUnconfirmed.canApprove, false);
+  assert.equal(surchargeUnconfirmed.isEstimateComplete, false);
+
+  // 4b. Confirmed at $500 -> $50 surcharge, $550 pre-tax total, approval allowed
+  const surchargeConfirmed = calculateQuoteFinancials({
+    ...surchargeFrontendQuote,
+    unconfirmedFees: surchargeFrontendQuote.unconfirmedFees.map((f) => ({
+      ...f,
+      status: 'confirmed_amount' as const,
+      confirmedAmount: 500,
+    })),
+  }, [], [], 120);
+  assert.equal(surchargeConfirmed.lineItemBreakdowns[0]?.amount, 50);
+  assert.equal(surchargeConfirmed.preTaxTotal, 550);
+  assert.equal(surchargeConfirmed.unresolvedPercentageCount, 0);
+  assert.equal(surchargeConfirmed.canApprove, true);
+  assert.equal(surchargeConfirmed.isEstimateComplete, true);
+
+  // 4c. Included / Waived -> $0 surcharge, $0 pre-tax total, no unresolved percentage, matches backend included case
+  const surchargeWaived = calculateQuoteFinancials({
+    ...surchargeFrontendQuote,
+    unconfirmedFees: surchargeFrontendQuote.unconfirmedFees.map((f) => ({
+      ...f,
+      status: 'waived_or_included' as const,
+      confirmedAmount: 0,
+    })),
+  }, [], [], 120);
+  const backendIncluded = calculateQuoteTotal({
+    ...surchargeDraft,
+    lineItems: surchargeDraft.lineItems.map((li) =>
+      li.label === 'Bartenders' ? { ...li, pricingType: 'included' as const, amount: 0 } : li,
+    ),
+  }, { guestCount: 120 });
+  assert.equal(backendIncluded.knownSubtotal, 0);
+  assert.equal(backendIncluded.unknownItems.length, 0);
+  assert.equal(surchargeWaived.lineItemBreakdowns[0]?.amount, 0);
+  assert.equal(surchargeWaived.preTaxTotal, backendIncluded.knownSubtotal);
+  assert.equal(surchargeWaived.unresolvedPercentageCount, 0);
+  assert.equal(surchargeWaived.canApprove, true);
+  assert.equal(surchargeWaived.isEstimateComplete, true);
+
+  // 4d. Genuinely missing percentage target still blocks approval
+  const missingTarget = calculateQuoteFinancials({
+    ...surchargeFrontendQuote,
+    lineItems: surchargeFrontendQuote.lineItems.map((li) => ({
+      ...li,
+      percentageTargetLabels: ['Security'],
+    })),
+    unconfirmedFees: surchargeFrontendQuote.unconfirmedFees.map((f) => ({
+      ...f,
+      status: 'waived_or_included' as const,
+      confirmedAmount: 0,
+    })),
+  }, [], [], 120);
+  assert.equal(missingTarget.unresolvedPercentageCount, 1);
+  assert.equal(missingTarget.canApprove, false);
+  assert.equal(missingTarget.isEstimateComplete, false);
 });
