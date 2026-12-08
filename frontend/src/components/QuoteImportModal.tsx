@@ -1208,6 +1208,98 @@ export function QuoteImportModal({
       ? 1
       : 0);
 
+  const scopedFees = draftQuote
+    ? draftQuote.unconfirmedFees.filter(
+        (fee) => !fee.packageId || fee.packageId === selectedPackage?.id
+      )
+    : [];
+  const unresolvedScopedFees = scopedFees.filter(
+    (fee) => fee.status === 'unconfirmed'
+  );
+  const resolvedScopedFees = scopedFees.filter(
+    (fee) => fee.status !== 'unconfirmed'
+  );
+
+  const renderFeeEditor = (fee: (typeof scopedFees)[number]) => (
+    <div
+      key={fee.id}
+      onClick={() => fee.evidenceId && setActiveEvidenceId(fee.evidenceId)}
+      className="rounded-xl bg-white border border-[#E5DED2] p-3 space-y-2"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="text-xs font-semibold text-[#22201D]">
+            {fee.label}
+          </div>
+          <p className="text-[11px] text-[#6B655C]">{fee.description}</p>
+        </div>
+        <span className="text-[11px] font-semibold text-[#B45309]">
+          {fee.status === 'unconfirmed'
+            ? 'Unresolved'
+            : fee.status === 'confirmed_amount'
+              ? formatShortCad(fee.confirmedAmount)
+              : 'Included / Waived'}
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          type="number"
+          placeholder="Confirmed amount"
+          value={feeInputs[fee.id] ?? (fee.confirmedAmount ?? '')}
+          onChange={(e) =>
+            setFeeInputs((prev) => ({
+              ...prev,
+              [fee.id]: e.target.value,
+            }))
+          }
+          className="w-36 rounded-lg border border-[#E5DED2] px-2.5 py-1.5 font-num text-xs"
+        />
+        <button
+          type="button"
+          onClick={() => {
+            const parsed = parseFloat(feeInputs[fee.id] ?? '');
+            if (Number.isNaN(parsed) || parsed < 0) return;
+            updateQuote((q) => ({
+              ...q,
+              unconfirmedFees: q.unconfirmedFees.map((f) =>
+                f.id === fee.id
+                  ? {
+                      ...f,
+                      status: 'confirmed_amount',
+                      confirmedAmount: parsed,
+                    }
+                  : f
+              ),
+            }));
+          }}
+          className="px-3 py-1.5 text-xs font-medium rounded-lg bg-[#486755] text-white cursor-pointer"
+        >
+          Confirm amount
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            updateQuote((q) => ({
+              ...q,
+              unconfirmedFees: q.unconfirmedFees.map((f) =>
+                f.id === fee.id
+                  ? {
+                      ...f,
+                      status: 'waived_or_included',
+                      confirmedAmount: 0,
+                    }
+                  : f
+              ),
+            }))
+          }
+          className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5DED2] bg-white cursor-pointer"
+        >
+          Mark included / waived
+        </button>
+      </div>
+    </div>
+  );
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[2px] p-2 sm:p-4"
@@ -2339,91 +2431,7 @@ export function QuoteImportModal({
                     )}
 
                     {/* Unconfirmed Mandatory Fees (quote-wide + selected package) */}
-                    {draftQuote.unconfirmedFees
-                      .filter(
-                        (fee) => !fee.packageId || fee.packageId === selectedPackage?.id
-                      )
-                      .map((fee) => (
-                      <div
-                        key={fee.id}
-                        onClick={() =>
-                          fee.evidenceId && setActiveEvidenceId(fee.evidenceId)
-                        }
-                        className="rounded-xl bg-white border border-[#E5DED2] p-3 space-y-2"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <div className="text-xs font-semibold text-[#22201D]">
-                              {fee.label}
-                            </div>
-                            <p className="text-[11px] text-[#6B655C]">{fee.description}</p>
-                          </div>
-                          <span className="text-[11px] font-semibold text-[#B45309]">
-                            {fee.status === 'unconfirmed'
-                              ? 'Unresolved'
-                              : fee.status === 'confirmed_amount'
-                                ? formatShortCad(fee.confirmedAmount)
-                                : 'Included / Waived'}
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <input
-                            type="number"
-                            placeholder="Confirmed amount"
-                            value={feeInputs[fee.id] ?? (fee.confirmedAmount ?? '')}
-                            onChange={(e) =>
-                              setFeeInputs((prev) => ({
-                                ...prev,
-                                [fee.id]: e.target.value,
-                              }))
-                            }
-                            className="w-36 rounded-lg border border-[#E5DED2] px-2.5 py-1.5 font-num text-xs"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const parsed = parseFloat(feeInputs[fee.id] ?? '');
-                              if (Number.isNaN(parsed) || parsed < 0) return;
-                              updateQuote((q) => ({
-                                ...q,
-                                unconfirmedFees: q.unconfirmedFees.map((f) =>
-                                  f.id === fee.id
-                                    ? {
-                                        ...f,
-                                        status: 'confirmed_amount',
-                                        confirmedAmount: parsed,
-                                      }
-                                    : f
-                                ),
-                              }));
-                            }}
-                            className="px-3 py-1.5 text-xs font-medium rounded-lg bg-[#486755] text-white cursor-pointer"
-                          >
-                            Confirm amount
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateQuote((q) => ({
-                                ...q,
-                                unconfirmedFees: q.unconfirmedFees.map((f) =>
-                                  f.id === fee.id
-                                    ? {
-                                        ...f,
-                                        status: 'waived_or_included',
-                                        confirmedAmount: 0,
-                                      }
-                                    : f
-                                ),
-                              }))
-                            }
-                            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5DED2] bg-white cursor-pointer"
-                          >
-                            Mark included / waived
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                    {unresolvedScopedFees.map(renderFeeEditor)}
 
                     {/* Source Evidence Warnings */}
                     {draftQuote.sourceWarnings &&
@@ -3116,6 +3124,15 @@ export function QuoteImportModal({
                         <Plus className="w-3.5 h-3.5" />
                         Add line item
                       </button>
+
+                      {resolvedScopedFees.length > 0 && (
+                        <div className="space-y-2 pt-2 border-t border-[#F0EAE0]">
+                          <div className="text-[11px] font-medium text-[#6B655C]">
+                            Confirmed & included fees
+                          </div>
+                          {resolvedScopedFees.map(renderFeeEditor)}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

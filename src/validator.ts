@@ -96,6 +96,28 @@ function checkOptionalNumber(
   }
 }
 
+const BARTENDER_CHARGE_PATTERN = /\b(?:bartenders?|bar\s*staff(?:ing)?)\b/i;
+
+function requireManualBartenderPricing(line: LineItem): LineItem {
+  const roleContext = `${line.label} ${line.unitLabel ?? ''}`;
+  if (!BARTENDER_CHARGE_PATTERN.test(roleContext)) return line;
+  return {
+    ...line,
+    pricingType: 'unknown',
+    amount: null,
+    chargeType: 'mandatory',
+    optionalAddon: false,
+    ratioGuests: undefined,
+    hours: undefined,
+    percentageRate: undefined,
+    percentageBasis: undefined,
+    percentageTargetLabels: undefined,
+    customBasisAmount: undefined,
+    originalAmount: undefined,
+    conflictingOptions: undefined,
+  };
+}
+
 export function validateExtractedQuote(
   raw: unknown,
   rawMessage?: string,
@@ -410,6 +432,8 @@ export function validateExtractedQuote(
   const quote = options?.requireGuestPricing && parsed ? {
     ...parsed,
     lineItems: parsed.lineItems.map((line): LineItem => {
+      const normalized = requireManualBartenderPricing(line);
+      if (normalized !== line) return normalized;
       if ((line.pricingType === 'per_extra_guest' && !line.extraGuestTreatment) ||
           ((line.pricingType === 'per_person' || line.pricingType === 'flat') &&
             line.guestThreshold != null && !line.guestPricingGroup) ||
@@ -419,6 +443,9 @@ export function validateExtractedQuote(
       }
       return line;
     }),
+    packages: parsed.packages?.map((pkg) =>
+      pkg.fees ? { ...pkg, fees: pkg.fees.map(requireManualBartenderPricing) } : pkg,
+    ),
   } : parsed;
   const valid = schemaErrors.length === 0 && sourceErrors.length === 0;
   return {

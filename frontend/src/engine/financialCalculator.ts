@@ -539,7 +539,10 @@ export function calculateQuoteFinancials(
         label: fee.label,
         pricingType: 'flat',
         amount: fee.status === 'confirmed_amount' && typeof fee.confirmedAmount === 'number'
-          ? fee.confirmedAmount : null,
+          ? fee.confirmedAmount
+          : fee.status === 'waived_or_included'
+            ? 0
+            : null,
         packageId: fee.packageId,
         isFoodItem: false,
         sourceExcerpt: '',
