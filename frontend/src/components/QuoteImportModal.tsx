@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -37,6 +37,8 @@ import {
 } from '../engine/financialCalculator';
 import { findAmbiguousLegacyOvertimeItems } from '../engine/legacyOvertimeReview';
 import { createManualQuoteDraft, hasIncompleteManualPricing } from '../engine/manualQuoteDraft';
+import { QuoteAssistant } from './QuoteAssistant';
+import { requestedQuoteEvent } from '../engine/quoteRequest';
 import { buildQuoteRevisionPreview, getApprovedRevisionBaseline } from '../engine/revisionPreview';
 import { extractPilotText, getPilotExtractionStatus, getPilotRequestStorageKey, isPilotExtractionTextValid, pilotConsentKey, PilotExtractionRetrySafe, PilotExtractionUnavailable, updatePilotRequestStorage } from '../services/pilotTextExtraction';
 import {
@@ -228,8 +230,16 @@ export function QuoteImportModal({
 }: QuoteImportModalProps) {
   const { activeWorkspace, saveDraftQuote, approveQuote, removeQuoteAttachment, pushToast, pilotAccount } = useWorkspace();
   const isPilot = pilotAccount !== null;
+  const reviewGuideId = useId();
+  const guide = useRef<HTMLDetailsElement>(null);
+  const [assistantRequest, setAssistantRequest] = useState('');
+  const assistantEventId = requestedQuoteEvent(activeWorkspace.events, assistantRequest);
+  const requestedIds = assistantEventId ? [assistantEventId] : [];
 
   const [step, setStep] = useState<'input' | 'extracting' | 'review'>('input');
+  useEffect(() => {
+    if (isOpen && step === 'review' && assistantRequest) guide.current?.querySelector('summary')?.focus();
+  }, [isOpen, step, assistantRequest]);
   const [loadingMsgIdx, setLoadingMsgIdx] = useState(0);
   const [extractError, setExtractError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState(false);
@@ -251,6 +261,7 @@ export function QuoteImportModal({
   const [sourceImageError, setSourceImageError] = useState(false);
   const extractionRecovery = useRef<{
     workspaceId: string;
+    request: string;
     text: string;
     attachment: PilotQuoteAttachmentRef | null;
     error: string;
@@ -354,6 +365,7 @@ export function QuoteImportModal({
   useEffect(() => {
     if (!isOpen) return;
 
+    setAssistantRequest('');
     setExtractError(null);
     setSaveError(false);
     setUploadError(null);
@@ -445,6 +457,7 @@ export function QuoteImportModal({
       const recovery = extractionRecovery.current;
       extractionRecovery.current = null;
       if (recovery?.workspaceId === activeWorkspace.id) {
+        setAssistantRequest(recovery.request);
         const attachment = recovery.attachment;
         setPilotUploadedAttachment(attachment);
         setSourceType(attachment ? (attachment.mimeType === 'application/pdf' ? 'pdf' : 'screenshot') : 'pasted_message');
@@ -728,7 +741,7 @@ export function QuoteImportModal({
   const handleDismissModal = async () => {
     if (uploadingAttachment || removingPilotUpload) return;
     if (isPilot && step === 'input' && extractError) {
-      extractionRecovery.current = { workspaceId: activeWorkspace.id, text: rawText, attachment: selectedPilotAttachment ?? null, error: extractError };
+      extractionRecovery.current = { workspaceId: activeWorkspace.id, request: assistantRequest, text: rawText, attachment: selectedPilotAttachment ?? null, error: extractError };
       onClose();
       return;
     }
@@ -770,7 +783,8 @@ export function QuoteImportModal({
     let requestId: string | undefined;
     let storageKey: string | undefined;
 
-    const contextualEvent = activeWorkspace.events.find((event) => event.id === selectedEventIds[0]);
+    const targetEvents = assistantRequest ? requestedIds : selectedEventIds;
+    const contextualEvent = activeWorkspace.events.find((event) => event.id === targetEvents[0]);
 
     try {
       if (request) {
@@ -792,7 +806,7 @@ export function QuoteImportModal({
         guestCount: contextualEvent?.guestCount ?? undefined,
         presetId: selectedPresetId,
         targetVendorId: initialVendorId ?? undefined,
-        targetEventIds: selectedEventIds.length > 0 ? selectedEventIds : undefined,
+        targetEventIds: targetEvents.length > 0 ? targetEvents : undefined,
       };
       const result = request && requestId
         ? await extractPilotText(
@@ -881,12 +895,13 @@ export function QuoteImportModal({
           setVendorLocation(result.suggestedLocation || resolvedVendor.location);
         }
         setLinkedVendorId(resolvedVendor.id);
-        setSelectedEventIds(resolvedVendor.status === 'Booked' || !selectedEventIds.length
-          ? resolvedVendor.eventIds : selectedEventIds);
+        setSelectedEventIds(resolvedVendor.status === 'Booked' || (!assistantRequest && !targetEvents.length)
+          ? resolvedVendor.eventIds : targetEvents);
       } else {
         setLinkedVendorId(null);
         const matchedEvent = uniqueQuoteEventId(activeWorkspace.events, result.suggestedEventNames ?? []);
-        if (!selectedEventIds.length) setSelectedEventIds(matchedEvent ? [matchedEvent] : []);
+        if (assistantRequest || targetEvents.length) setSelectedEventIds(targetEvents);
+        else setSelectedEventIds(matchedEvent ? [matchedEvent] : []);
       }
 
       setStep('review');
@@ -960,7 +975,8 @@ export function QuoteImportModal({
     setVendorLocation(linked?.location ?? '');
     setIsDemoVenue(Boolean(linked?.isDemoVenue));
     setLinkedVendorId(linked?.id ?? null);
-    setSelectedEventIds(onCompleteForOnboarding ? [] : (selectedEventIds.length ? selectedEventIds : linked?.eventIds ?? []));
+    if (assistantRequest && linked?.status !== 'Booked') setSelectedEventIds(requestedIds);
+    else setSelectedEventIds(onCompleteForOnboarding ? [] : (selectedEventIds.length ? selectedEventIds : linked?.eventIds ?? []));
     setOnboardingEventName('');
     setOnboardingPlannedGuests('');
     setDraftQuote({ ...draft, revisionDraft: newRevisionDraft(linked, 'partial') });
@@ -1220,6 +1236,29 @@ export function QuoteImportModal({
     (fee) => fee.status !== 'unconfirmed'
   );
 
+  const nextReviewFee = unresolvedScopedFees.find(fee => fee.mandatory);
+  const feeEvidence = nextReviewFee?.evidenceId
+    ? draftQuote?.evidenceSpans.find(span => span.id === nextReviewFee.evidenceId)
+    : undefined;
+
+  const collapseGuide = () => {
+    if (guide.current && window.matchMedia('(max-width: 1023px)').matches) guide.current.open = false;
+  };
+
+  const reviewNextItem = () => {
+    if (nextReviewFee?.evidenceId) setActiveEvidenceId(nextReviewFee.evidenceId);
+    collapseGuide();
+    if (!nextReviewFee && eventRequired) setShowVendorDetails(true);
+    // The event picker mounts when Vendor details expands.
+    requestAnimationFrame(() => {
+      const attention = document.getElementById(`${reviewGuideId}-attention`);
+      const target = nextReviewFee ? document.getElementById(`${reviewGuideId}-fee`)
+        : eventRequired ? document.getElementById(`${reviewGuideId}-events`)?.querySelector<HTMLButtonElement>('button:enabled')
+        : document.getElementById('review-vendor-prompt');
+      (target ?? attention?.querySelector<HTMLElement>('input:enabled, select:enabled, button:enabled') ?? attention)?.focus();
+    });
+  };
+
   const renderFeeEditor = (fee: (typeof scopedFees)[number]) => (
     <div
       key={fee.id}
@@ -1243,7 +1282,9 @@ export function QuoteImportModal({
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <input
+          id={fee.id === nextReviewFee?.id ? `${reviewGuideId}-fee` : undefined}
           type="number"
+          aria-label={`Confirmed amount for ${fee.label}`}
           placeholder="Confirmed amount"
           value={feeInputs[fee.id] ?? (fee.confirmedAmount ?? '')}
           onChange={(e) =>
@@ -1384,6 +1425,14 @@ export function QuoteImportModal({
         {/* STEP 1: INPUT */}
         {step === 'input' && (
           <div className="p-5 sm:p-6 overflow-y-auto space-y-5">
+            {!onCompleteForOnboarding && (
+              <QuoteAssistant
+                events={activeWorkspace.events}
+                request={assistantRequest}
+                selectedName={activeWorkspace.events.find(event => event.id === assistantEventId)?.name}
+                onApply={setAssistantRequest}
+              />
+            )}
             {extractError && (
               <div className="rounded-xl bg-[#FEE2E2] border border-[#FCA5A5] p-4 flex flex-wrap items-start justify-between gap-3">
                 <div className="flex items-start gap-2.5">
@@ -1802,7 +1851,7 @@ export function QuoteImportModal({
               </button>
               <button
                 type="button"
-                onClick={() => setMobilePane('source')}
+                onClick={() => { collapseGuide(); setMobilePane('source'); }}
                 className={`flex-1 py-2 text-xs font-medium rounded-lg cursor-pointer ${
                   mobilePane === 'source'
                     ? 'bg-[#486755] text-white'
@@ -2146,9 +2195,37 @@ export function QuoteImportModal({
                   </div>
                 </div>}
 
+                {!revisionDraft && !onCompleteForOnboarding && (
+                  <details ref={guide} open className="rounded-xl border border-[#B6D7C0] bg-[#F3F8F5] px-4 py-3 space-y-2">
+                    <summary className="cursor-pointer text-sm font-semibold text-[#234733]">
+                      <Sparkles aria-hidden="true" className="inline size-4" /> Vowly Assistant · {draftQuote.manualEntry ? 'Manual draft' : 'Draft prepared'}
+                    </summary>
+                    <div role="status" className="space-y-1">
+                      <p className="text-xs text-[#234733]">
+                        {nextReviewFee
+                          ? `The total excludes ${nextReviewFee.label}. Confirm the full fee, mark it included or waived, or save a draft while you check.`
+                          : eventRequired && !activeWorkspace.events.length ? 'Save this draft, then create an event to assign it to.'
+                          : eventRequired ? 'Choose the event this quote covers so Vowly can use its guest count.'
+                          : canApproveWithVendor ? 'Check the estimate and payment terms before approving.'
+                          : calc.blockingReasons[0] ?? 'Review the outstanding details below before approving.'}
+                      </p>
+                      {feeEvidence && <blockquote className="border-l-2 border-[#B6D7C0] pl-2 text-xs text-[#395344]">“{feeEvidence.excerpt}”</blockquote>}
+                    </div>
+                    {needsAttentionCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={reviewNextItem}
+                        className="rounded text-xs font-semibold text-[#234733] underline underline-offset-2"
+                      >
+                        {nextReviewFee ? 'Review fee' : eventRequired && activeWorkspace.events.length ? 'Choose event' : 'Review outstanding details'}
+                      </button>
+                    )}
+                  </details>
+                )}
+
                 {/* 2. NEEDS YOUR ATTENTION (only shown when items require user action) */}
                 {needsAttentionCount > 0 && (
-                  <div className="rounded-2xl bg-[#FFFBEB] border border-[#F59E0B]/60 p-4 space-y-3.5">
+                  <div id={`${reviewGuideId}-attention`} tabIndex={-1} className="rounded-2xl bg-[#FFFBEB] border border-[#F59E0B]/60 p-4 space-y-3.5">
                     <div className="flex items-center gap-2 text-xs font-semibold text-[#92400E]">
                       <AlertTriangle className="w-4 h-4 shrink-0" />
                       Needs your attention ({needsAttentionCount})
@@ -2581,7 +2658,7 @@ export function QuoteImportModal({
                     </h4>
                     <button
                       type="button"
-                      onClick={() => setShowLineItemEditor((prev) => !prev)}
+                      onClick={() => { collapseGuide(); setShowLineItemEditor((prev) => !prev); }}
                       className="inline-flex items-center gap-1 text-xs font-medium text-[#486755] hover:underline cursor-pointer"
                     >
                       {showLineItemEditor ? (
@@ -3442,7 +3519,7 @@ export function QuoteImportModal({
                 <div className="rounded-2xl bg-white border border-[#E5DED2] p-4 space-y-3">
                   <button
                     type="button"
-                    onClick={() => setShowVendorDetails((prev) => !prev)}
+                    onClick={() => { collapseGuide(); setShowVendorDetails((prev) => !prev); }}
                     className="w-full flex items-center justify-between text-xs font-semibold text-[#22201D] cursor-pointer"
                   >
                     <span>Vendor details &amp; event assignment</span>
@@ -3531,7 +3608,7 @@ export function QuoteImportModal({
                       )}
 
                       {activeWorkspace.events.length > 0 && !onCompleteForOnboarding && (
-                        <fieldset>
+                        <fieldset id={`${reviewGuideId}-events`}>
                           <legend className="text-[11px] font-medium text-[#6B655C] mb-1.5">
                             Associated events (at least one required to approve)
                           </legend>
