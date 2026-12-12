@@ -112,6 +112,14 @@ const REQUEST_FILLER_WORDS = new Set([
   'up',
   'back',
   'existing',
+  'i',
+  'can',
+  'you',
+  'could',
+  'would',
+  'from',
+  'at',
+  'about',
 ]);
 
 export function getResumableDrafts(
@@ -179,18 +187,7 @@ export function matchSavedDrafts(
     remaining = remaining.replaceAll(` ${vName} `, ' | ');
   }
 
-  // 2. Category keyword matches on remaining text.
-  const matchedCategories = new Set<VendorCategory>();
-  const matchedCategoryWords = new Set<string>();
-  for (const [category, phrases] of Object.entries(CATEGORY_KEYWORDS) as [VendorCategory, string[]][]) {
-    for (const phrase of phrases) {
-      if (!remaining.includes(` ${phrase} `)) continue;
-      matchedCategories.add(category);
-      for (const token of phrase.split(' ')) matchedCategoryWords.add(token);
-    }
-  }
-
-  // 3. Event matches on remaining text (full event names first, then distinctive event tokens).
+  // 2. Exact normalized full event names (longest first, stripped before category matching so "Rehearsal Dinner" doesn't trigger catering).
   const matchedEventIds = new Set<string>();
   const matchedEventWords = new Set<string>();
   const eventCandidates = events
@@ -203,15 +200,26 @@ export function matchSavedDrafts(
     eventIdsByName.set(event.name, ids);
   }
 
-  let eventRemaining = remaining;
   for (const eName of [...eventIdsByName.keys()].sort((a, b) => b.length - a.length)) {
-    if (!eventRemaining.includes(` ${eName} `)) continue;
+    if (!remaining.includes(` ${eName} `)) continue;
     for (const id of eventIdsByName.get(eName) ?? []) matchedEventIds.add(id);
     for (const token of eName.split(' ')) matchedEventWords.add(token);
-    eventRemaining = eventRemaining.replaceAll(` ${eName} `, ' | ');
+    remaining = remaining.replaceAll(` ${eName} `, ' | ');
   }
 
-  const eventTokensRemaining = eventRemaining
+  // 3. Category keyword matches on remaining text (after full vendor/event names are stripped).
+  const matchedCategories = new Set<VendorCategory>();
+  const matchedCategoryWords = new Set<string>();
+  for (const [category, phrases] of Object.entries(CATEGORY_KEYWORDS) as [VendorCategory, string[]][]) {
+    for (const phrase of phrases) {
+      if (!remaining.includes(` ${phrase} `)) continue;
+      matchedCategories.add(category);
+      for (const token of phrase.split(' ')) matchedCategoryWords.add(token);
+    }
+  }
+
+  // 4. Distinctive partial event-word fallback on remaining text.
+  const eventTokensRemaining = remaining
     .split(/[\s|]+/)
     .filter((token) => token.length >= 3 && !REQUEST_FILLER_WORDS.has(token) && !matchedCategoryWords.has(token));
   for (const token of eventTokensRemaining) {
@@ -223,14 +231,14 @@ export function matchSavedDrafts(
     }
   }
 
-  // 4. Distinctive vendor-name token fallback if no full vendor name matched.
+  // 5. Distinctive vendor-name token fallback if no full vendor name matched.
   const matchedVendorTokens = new Set<string>();
   if (matchedVendorIds.size === 0) {
     const vendorTokens = remaining
       .split(/[\s|]+/)
       .filter(
         (token) =>
-          token.length >= 4 &&
+          token.length >= 3 &&
           !REQUEST_FILLER_WORDS.has(token) &&
           !matchedCategoryWords.has(token) &&
           !matchedEventWords.has(token),
@@ -244,6 +252,21 @@ export function matchSavedDrafts(
         }
       }
     }
+  }
+
+  // Reject unmatched explicit vendor/event qualifiers (e.g. "Rose" in "Resume Rose Catering" or "brunch" in "catering quote for brunch").
+  const leftoverTokens = remaining
+    .split(/[\s|]+/)
+    .filter(
+      (token) =>
+        Boolean(token) &&
+        !REQUEST_FILLER_WORDS.has(token) &&
+        !matchedCategoryWords.has(token) &&
+        !matchedEventWords.has(token) &&
+        !matchedVendorTokens.has(token),
+    );
+  if (leftoverTokens.length > 0) {
+    return { kind: 'none', drafts };
   }
 
   const hasSignal =
@@ -271,16 +294,8 @@ export function matchSavedDrafts(
   }
 
   // Generic request without a specific entity (e.g. "Resume my quote") only succeeds when no unrecognized topic words remain.
-  const tokens = text.split(' ').filter(Boolean);
-  const hasResumeIntent = tokens.some((token) => RESUME_INTENT_WORDS.has(token));
-  const leftoverTokens = tokens.filter(
-    (token) =>
-      !REQUEST_FILLER_WORDS.has(token) &&
-      !matchedCategoryWords.has(token) &&
-      !matchedEventWords.has(token) &&
-      !matchedVendorTokens.has(token),
-  );
-  if (hasResumeIntent && leftoverTokens.length === 0) {
+  const hasResumeIntent = text.split(' ').some((token) => RESUME_INTENT_WORDS.has(token));
+  if (hasResumeIntent) {
     return drafts.length === 1
       ? { kind: 'single', draft: drafts[0], drafts }
       : { kind: 'multiple', matches: drafts, drafts };

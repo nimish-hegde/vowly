@@ -2738,6 +2738,69 @@ test('Overview draft matcher handles single match, multiple matches, no match, s
   assert.equal(matchSavedDrafts([], events, 'Resume my quote').kind, 'none');
 });
 
+test('Overview draft matcher rejects unmatched qualifiers and excludes matched event names from category detection', () => {
+  const ws = createDemoWorkspace();
+  const events = [
+    { id: 'evt-grand', name: 'Grand Reception' },
+    { id: 'evt-rehearsal', name: 'Rehearsal Dinner' },
+  ];
+  const baseDraft = { ...ws.vendors[0].quotes[0], approvalState: 'draft' as const };
+  const sgc = {
+    ...ws.vendors[0],
+    id: 'v-sgc',
+    name: 'Synthetic Grand Catering',
+    category: 'catering' as const,
+    eventIds: ['evt-grand'],
+    archived: false,
+    draftQuote: baseDraft,
+  };
+  const rdCatering = {
+    ...ws.vendors[0],
+    id: 'v-rd-catering',
+    name: 'Bistro Catering',
+    category: 'catering' as const,
+    eventIds: ['evt-rehearsal'],
+    archived: false,
+    draftQuote: baseDraft,
+  };
+  const rdPhoto = {
+    ...ws.vendors[0],
+    id: 'v-rd-photo',
+    name: 'Lens Studio',
+    category: 'photography' as const,
+    eventIds: ['evt-rehearsal'],
+    archived: false,
+    draftQuote: baseDraft,
+  };
+
+  // Unmatched explicit vendor or event qualifiers must not auto-open by category alone.
+  assert.equal(matchSavedDrafts([sgc], events, 'Resume Rose Catering').kind, 'none');
+  assert.equal(matchSavedDrafts([sgc], events, 'Resume my catering quote for brunch').kind, 'none');
+  assert.equal(matchSavedDrafts([sgc, rdCatering], events, 'Resume Rose Catering').kind, 'none');
+  const validCategoryOnly = matchSavedDrafts([sgc], events, 'Resume my catering quote');
+  assert.equal(validCategoryOnly.kind, 'single');
+  if (validCategoryOnly.kind === 'single') assert.equal(validCategoryOnly.draft.vendorId, 'v-sgc');
+
+  // Matched event name ("Rehearsal Dinner") must not supply the catering category ("dinner").
+  const rdBoth = matchSavedDrafts([rdCatering, rdPhoto], events, 'Resume the Rehearsal Dinner quote');
+  assert.equal(rdBoth.kind, 'multiple');
+  if (rdBoth.kind === 'multiple') {
+    assert.deepEqual(rdBoth.matches.map((m) => m.vendorId), ['v-rd-catering', 'v-rd-photo']);
+  }
+
+  const rdPhotoOnly = matchSavedDrafts([rdPhoto], events, 'Resume the Rehearsal Dinner quote');
+  assert.equal(rdPhotoOnly.kind, 'single');
+  if (rdPhotoOnly.kind === 'single') assert.equal(rdPhotoOnly.draft.vendorId, 'v-rd-photo');
+
+  const rdExplicitCatering = matchSavedDrafts([rdCatering, rdPhoto], events, 'Resume the catering quote for Rehearsal Dinner');
+  assert.equal(rdExplicitCatering.kind, 'single');
+  if (rdExplicitCatering.kind === 'single') assert.equal(rdExplicitCatering.draft.vendorId, 'v-rd-catering');
+
+  const partialEvent = matchSavedDrafts([rdPhoto], events, 'Resume the Rehearsal quote');
+  assert.equal(partialEvent.kind, 'single');
+  if (partialEvent.kind === 'single') assert.equal(partialEvent.draft.vendorId, 'v-rd-photo');
+});
+
 test('confirmed fees reconcile with both explicit gratuity bases and an unknown basis stays blocked', () => {
   const ws = createDemoWorkspace();
   const event = { ...ws.events[0], guestCount: 120 };
