@@ -55,11 +55,11 @@ async function request<T>(url: string, payload?: Create | Command): Promise<T> {
   return body as T;
 }
 
-export function PilotAccountMenu({ displayName }: { displayName: string }) {
+export function PilotAccountMenu({ displayName, openUp = false }: { displayName: string; openUp?: boolean }) {
   return (
     <details className="relative text-sm">
       <summary className="cursor-pointer rounded-lg border border-[#E5DED2] bg-white px-3 py-2 font-medium">Account</summary>
-      <div className="absolute right-0 top-full z-30 mt-1 w-44 rounded-lg border border-[#E5DED2] bg-white p-3 shadow-lg lg:right-0">
+      <div className={`absolute right-0 z-30 w-44 rounded-lg border border-[#E5DED2] bg-white p-3 shadow-lg ${openUp ? 'bottom-full mb-1' : 'top-full mt-1'}`}>
         <p className="mb-2 break-words text-sm text-[#22201D]">{displayName}</p>
         <form action="/auth/logout" method="post" onSubmit={() => {
           if (typeof BroadcastChannel === 'undefined') return;
@@ -326,7 +326,7 @@ export function PilotWorkspace({ render }: { render: (pilot: PilotConnection) =>
           }}>
             <fieldset disabled={Boolean(pending.current) || validatingSession} className="space-y-4">
               <label className="block">
-                <span className="mb-1 block text-sm font-medium">Workspace name</span>
+                <span className="mb-1 block text-sm font-medium">Workspace name (required)</span>
                 <input className={fieldClass} required maxLength={100} value={name} onChange={(event) => setName(event.target.value)} />
               </label>
               <label className="block">

@@ -1005,7 +1005,7 @@ export function SettingsModal({
         <form onSubmit={handleSave} className="p-6 space-y-4 text-xs">
           {pilotAccount !== null && (
             <label className="block">
-              <span className="mb-1 block font-medium text-[#22201D]">Workspace name</span>
+              <span className="mb-1 block font-medium text-[#22201D]">Workspace name (required)</span>
               <input required maxLength={100} value={workspaceName} onChange={(event) => setWorkspaceName(event.target.value)}
                 className="w-full rounded-xl border border-[#E5DED2] px-3 py-2 text-sm" />
             </label>

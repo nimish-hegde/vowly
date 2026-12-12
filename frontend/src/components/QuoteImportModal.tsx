@@ -2157,16 +2157,15 @@ export function QuoteImportModal({
                     {/* Missing Vendor Name (stays mounted while typing until confirmed) */}
                     {(!isVendorNameValid || vendorNamePromptOpen) && (
                       <div className="rounded-xl bg-white border border-[#E5DED2] p-3 space-y-2">
-                        <label className="block text-xs font-semibold text-[#22201D]">
-                          Who is this quote from?
+                        <label htmlFor="review-vendor-prompt" className="block text-xs font-semibold text-[#22201D]">
+                          Vendor name (required to approve)
                         </label>
                         <p className="text-[11px] text-[#6B655C]">
-                          {draftQuote.manualEntry
-                            ? 'Enter the vendor name from the original quote when you have it.'
-                            : 'The vendor name wasn’t stated in the quote. Enter it so we don’t save a placeholder name.'}
+                          You can save a draft without a vendor name.
                         </p>
                         <div className="flex items-center gap-2">
                           <input
+                            id="review-vendor-prompt"
                             type="text"
                             value={vendorName}
                             onChange={(e) => setVendorName(e.target.value)}
@@ -2305,12 +2304,14 @@ export function QuoteImportModal({
                       </div>
                     )}
 
-                    {eventRequired && (
+                    {eventRequired && (activeWorkspace.events.length === 0 ? (
+                      <p className="text-xs">An event is required to approve. Save a draft, then create an event.</p>
+                    ) : (
                       <button type="button" className="text-xs font-semibold text-[#486755] underline"
                         onClick={() => setShowVendorDetails(true)}>
                         Choose an associated event in Vendor details before approving
                       </button>
-                    )}
+                    ))}
 
                     {unresolvedMilestoneDates.map(({ index, label, rawDueDate }) => (
                       <p key={index} className="text-xs text-[#92400E]">
@@ -3456,10 +3457,11 @@ export function QuoteImportModal({
                     <div className="pt-2 border-t border-[#F0EAE0] space-y-3">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                          <label className="block text-[11px] font-medium text-[#6B655C] mb-1">
-                            Vendor name
+                          <label htmlFor="review-vendor-name" className="block text-[11px] font-medium text-[#6B655C] mb-1">
+                            Vendor name (required to approve)
                           </label>
                           <input
+                            id="review-vendor-name"
                             type="text"
                             value={vendorName}
                             onChange={(e) => setVendorName(e.target.value)}
@@ -3529,10 +3531,10 @@ export function QuoteImportModal({
                       )}
 
                       {activeWorkspace.events.length > 0 && !onCompleteForOnboarding && (
-                        <div>
-                          <div className="text-[11px] font-medium text-[#6B655C] mb-1.5">
-                            Associated events
-                          </div>
+                        <fieldset>
+                          <legend className="text-[11px] font-medium text-[#6B655C] mb-1.5">
+                            Associated events (at least one required to approve)
+                          </legend>
                           <div className="flex flex-wrap gap-1.5">
                             {activeWorkspace.events.map((evt) => {
                               const checked = selectedEventIds.includes(evt.id);
@@ -3560,7 +3562,7 @@ export function QuoteImportModal({
                               );
                             })}
                           </div>
-                        </div>
+                        </fieldset>
                       )}
                     </div>
                   )}

@@ -294,7 +294,7 @@ export function AppShell({
           </button>
 
           {/* Profile */}
-          {pilotAccount !== null ? <PilotAccountMenu displayName={pilotAccount} /> : primaryPartner && (
+          {pilotAccount !== null ? <PilotAccountMenu displayName={pilotAccount} openUp /> : primaryPartner && (
             <button
               type="button"
               onClick={onOpenPartnerModal}
