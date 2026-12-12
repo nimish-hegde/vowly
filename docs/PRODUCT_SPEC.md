@@ -1,16 +1,32 @@
 # Vowly | Product specification
 
-Product requirements · v0.2.1 · November 2026 · Proposed pilot
+Product requirements · v0.3 · December 2026 · Assistant-first pilot direction
 
-## Decision this release should answer
+## Target user, problem, and core journey
 
-Will a self-planning couple come back with their next vendor update after Vowly helps them compare their first two quotes? First-use value is a decision they can explain to each other. Repeat value is keeping that decision accurate when a price, headcount or deadline changes.
+Vowly serves **self-planning couples comparing multiple vendor quotes or managing multiple wedding events**. One partner typically handles most of the vendor outreach and spreadsheets, while the other needs to understand what is known, what is still missing, and why one option is worth the cost before either commits.
 
-The first user is the partner who currently copies vendor replies into a spreadsheet. The second is the partner who wants to see why an option is worth the money without rereading ten conversations. A couple can start midway through planning with one event and a single pasted reply. Date, overall budget and a partner invitation can wait until needed.
+Vowly already ships Gemini quote extraction and deterministic financial calculations alongside onboarding, event setup, quote import, draft recovery, side-by-side comparison, booking, and payment tracking. Early walkthrough feedback showed that even with structured extraction, managing the end-to-end flow still felt like too much manual work for a spreadsheet replacement.
 
-## Design exploration
+The product goal is now assistant-first: a couple should be able to ask Vowly in plain language to turn a vendor reply into an editable quote draft, see the known cost immediately, and be guided straight to the decisions that need their judgment.
 
-Three static prototype directions use a fictional reception for 160 guests. Each tests a different moment in the same journey. The calculations and acceptance rules below govern implementation where the mockups simplify or differ.
+### The request -> draft -> review -> decision loop
+
+1. **Request (Ask Vowly overlay):** An overlay handles asking and steering (for example, naming which wedding event a catering reply is for) while keeping user instructions separate from vendor evidence.
+2. **Draft (Gemini facts + deterministic math):** Gemini extracts structured vendor facts only; deterministic application code computes totals, fees, taxes, and payment schedules, explains the known cost, and flags missing information or blockers.
+3. **Review (editable Quote Review surface):** Couples check extracted items against verbatim source excerpts or page references, jump directly to fields needing confirmation, and edit any value manually.
+4. **Decision (explicit couple actions):** Quote approval, selecting which quote counts toward projected spend, confirming a booking, and marking deposits or installments paid remain explicit human actions.
+
+## Pilot hypothesis (proposed measures)
+
+*Proposed measures below are separate from observed eval and UAT results in [EVAL_REPORT.md](EVAL_REPORT.md) and [ROADMAP.md](ROADMAP.md).*
+
+- **First-use efficiency:** Couples should reach a financially correct, reviewable quote faster and with fewer manual corrections than in the prior manual workflow.
+- **Repeat-use signal:** Whether eligible couples return with a second or revised vendor quote without prompting.
+
+## Historical design exploration (`v0.2.1`)
+
+Three static prototype directions explored a fictional reception for 160 guests. The assistant-first loop and the acceptance rules below govern implementation where earlier static mockups or shipped pilot slices differ.
 
 ### Quote review | Can I trust the change?
 
@@ -56,7 +72,7 @@ Test whether each participant can tell who acts next and whether the venue is bo
 | Post-pilot (v0.6+) | Bookings and payment tracking, hourly photographer comparison, spreadsheet import/export, and reminders | Build after the pilot proves couples trust quote revisions and come back (still test hourly photography in `#2`) |
 | Later | Vendor discovery, guest schedules, coordinator handover, and destination scenarios | Separate needs and users |
 
-Instagram and WhatsApp remain user-controlled sources. The pilot accepts a selected excerpt or screenshot. A vendor account, social login and background access to private conversations are unnecessary. Generic AI chat is optional. Visible controls cover the full pilot journey.
+Instagram and WhatsApp remain user-controlled sources. The pilot accepts a pasted excerpt, image, or PDF. Visible controls cover every manual edit and financial decision, while the **Ask Vowly overlay** handles plain-language steering without mixing user instructions into vendor evidence.
 
 ## Product rules engineers and designers can test
 
@@ -138,7 +154,9 @@ Our hypothesis is that couples will return when an off-platform vendor sends a r
 
 Build with **TypeScript** and **Gemini** so the quote extraction code from `v0.3` can be used directly in the `v0.4` app. Run locally during `v0.4` development and moderated walkthroughs to keep costs predictable, then pick the simplest hosting option that supports helper phone links and independent couple return visits for the `v0.5` private alpha. Keep real quotes and spreadsheets private while testing, and only commit fake examples to the public repo.
 
-### Roadmap and pilot backlog
+### Initial pilot backlog snapshot (`v0.3–v0.6`)
+
+*For current milestone status, decision history (`D-019`), and the next assistant-first slices, see [ROADMAP.md](ROADMAP.md).*
 
 | Milestone | What we're doing | Tracked issue |
 |---|---|---|
