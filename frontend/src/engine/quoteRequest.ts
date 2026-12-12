@@ -173,16 +173,18 @@ export function matchSavedDrafts(
 
   // 1. Exact normalized vendor name matches (longest first, stripped so vendor words don't trigger event hints).
   const matchedVendorIds = new Set<string>();
+  let matchedFullVendorCount = 0;
   const draftsByVendorName = new Map<string, string[]>();
   for (const draft of drafts) {
     const normalized = words(draft.vendorName);
-    if (normalized.length < 2) continue;
+    if (normalized.length < 2 || REQUEST_FILLER_WORDS.has(normalized)) continue;
     const ids = draftsByVendorName.get(normalized) ?? [];
     ids.push(draft.vendorId);
     draftsByVendorName.set(normalized, ids);
   }
   for (const vName of [...draftsByVendorName.keys()].sort((a, b) => b.length - a.length)) {
     if (!remaining.includes(` ${vName} `)) continue;
+    matchedFullVendorCount += 1;
     for (const id of draftsByVendorName.get(vName) ?? []) matchedVendorIds.add(id);
     remaining = remaining.replaceAll(` ${vName} `, ' | ');
   }
@@ -190,9 +192,10 @@ export function matchSavedDrafts(
   // 2. Exact normalized full event names (longest first, stripped before category matching so "Rehearsal Dinner" doesn't trigger catering).
   const matchedEventIds = new Set<string>();
   const matchedEventWords = new Set<string>();
+  let matchedFullEventCount = 0;
   const eventCandidates = events
     .map((event) => ({ id: event.id, name: words(event.name) }))
-    .filter((event) => event.name.length > 0);
+    .filter((event) => event.name.length >= 2 && !REQUEST_FILLER_WORDS.has(event.name));
   const eventIdsByName = new Map<string, string[]>();
   for (const event of eventCandidates) {
     const ids = eventIdsByName.get(event.name) ?? [];
@@ -202,20 +205,24 @@ export function matchSavedDrafts(
 
   for (const eName of [...eventIdsByName.keys()].sort((a, b) => b.length - a.length)) {
     if (!remaining.includes(` ${eName} `)) continue;
+    matchedFullEventCount += 1;
     for (const id of eventIdsByName.get(eName) ?? []) matchedEventIds.add(id);
     for (const token of eName.split(' ')) matchedEventWords.add(token);
     remaining = remaining.replaceAll(` ${eName} `, ' | ');
   }
 
-  // 3. Category keyword matches on remaining text (after full vendor/event names are stripped).
+  // 3. Category keyword matches on remaining text (longest phrases first and stripped so "live music" doesn't also match "music").
   const matchedCategories = new Set<VendorCategory>();
   const matchedCategoryWords = new Set<string>();
-  for (const [category, phrases] of Object.entries(CATEGORY_KEYWORDS) as [VendorCategory, string[]][]) {
-    for (const phrase of phrases) {
-      if (!remaining.includes(` ${phrase} `)) continue;
-      matchedCategories.add(category);
-      for (const token of phrase.split(' ')) matchedCategoryWords.add(token);
-    }
+  const categoryPhrases = (Object.entries(CATEGORY_KEYWORDS) as [VendorCategory, string[]][])
+    .flatMap(([category, phrases]) => phrases.map((phrase) => ({ category, phrase })))
+    .sort((a, b) => b.phrase.length - a.phrase.length);
+  let categoryRemaining = remaining;
+  for (const { category, phrase } of categoryPhrases) {
+    if (!categoryRemaining.includes(` ${phrase} `)) continue;
+    matchedCategories.add(category);
+    for (const token of phrase.split(' ')) matchedCategoryWords.add(token);
+    categoryRemaining = categoryRemaining.replaceAll(` ${phrase} `, ' | ');
   }
 
   // 4. Distinctive partial event-word fallback on remaining text.
@@ -285,7 +292,16 @@ export function matchSavedDrafts(
     }
 
     if (matches.length === 0) return { kind: 'none', drafts };
-    if (matchedEventIds.size > 1 && /\bor\b/.test(text) && matches.length === 1) {
+    const hasAmbiguousSingleMatch =
+      matches.length === 1 &&
+      (matchedCategories.size > 1 ||
+        (matchedEventIds.size > 1 &&
+          (/\bor\b/.test(text) ||
+            ((/\band\b/.test(text) || matchedFullEventCount > 1) &&
+              ![...matchedEventIds].every((id) => matches[0].eventIds.includes(id))))) ||
+        matchedFullVendorCount > 1 ||
+        (matchedVendorIds.size > 1 && /\b(or|and)\b/.test(text)));
+    if (hasAmbiguousSingleMatch) {
       return { kind: 'none', drafts };
     }
     return matches.length === 1

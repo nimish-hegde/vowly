@@ -2801,6 +2801,80 @@ test('Overview draft matcher rejects unmatched qualifiers and excludes matched e
   if (partialEvent.kind === 'single') assert.equal(partialEvent.draft.vendorId, 'v-rd-photo');
 });
 
+test('Overview draft matcher blocks silent auto-open on multi-category, multi-event, and multi-vendor alternatives', () => {
+  const ws = createDemoWorkspace();
+  const events = [
+    { id: 'evt-grand', name: 'Grand Reception' },
+    { id: 'evt-ceremony', name: 'Garden Ceremony' },
+    { id: 'evt-day', name: 'Day Reception' },
+  ];
+  const baseDraft = { ...ws.vendors[0].quotes[0], approvalState: 'draft' as const };
+  const sgc = {
+    ...ws.vendors[0],
+    id: 'v-sgc',
+    name: 'Synthetic Grand Catering',
+    category: 'catering' as const,
+    eventIds: ['evt-grand'],
+    archived: false,
+    draftQuote: baseDraft,
+  };
+  const lens = {
+    ...ws.vendors[0],
+    id: 'v-lens',
+    name: 'Lens Studio',
+    category: 'photography' as const,
+    eventIds: ['evt-ceremony'],
+    archived: false,
+    draftQuote: baseDraft,
+  };
+  const jazz = {
+    ...ws.vendors[0],
+    id: 'v-jazz',
+    name: 'Jazz Quartet',
+    category: 'entertainment' as const,
+    eventIds: ['evt-grand'],
+    archived: false,
+    draftQuote: baseDraft,
+  };
+  const sharedFlorals = {
+    ...ws.vendors[0],
+    id: 'v-florals',
+    name: 'Cedar Florals Draft',
+    category: 'decor' as const,
+    eventIds: ['evt-grand', 'evt-day'],
+    archived: false,
+    draftQuote: baseDraft,
+  };
+
+  // Multi-category requests must never auto-open a sole surviving category draft.
+  assert.equal(matchSavedDrafts([sgc], events, 'Resume my catering or photography quote').kind, 'none');
+  assert.equal(matchSavedDrafts([sgc], events, 'Resume my catering/photography quote').kind, 'none');
+  assert.equal(matchSavedDrafts([sgc], events, 'Resume my catering and photography quotes').kind, 'none');
+
+  const multiCategoryMatch = matchSavedDrafts([sgc, lens], events, 'Resume my catering or photography quote');
+  assert.equal(multiCategoryMatch.kind, 'multiple');
+  if (multiCategoryMatch.kind === 'multiple') {
+    assert.deepEqual(multiCategoryMatch.matches.map((m) => m.vendorId), ['v-sgc', 'v-lens']);
+  }
+
+  // "live music" must match entertainment cleanly without tripping dj's "music", unless dj is also requested.
+  const liveMusic = matchSavedDrafts([jazz], events, 'Resume my live music quote');
+  assert.equal(liveMusic.kind, 'single');
+  if (liveMusic.kind === 'single') assert.equal(liveMusic.draft.vendorId, 'v-jazz');
+  assert.equal(matchSavedDrafts([jazz], events, 'Resume my live music or dj quote').kind, 'none');
+
+  // Multi-event and multi-vendor requests must not collapse silently onto one draft unless one draft covers every named event.
+  assert.equal(matchSavedDrafts([sgc], events, 'Resume Grand Reception and Garden Ceremony').kind, 'none');
+  assert.equal(matchSavedDrafts([sgc], events, 'Resume Grand Reception/Garden Ceremony').kind, 'none');
+  const sharedMultiEvent = matchSavedDrafts([sharedFlorals], events, 'Resume Grand Reception and Day Reception');
+  assert.equal(sharedMultiEvent.kind, 'single');
+  if (sharedMultiEvent.kind === 'single') assert.equal(sharedMultiEvent.draft.vendorId, 'v-florals');
+  assert.equal(
+    matchSavedDrafts([sgc, lens], events, 'Resume Synthetic Grand Catering or Lens Studio for Grand Reception').kind,
+    'none',
+  );
+});
+
 test('confirmed fees reconcile with both explicit gratuity bases and an unknown basis stays blocked', () => {
   const ws = createDemoWorkspace();
   const event = { ...ws.events[0], guestCount: 120 };
