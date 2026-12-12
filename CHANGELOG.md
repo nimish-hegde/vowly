@@ -2,7 +2,16 @@
 
 ## Unreleased
 
-- Follow the [pilot backlog](https://github.com/nimish-hegde/vowly/issues) for planned `v0.6` persistence, authentication, and helper-delegation work (`#4`, `#5`, `#18`–`#20`).
+- **Next planned slice (`v0.6`):** Returning to an unresolved draft from Overview, plus live Gemini extraction quality and hosted save/reload/resume verification for Ask Vowly ([PR #64](https://github.com/nimish-hegde/vowly/pull/64)).
+- Follow the [pilot backlog](https://github.com/nimish-hegde/vowly/issues) for remaining `v0.6` pilot gates (real-document processing, file recovery, retention/deletion, partner invitations, and helper delegation `#4`, `#5`, `#18`–`#20`).
+
+## December 1–12, 2026 — Pilot hardening, manual bartender review & Ask Vowly quote import (`#33`–`#64`)
+
+- **Guide vendor quote import & review with Ask Vowly ([PR #64](https://github.com/nimish-hegde/vowly/pull/64), `0e10210`):** Added an optional Ask Vowly dialog in quote import (`QuoteAssistant.tsx`, `quoteRequest.ts`) that uses natural-language event instructions locally (zero extra model calls, separate from vendor evidence) to preselect a uniquely matched event and hands off to editable Quote Review with fee guidance and a correction shortcut. Fixed event-ambiguity preselection at `0da0bcc` (passed Codex re-review with zero findings; earlier head `1be21f5` ran `214` frontend tests, `34` parity cases, `134` passed / `1` skipped backend tests, `70/70` mock evals, and desktop/mobile synthetic Chrome fixtures; live Gemini & hosted save/reload/resume remain pending).
+- **Onboarding, approval clarity & sidebar sign-out visibility ([PR #62](https://github.com/nimish-hegde/vowly/pull/62), `62d7554`):** Kept **Account -> Sign out** reachable inside the viewport and clarified workspace creation and quote approval requirements.
+- **Manual bartender fee confirmation in Quote Review ([PR #54](https://github.com/nimish-hegde/vowly/pull/54), `c70995e`):** Moved bartender pricing from guest-count extrapolation to explicit manual confirmation or Included / Waived resolution in Quote Review, keeping fee editors accessible after confirmation.
+- **Financial, booking, recovery & currency safeguards (`#36`, `#37`, `#40`, `#42`–`#52`):** Preserved multi-milestone payment schedules and milestone date normalization (`#50`, `#51`), local-date overdue classification (`#48`), actual workspace/quote currency labels and foreign-currency isolation (`#44`, `#49`), estimate completeness rollups and competing-quote guards (`#37`, `#45`), tiered per-person caps (`#36`), missing per-guest booking blocks (`#43`), package-only quote approvals (`#47`), note-conflict recovery (`#46`), and failed extraction retry recovery (`#52`).
+- **Private attachments, ClamAV sidecar & Vertex multi-region (`#33`, `#34`, `#35`, `#38`, `#39`):** Shipped workspace-scoped private attachment storage/validation/deletion behind fail-closed defaults (`#33`), loopback ClamAV scanning (`#38`, `#39`), authenticated multimodal quote extraction (`#34`), and Vertex AI `us`/`eu` multi-region support (`#35`) alongside Stitch design-system documentation (`#41`). Real-document processing, file recovery, and retention/deletion checks remain gated per [PRIVATE_PILOT_SECURITY.md](docs/PRIVATE_PILOT_SECURITY.md).
 
 ## November 27–30, 2026 — Pilot readiness foundations (`v0.6` milestones `#15`, `#16`, `#21`, `#17`, `#1`, `#7`, `#18`, `#20`)
 
