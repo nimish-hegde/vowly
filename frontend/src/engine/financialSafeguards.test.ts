@@ -2619,6 +2619,12 @@ test('quote requests steer only one unambiguous existing event', () => {
   assert.equal(requestedQuoteEvent([events[1], { id: 'c', name: 'Garden Ceremony' }], 'For reception and ceremony'), undefined);
 });
 
+test('trailing prose on an alternative event still requires manual assignment', () => {
+  const events = [{ id: 'grand', name: 'Grand Reception' }, { id: 'garden', name: 'Garden Ceremony' }];
+  assert.equal(requestedQuoteEvent(events, 'For reception or ceremony please'), undefined);
+  assert.equal(requestedQuoteEvent(events, 'For Grand Reception and show me what to confirm'), 'grand');
+});
+
 test('confirmed fees reconcile with both explicit gratuity bases and an unknown basis stays blocked', () => {
   const ws = createDemoWorkspace();
   const event = { ...ws.events[0], guestCount: 120 };

@@ -21,7 +21,10 @@ export function requestedQuoteEvent(events: Pick<WeddingEvent, 'id' | 'name'>[],
   // like "and show me what is missing" that aren't part of any event name.
   for (const part of remaining.split(/\b(?:for|and|or)\b/).slice(1)) {
     const hint = part.trim().replace(/^(?:our|the|my) /, '');
-    if (hint && names.some(name => ` ${name} `.includes(` ${hint} `))) hints.push(hint);
+    if (!hint) continue;
+    if (names.some(name => ` ${name} `.includes(` ${hint} `))) hints.push(hint);
+    // A partial alternative like "ceremony please" must not silently lose to "reception".
+    else if (names.some(name => name.split(' ').includes(hint.split(' ')[0]))) return;
   }
   return uniqueQuoteEventId(candidates, hints);
 }
