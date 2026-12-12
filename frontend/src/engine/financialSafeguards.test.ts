@@ -1,4 +1,5 @@
 import { reconcileQuoteRevision } from './quoteRevision.ts';
+import { requestedQuoteEvent } from './quoteRequest.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createDemoWorkspace } from '../data/demoWorkspace.ts';
@@ -2600,6 +2601,28 @@ test('pilot event matching prefers unique exact names and leaves ambiguity for r
   assert.equal(uniqueQuoteEventId(events, ['Reception', 'Grand Reception']), undefined);
   assert.equal(uniqueQuoteEventId(events, ['Cocktail hour']), undefined);
   assert.equal(uniqueQuoteEventId(events, []), undefined);
+});
+
+test('quote requests steer only one unambiguous existing event', () => {
+  const events = [{ id: 'r', name: 'Reception' }, { id: 'g', name: 'Grand Reception' }];
+  for (const [request, expected] of [
+    ['Draft this catering quote for our reception and show me what I still need to confirm.', 'r'],
+    ['Please organize this for GRAND   RECEPTION!', 'g'],
+    ['Compare Grand Reception and Reception', undefined],
+    ['Not for Reception', undefined],
+    ['Prepare the brunch estimate', undefined],
+    ['Send a payment', undefined],
+  ] as const) assert.equal(requestedQuoteEvent(events, request), expected, request);
+  assert.equal(requestedQuoteEvent([...events, { id: 'duplicate', name: 'Reception' }], 'For reception'), undefined);
+  assert.equal(requestedQuoteEvent(events.slice(1), 'Draft for our reception and flag gaps'), 'g');
+  assert.equal(requestedQuoteEvent([events[1], { id: 'd', name: 'Day Reception' }], 'Draft for our reception'), undefined);
+  assert.equal(requestedQuoteEvent([events[1], { id: 'c', name: 'Garden Ceremony' }], 'For reception and ceremony'), undefined);
+});
+
+test('trailing prose on an alternative event still requires manual assignment', () => {
+  const events = [{ id: 'grand', name: 'Grand Reception' }, { id: 'garden', name: 'Garden Ceremony' }];
+  assert.equal(requestedQuoteEvent(events, 'For reception or ceremony please'), undefined);
+  assert.equal(requestedQuoteEvent(events, 'For Grand Reception and show me what to confirm'), 'grand');
 });
 
 test('confirmed fees reconcile with both explicit gratuity bases and an unknown basis stays blocked', () => {
