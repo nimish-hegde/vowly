@@ -1,0 +1,261 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vowly — Overview (Mobile)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-primary': '#3E5C4B',
+        'light-primary-hover': '#31493B',
+        'light-on-primary': '#FFFFFF',
+        'light-canvas': '#F7F4EE',
+        'light-on-canvas': '#1E1C19',
+        'light-surface': '#FFFFFF',
+        'light-on-surface': '#1E1C19',
+        'light-linen': '#EFEAE1',
+        'light-on-linen': '#1E1C19',
+        'light-rail': '#EFEAE1',
+        'light-border': '#E0D9CD',
+        'light-ink': '#1E1C19',
+        'light-muted-ink': '#686157',
+        'light-sage-soft': '#E2EFE6',
+        'light-sage-border': '#B8D6C2',
+        'light-sage-ink': '#1E3A2B',
+        'light-lavender-soft': '#EDE6F8',
+        'light-lavender-border': '#CEC0EA',
+        'light-lavender-ink': '#3E2C66',
+        'light-blush-soft': '#F7E5EB',
+        'light-blush-border': '#E5C0CE',
+        'light-blush-ink': '#66283C',
+        'light-peach-soft': '#FAE8DC',
+        'light-peach-border': '#E8C6B0',
+        'light-peach-ink': '#6B361C',
+        'light-blue-soft': '#E1EEF8',
+        'light-blue-border': '#B8D4EC',
+        'light-blue-ink': '#1E4363',
+        'light-danger-soft': '#FCE6E6',
+        'light-danger-ink': '#8F1D1D',
+        'dark-primary': '#9BC5AD',
+        'dark-primary-hover': '#87B69B',
+        'dark-on-primary': '#14281E',
+        'dark-canvas': '#181715',
+        'dark-on-canvas': '#F4EFE6',
+        'dark-surface': '#211F1C',
+        'dark-on-surface': '#F4EFE6',
+        'dark-linen': '#2A2723',
+        'dark-on-linen': '#E8E1D5',
+        'dark-rail': '#1D1B18',
+        'dark-border': '#38342F',
+        'dark-ink': '#F4EFE6',
+        'dark-muted-ink': '#A8A095',
+        'dark-sage-soft': '#213128',
+        'dark-sage-border': '#365242',
+        'dark-sage-ink': '#BFE2CE',
+        'dark-lavender-soft': '#282334',
+        'dark-lavender-border': '#443B59',
+        'dark-lavender-ink': '#D9CCF5',
+        'dark-blush-soft': '#332128',
+        'dark-blush-border': '#543541',
+        'dark-blush-ink': '#F3C6D3',
+        'dark-peach-soft': '#34261E',
+        'dark-peach-border': '#573E31',
+        'dark-peach-ink': '#F5CEB8',
+        'dark-blue-soft': '#1E2B37',
+        'dark-blue-border': '#344A5E',
+        'dark-blue-ink': '#BDD9F2',
+        'dark-danger-soft': '#3B2022',
+        'dark-danger-ink': '#F7B4B4',
+      },
+      borderRadius: {
+        'field-compact': '8px',
+        'control': '12px',
+        'panel': '16px',
+        'pill': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'xxl': '24px',
+        'section': '32px',
+      },
+      fontFamily: {
+        'display': ['"Fraunces"', 'sans-serif'],
+        'headline': ['"Fraunces"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'amount': ['"IBM Plex Mono"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '500' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '500' }],
+        'headline-lg': ['30px', { lineHeight: '38px', letterSpacing: '-0.25px', fontWeight: '500' }],
+        'headline-sm': ['18px', { lineHeight: '26px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '22px', fontWeight: '400' }],
+        'label-md': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', fontWeight: '500' }],
+        'amount-lg': ['30px', { lineHeight: '36px', fontWeight: '600' }],
+        'amount-md': ['18px', { lineHeight: '24px', fontWeight: '600' }],
+        'amount-sm': ['14px', { lineHeight: '20px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '250ms',
+        'surface-exit': '150ms',
+        'amount-update': '900ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+        'amount-update': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+        'amount-update': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script>document.addEventListener('DOMContentLoaded', () => lucide.createIcons());</script>
+</head>
+<body class="bg-light-canvas dark:bg-dark-canvas text-light-ink dark:text-dark-ink font-body antialiased">
+  <div class="min-h-[884px] flex flex-col" data-stitch-vh="min-h-[884px]===min-h-screen">
+    <!-- Sticky Top Bar -->
+    <header class="sticky top-0 z-20 bg-light-rail dark:bg-dark-rail border-b border-light-border dark:border-dark-border px-lg py-md flex items-center justify-between">
+      <div>
+        <span data-design-text-token="headline-sm" class="font-headline text-headline-sm text-light-ink dark:text-dark-ink">Vowly</span>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-muted-ink dark:text-dark-muted-ink ml-sm">Maya &amp; Jordan</span>
+      </div>
+      <div class="flex items-center gap-sm">
+        <button type="button" onclick="document.getElementById(&#39;ai-overlay&#39;).showModal()" class="inline-flex items-center gap-xs px-md py-xs rounded-pill border border-light-sage-border dark:border-dark-sage-border bg-light-sage-soft dark:bg-dark-sage-soft text-light-sage-ink dark:text-dark-sage-ink font-label text-label-md">
+          <i data-lucide="sparkles" class="w-3.5 h-3.5" aria-hidden="true"></i>
+          <span>Ask</span>
+        </button>
+        <button type="button" onclick="document.documentElement.classList.toggle(&#39;dark&#39;)" aria-label="Toggle theme" class="w-8 h-8 rounded-field-compact border border-light-border dark:border-dark-border bg-light-surface dark:bg-dark-surface flex items-center justify-center text-light-muted-ink dark:text-dark-muted-ink">
+          <i data-lucide="sun-moon" class="w-4 h-4" aria-hidden="true"></i>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Scrollable Mobile Content -->
+    <main class="flex-1 px-lg py-xxl pb-section flex flex-col gap-xl mb-section">
+      <section>
+        <p data-design-text-token="label-md" class="font-label text-label-md text-light-muted-ink dark:text-dark-muted-ink">Aug 21, 2027 · Montréal</p>
+        <h1 data-design-text-token="display-lg-mobile" class="font-display text-display-lg-mobile text-light-ink dark:text-dark-ink mt-xs">Your wedding plan</h1>
+      </section>
+
+      <!-- Budget Card -->
+      <section class="rounded-panel bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-xl flex flex-col gap-md">
+        <div class="flex items-baseline justify-between">
+          <div>
+            <span data-design-text-token="label-md" class="font-label text-label-md text-light-muted-ink dark:text-dark-muted-ink">Estimated total</span>
+            <p data-design-text-token="amount-lg" class="font-amount text-amount-lg tabular-nums text-light-ink dark:text-dark-ink">$38,066</p>
+          </div>
+          <div class="text-right">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-light-muted-ink dark:text-dark-muted-ink">Left in budget</span>
+            <p data-design-text-token="amount-md" class="font-amount text-amount-md tabular-nums text-light-primary dark:text-dark-primary">$1,934</p>
+          </div>
+        </div>
+        <div class="w-full h-2 rounded-pill bg-light-linen dark:bg-dark-linen overflow-hidden">
+          <div class="h-full w-11/12 rounded-pill bg-light-primary dark:bg-dark-primary"></div>
+        </div>
+        <span data-design-text-token="label-md" class="font-label text-label-md text-light-peach-ink dark:text-dark-peach-ink">1 quote missing details · $40,000 target</span>
+      </section>
+
+      <!-- Events Stack -->
+      <section class="flex flex-col gap-md">
+        <h2 data-design-text-token="headline-sm" class="font-title text-headline-sm text-light-ink dark:text-dark-ink">Events (3)</h2>
+        <div class="flex flex-col gap-md">
+          <div class="rounded-panel border border-light-lavender-border dark:border-dark-lavender-border bg-light-lavender-soft dark:bg-dark-lavender-soft p-lg flex items-center justify-between">
+            <div>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-lavender-ink dark:text-dark-lavender-ink">Sun, Aug 15 · 150 guests</span>
+              <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-lavender-ink dark:text-dark-lavender-ink">Garden Reception</h3>
+            </div>
+            <span data-design-text-token="amount-sm" class="font-amount text-amount-sm tabular-nums text-light-lavender-ink dark:text-dark-lavender-ink">$19,001</span>
+          </div>
+
+          <div class="rounded-panel border border-light-sage-border dark:border-dark-sage-border bg-light-sage-soft dark:bg-dark-sage-soft p-lg flex items-center justify-between">
+            <div>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-sage-ink dark:text-dark-sage-ink">Sat, Aug 21 · 120 guests</span>
+              <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-sage-ink dark:text-dark-sage-ink">Ceremony</h3>
+            </div>
+            <span data-design-text-token="amount-sm" class="font-amount text-amount-sm tabular-nums text-light-sage-ink dark:text-dark-sage-ink">TBD</span>
+          </div>
+
+          <div class="rounded-panel border border-light-blush-border dark:border-dark-blush-border bg-light-blush-soft dark:bg-dark-blush-soft p-lg flex items-center justify-between">
+            <div>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-blush-ink dark:text-dark-blush-ink">Sat, Aug 21 · 150 guests</span>
+              <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-blush-ink dark:text-dark-blush-ink">Evening Reception</h3>
+            </div>
+            <span data-design-text-token="amount-sm" class="font-amount text-amount-sm tabular-nums text-light-blush-ink dark:text-dark-blush-ink">$14,828</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Next Payment -->
+      <section class="rounded-panel bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-lg flex items-center justify-between gap-md">
+        <div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-blue-ink dark:text-dark-blue-ink">Next payment · Jul 1, 2027</span>
+          <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-ink dark:text-dark-ink mt-xs">Oakwood Estate Catering</h3>
+        </div>
+        <span data-design-text-token="amount-md" class="font-amount text-amount-md tabular-nums text-light-ink dark:text-dark-ink">$17,001</span>
+      </section>
+    </main>
+
+    <!-- Fixed 5-Column Bottom Tab Bar -->
+    <nav aria-label="Primary mobile destinations" class="fixed bottom-0 inset-x-0 z-20 grid grid-cols-5 border-t border-light-border dark:border-dark-border bg-light-surface dark:bg-dark-surface px-xs py-sm">
+      <a href="#overview" aria-current="page" class="flex flex-col items-center justify-center gap-xs py-xs text-light-primary dark:text-dark-primary font-medium">
+        <i data-lucide="layout-dashboard" class="w-5 h-5" aria-hidden="true"></i>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm">Overview</span>
+      </a>
+      <a href="#events" class="flex flex-col items-center justify-center gap-xs py-xs text-light-muted-ink dark:text-dark-muted-ink">
+        <i data-lucide="calendar" class="w-5 h-5" aria-hidden="true"></i>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm">Events</span>
+      </a>
+      <a href="#budget" class="flex flex-col items-center justify-center gap-xs py-xs text-light-muted-ink dark:text-dark-muted-ink">
+        <i data-lucide="wallet" class="w-5 h-5" aria-hidden="true"></i>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm">Budget</span>
+      </a>
+      <a href="#vendors" class="flex flex-col items-center justify-center gap-xs py-xs text-light-muted-ink dark:text-dark-muted-ink">
+        <i data-lucide="store" class="w-5 h-5" aria-hidden="true"></i>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm">Vendors</span>
+      </a>
+      <a href="#payments" class="flex flex-col items-center justify-center gap-xs py-xs text-light-muted-ink dark:text-dark-muted-ink">
+        <i data-lucide="receipt" class="w-5 h-5" aria-hidden="true"></i>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm">Payments</span>
+      </a>
+    </nav>
+  </div>
+
+  <!-- Mobile AI Bottom Sheet -->
+  <dialog id="ai-overlay" class="mt-auto mb-0 w-full max-w-none rounded-t-panel border-t border-light-border dark:border-dark-border bg-light-surface dark:bg-dark-surface text-light-ink dark:text-dark-ink p-0 shadow-2xl backdrop:bg-dark-canvas/70">
+    <header class="flex items-center justify-between p-lg border-b border-light-border dark:border-dark-border">
+      <h2 class="font-headline text-headline-sm">Tell Vowly what changed</h2>
+      <button type="button" aria-label="Close dialog" onclick="this.closest(&#39;dialog&#39;).close()" class="w-8 h-8 rounded-field-compact flex items-center justify-center text-light-muted-ink dark:text-dark-muted-ink">
+        <i data-lucide="x" class="w-4 h-4" aria-hidden="true"></i>
+      </button>
+    </header>
+    <div class="p-lg flex flex-col gap-md">
+      <textarea rows="2" class="w-full rounded-control border border-light-border dark:border-dark-border bg-light-canvas dark:bg-dark-canvas text-light-ink dark:text-dark-ink p-md font-body text-body-md">Record $2,000 deposit paid today</textarea>
+      <button type="button" onclick="this.closest(&#39;dialog&#39;).close()" class="w-full py-md rounded-control bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-body text-body-md font-semibold">Preview update</button>
+    </div>
+  </dialog>
+
+
+</body></html>

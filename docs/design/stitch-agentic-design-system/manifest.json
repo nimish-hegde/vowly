@@ -1,0 +1,1042 @@
+{
+  "name": "Vowly Stitch Agentic Design System",
+  "generatedAt": "2026-12-12T20:05:34.787Z",
+  "sourceArchive": "stitch_agentic_design_system_(1).zip",
+  "screenCount": 28,
+  "flowCount": 14,
+  "rendererScript": "scripts/render-stitch-screens.mjs",
+  "designTokens": {
+    "iconSet": "lucide",
+    "colors": {
+      "light": {
+        "primary": "#3E5C4B",
+        "primary-hover": "#31493B",
+        "on-primary": "#FFFFFF",
+        "canvas": "#F7F4EE",
+        "on-canvas": "#1E1C19",
+        "surface": "#FFFFFF",
+        "on-surface": "#1E1C19",
+        "linen": "#EFEAE1",
+        "on-linen": "#1E1C19",
+        "rail": "#EFEAE1",
+        "border": "#E0D9CD",
+        "ink": "#1E1C19",
+        "muted-ink": "#686157",
+        "sage-soft": "#E2EFE6",
+        "sage-border": "#B8D6C2",
+        "sage-ink": "#1E3A2B",
+        "lavender-soft": "#EDE6F8",
+        "lavender-border": "#CEC0EA",
+        "lavender-ink": "#3E2C66",
+        "blush-soft": "#F7E5EB",
+        "blush-border": "#E5C0CE",
+        "blush-ink": "#66283C",
+        "peach-soft": "#FAE8DC",
+        "peach-border": "#E8C6B0",
+        "peach-ink": "#6B361C",
+        "blue-soft": "#E1EEF8",
+        "blue-border": "#B8D4EC",
+        "blue-ink": "#1E4363",
+        "danger-soft": "#FCE6E6",
+        "danger-ink": "#8F1D1D"
+      },
+      "dark": {
+        "primary": "#9BC5AD",
+        "primary-hover": "#87B69B",
+        "on-primary": "#14281E",
+        "canvas": "#181715",
+        "on-canvas": "#F4EFE6",
+        "surface": "#211F1C",
+        "on-surface": "#F4EFE6",
+        "linen": "#2A2723",
+        "on-linen": "#E8E1D5",
+        "rail": "#1D1B18",
+        "border": "#38342F",
+        "ink": "#F4EFE6",
+        "muted-ink": "#A8A095",
+        "sage-soft": "#213128",
+        "sage-border": "#365242",
+        "sage-ink": "#BFE2CE",
+        "lavender-soft": "#282334",
+        "lavender-border": "#443B59",
+        "lavender-ink": "#D9CCF5",
+        "blush-soft": "#332128",
+        "blush-border": "#543541",
+        "blush-ink": "#F3C6D3",
+        "peach-soft": "#34261E",
+        "peach-border": "#573E31",
+        "peach-ink": "#F5CEB8",
+        "blue-soft": "#1E2B37",
+        "blue-border": "#344A5E",
+        "blue-ink": "#BDD9F2",
+        "danger-soft": "#3B2022",
+        "danger-ink": "#F7B4B4"
+      }
+    },
+    "fontFamily": {
+      "display": [
+        "\"Fraunces\"",
+        "sans-serif"
+      ],
+      "headline": [
+        "\"Fraunces\"",
+        "sans-serif"
+      ],
+      "title": [
+        "\"Plus Jakarta Sans\"",
+        "sans-serif"
+      ],
+      "body": [
+        "\"Plus Jakarta Sans\"",
+        "sans-serif"
+      ],
+      "label": [
+        "\"Plus Jakarta Sans\"",
+        "sans-serif"
+      ],
+      "amount": [
+        "\"IBM Plex Mono\"",
+        "sans-serif"
+      ]
+    },
+    "fontSize": {
+      "display-lg": [
+        "36px",
+        {
+          "lineHeight": "44px",
+          "letterSpacing": "-0.5px",
+          "fontWeight": "500"
+        }
+      ],
+      "display-lg-mobile": [
+        "28px",
+        {
+          "lineHeight": "36px",
+          "letterSpacing": "-0.25px",
+          "fontWeight": "500"
+        }
+      ],
+      "headline-lg": [
+        "30px",
+        {
+          "lineHeight": "38px",
+          "letterSpacing": "-0.25px",
+          "fontWeight": "500"
+        }
+      ],
+      "headline-sm": [
+        "18px",
+        {
+          "lineHeight": "26px",
+          "fontWeight": "600"
+        }
+      ],
+      "title-md": [
+        "16px",
+        {
+          "lineHeight": "24px",
+          "fontWeight": "600"
+        }
+      ],
+      "body-md": [
+        "14px",
+        {
+          "lineHeight": "22px",
+          "fontWeight": "400"
+        }
+      ],
+      "label-md": [
+        "12px",
+        {
+          "lineHeight": "16px",
+          "fontWeight": "500"
+        }
+      ],
+      "label-sm": [
+        "11px",
+        {
+          "lineHeight": "14px",
+          "fontWeight": "500"
+        }
+      ],
+      "amount-lg": [
+        "30px",
+        {
+          "lineHeight": "36px",
+          "fontWeight": "600"
+        }
+      ],
+      "amount-md": [
+        "18px",
+        {
+          "lineHeight": "24px",
+          "fontWeight": "600"
+        }
+      ],
+      "amount-sm": [
+        "14px",
+        {
+          "lineHeight": "20px",
+          "fontWeight": "500"
+        }
+      ]
+    },
+    "borderRadius": {
+      "field-compact": "8px",
+      "control": "12px",
+      "panel": "16px",
+      "pill": "9999px"
+    },
+    "spacing": {
+      "xs": "4px",
+      "sm": "8px",
+      "md": "12px",
+      "lg": "16px",
+      "xl": "20px",
+      "xxl": "24px",
+      "section": "32px"
+    },
+    "motion": {
+      "transitionDuration": {
+        "state-change": "150ms",
+        "surface-enter": "250ms",
+        "surface-exit": "150ms",
+        "amount-update": "900ms"
+      },
+      "transitionDelay": {
+        "state-change": "0ms",
+        "surface-enter": "0ms",
+        "surface-exit": "0ms",
+        "amount-update": "0ms"
+      },
+      "transitionTimingFunction": {
+        "state-change": "ease-out",
+        "surface-enter": "cubic-bezier(0.2, 0, 0, 1)",
+        "surface-exit": "cubic-bezier(0.3, 0, 1, 1)",
+        "amount-update": "ease-out"
+      }
+    }
+  },
+  "screens": [
+    {
+      "id": "vowly_add_expense_dark",
+      "flow": "add-expense",
+      "category": "workspace-and-creation",
+      "title": "Vowly — Add Manual Expense (Dark)",
+      "theme": "dark",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_add_expense_dark/code.html",
+      "previewImagePath": "screens/vowly_add_expense_dark/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 66499
+      },
+      "pairId": "vowly_add_expense_light",
+      "summary": "Centered Add Manual Expense dialog over dimmed Budget shell for entering a vendor cost or allowance before a formal quote: Expense name, Category pills, Price source (User-entered allowance, Vendor quote, Confirmed booking), optional Budget allowance in CAD, Events covered toggles, and Notes.",
+      "keyComponents": [
+        "Dimmed Budget workspace backdrop",
+        "Expense name and Category selection chips",
+        "Price source selector distinguishing allowances, quotes, and confirmed bookings",
+        "Optional CAD allowance input and multi-event coverage checkboxes"
+      ]
+    },
+    {
+      "id": "vowly_add_expense_light",
+      "flow": "add-expense",
+      "category": "workspace-and-creation",
+      "title": "Vowly — Add Manual Expense (Light)",
+      "theme": "light",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_add_expense_light/code.html",
+      "previewImagePath": "screens/vowly_add_expense_light/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 77987
+      },
+      "pairId": "vowly_add_expense_dark",
+      "summary": "Centered Add Manual Expense dialog over dimmed Budget shell for entering a vendor cost or allowance before a formal quote: Expense name, Category pills, Price source (User-entered allowance, Vendor quote, Confirmed booking), optional Budget allowance in CAD, Events covered toggles, and Notes.",
+      "keyComponents": [
+        "Dimmed Budget workspace backdrop",
+        "Expense name and Category selection chips",
+        "Price source selector distinguishing allowances, quotes, and confirmed bookings",
+        "Optional CAD allowance input and multi-event coverage checkboxes"
+      ]
+    },
+    {
+      "id": "vowly_budget_desktop",
+      "flow": "budget",
+      "category": "core-navigation",
+      "title": "Vowly — Budget",
+      "theme": "dark",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_budget_desktop/code.html",
+      "previewImagePath": "screens/vowly_budget_desktop/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 104539
+      },
+      "pairId": "vowly_budget_light",
+      "summary": "Desktop Budget view with 3 financial summary cards ($38,066 estimated total including 1 incomplete quote, $1,934 left out of $40,000, $1,059 already paid with $22,179 due), event/status filters, search input, and expandable vendor line items (Lumina Studio, St-Laurent Pavilion Needs review warning, Oakwood Estate Catering).",
+      "keyComponents": [
+        "Persistent left navigation rail",
+        "3-column KPI cards (Estimated total, Left in budget, Already paid)",
+        "Filter controls (All events, status filter, search input)",
+        "Expandable budget ledger rows with Needs review warning banner and Review quote CTA",
+        "Embedded AI dialog (dialog#ai-overlay)"
+      ]
+    },
+    {
+      "id": "vowly_budget_light",
+      "flow": "budget",
+      "category": "core-navigation",
+      "title": "Vowly — Budget",
+      "theme": "light",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_budget_light/code.html",
+      "previewImagePath": "screens/vowly_budget_light/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 102502
+      },
+      "pairId": "vowly_budget_desktop",
+      "summary": "Desktop Budget view with 3 financial summary cards ($38,066 estimated total including 1 incomplete quote, $1,934 left out of $40,000, $1,059 already paid with $22,179 due), event/status filters, search input, and expandable vendor line items (Lumina Studio, St-Laurent Pavilion Needs review warning, Oakwood Estate Catering).",
+      "keyComponents": [
+        "Persistent left navigation rail",
+        "3-column KPI cards (Estimated total, Left in budget, Already paid)",
+        "Filter controls (All events, status filter, search input)",
+        "Expandable budget ledger rows with Needs review warning banner and Review quote CTA",
+        "Embedded AI dialog (dialog#ai-overlay)"
+      ]
+    },
+    {
+      "id": "vowly_compare_quotes_dark",
+      "flow": "compare-quotes",
+      "category": "decision-and-import",
+      "title": "Vowly — Compare Quotes",
+      "theme": "dark",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_compare_quotes_dark/code.html",
+      "previewImagePath": "screens/vowly_compare_quotes_dark/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 115920
+      },
+      "pairId": "vowly_compare_quotes_light",
+      "summary": "Side-by-side vendor quote comparison under Vendors navigation: Event/Category selectors, non-destructive Test guest count input (150), lavender Key difference callout, and comparison table contrasting Harbourview Hall ($13,616.50, missing staffing/gratuity) vs St-Laurent Pavilion ($14,827.86 known costs so far, missing guest-tier details).",
+      "keyComponents": [
+        "Persistent left navigation rail with Vendors active",
+        "Non-destructive comparison bar (Event, Category, Test guest count)",
+        "Lavender Key difference callout banner",
+        "Side-by-side criteria comparison table highlighting unknown vs known line items and tax/gratuity/guest minimums"
+      ]
+    },
+    {
+      "id": "vowly_compare_quotes_light",
+      "flow": "compare-quotes",
+      "category": "decision-and-import",
+      "title": "Vowly — Compare Quotes (Light)",
+      "theme": "light",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_compare_quotes_light/code.html",
+      "previewImagePath": "screens/vowly_compare_quotes_light/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 113097
+      },
+      "pairId": "vowly_compare_quotes_dark",
+      "summary": "Side-by-side vendor quote comparison under Vendors navigation: Event/Category selectors, non-destructive Test guest count input (150), lavender Key difference callout, and comparison table contrasting Harbourview Hall ($13,616.50, missing staffing/gratuity) vs St-Laurent Pavilion ($14,827.86 known costs so far, missing guest-tier details).",
+      "keyComponents": [
+        "Persistent left navigation rail with Vendors active",
+        "Non-destructive comparison bar (Event, Category, Test guest count)",
+        "Lavender Key difference callout banner",
+        "Side-by-side criteria comparison table highlighting unknown vs known line items and tax/gratuity/guest minimums"
+      ]
+    },
+    {
+      "id": "vowly_create_event_dark",
+      "flow": "create-event",
+      "category": "workspace-and-creation",
+      "title": "Vowly — Create Event (Dark)",
+      "theme": "dark",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_create_event_dark/code.html",
+      "previewImagePath": "screens/vowly_create_event_dark/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 72087
+      },
+      "pairId": "vowly_create_event_light",
+      "summary": "Centered Create Event dialog over dimmed Events background shell with Event name, optional Date, Time window, Planned guest count, Event budget target, Location, Planning status pills (Early planning / In progress / Confirmed), Card color accent swatches (Sage, Lilac, Blush, Peach, Powder Blue), and Notes.",
+      "keyComponents": [
+        "Dimmed Events workspace backdrop",
+        "Multi-field event creation form with date/time/guests/budget inputs",
+        "Planning status segmented pills and 5 pastel card accent swatches",
+        "Cancel and Create event footer actions"
+      ]
+    },
+    {
+      "id": "vowly_create_event_light",
+      "flow": "create-event",
+      "category": "workspace-and-creation",
+      "title": "Vowly — Create Event (Light)",
+      "theme": "light",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_create_event_light/code.html",
+      "previewImagePath": "screens/vowly_create_event_light/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 82319
+      },
+      "pairId": "vowly_create_event_dark",
+      "summary": "Centered Create Event dialog over dimmed Events background shell with Event name, optional Date, Time window, Planned guest count, Event budget target, Location, Planning status pills (Early planning / In progress / Confirmed), Card color accent swatches (Sage, Lilac, Blush, Peach, Powder Blue), and Notes.",
+      "keyComponents": [
+        "Dimmed Events workspace backdrop",
+        "Multi-field event creation form with date/time/guests/budget inputs",
+        "Planning status segmented pills and 5 pastel card accent swatches",
+        "Cancel and Create event footer actions"
+      ]
+    },
+    {
+      "id": "vowly_events_desktop",
+      "flow": "events",
+      "category": "core-navigation",
+      "title": "Vowly — Events",
+      "theme": "dark",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_events_desktop/code.html",
+      "previewImagePath": "screens/vowly_events_desktop/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 105062
+      },
+      "pairId": "vowly_events_light",
+      "summary": "Desktop Events view showing selectable pastel event cards (Garden Reception 150 guests $19,001, Ceremony 120 guests TBD, Evening Reception 150 guests $14,828) above the selected Garden Reception detail panel with −10/+10 guest count stepper, event total ($19,001 CAD), and linked vendor rows.",
+      "keyComponents": [
+        "Persistent left navigation rail",
+        "3-column selectable event summary cards",
+        "Selected event header banner with Edit details, + Add vendor, and −10/+10 guest count stepper",
+        "Event vendor list with contract-locked indicator and View details action",
+        "Embedded AI bottom/modal dialog (dialog#ai-overlay)"
+      ]
+    },
+    {
+      "id": "vowly_events_light",
+      "flow": "events",
+      "category": "core-navigation",
+      "title": "Vowly — Events",
+      "theme": "light",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_events_light/code.html",
+      "previewImagePath": "screens/vowly_events_light/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 103040
+      },
+      "pairId": "vowly_events_desktop",
+      "summary": "Desktop Events view showing selectable pastel event cards (Garden Reception 150 guests $19,001, Ceremony 120 guests TBD, Evening Reception 150 guests $14,828) above the selected Garden Reception detail panel with −10/+10 guest count stepper, event total ($19,001 CAD), and linked vendor rows.",
+      "keyComponents": [
+        "Persistent left navigation rail",
+        "3-column selectable event summary cards",
+        "Selected event header banner with Edit details, + Add vendor, and −10/+10 guest count stepper",
+        "Event vendor list with contract-locked indicator and View details action",
+        "Embedded AI bottom/modal dialog (dialog#ai-overlay)"
+      ]
+    },
+    {
+      "id": "vowly_import_quote_dark",
+      "flow": "import-quote",
+      "category": "decision-and-import",
+      "title": "Vowly — Import Vendor Quote",
+      "theme": "dark",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_import_quote_dark/code.html",
+      "previewImagePath": "screens/vowly_import_quote_dark/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 57575
+      },
+      "pairId": "vowly_import_quote_light",
+      "summary": "Centered Import Vendor Quote modal with segmented source tabs (Paste message, Screenshot, PDF file), vendor message textarea, private workspace AI-consent notice, and dual footer actions (Continue manually vs Extract quote details).",
+      "keyComponents": [
+        "Centered modal container with close control",
+        "3-way source input tab switcher (Paste message, Screenshot, PDF file)",
+        "Raw message textarea with extraction guidance placeholder",
+        "Sage privacy & explicit AI-consent banner",
+        "Manual fallback (\"Continue manually\") and AI extraction CTA"
+      ]
+    },
+    {
+      "id": "vowly_import_quote_light",
+      "flow": "import-quote",
+      "category": "decision-and-import",
+      "title": "Vowly — Import Vendor Quote (Light)",
+      "theme": "light",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_import_quote_light/code.html",
+      "previewImagePath": "screens/vowly_import_quote_light/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 59714
+      },
+      "pairId": "vowly_import_quote_dark",
+      "summary": "Centered Import Vendor Quote modal with segmented source tabs (Paste message, Screenshot, PDF file), vendor message textarea, private workspace AI-consent notice, and dual footer actions (Continue manually vs Extract quote details).",
+      "keyComponents": [
+        "Centered modal container with close control",
+        "3-way source input tab switcher (Paste message, Screenshot, PDF file)",
+        "Raw message textarea with extraction guidance placeholder",
+        "Sage privacy & explicit AI-consent banner",
+        "Manual fallback (\"Continue manually\") and AI extraction CTA"
+      ]
+    },
+    {
+      "id": "vowly_overview_desktop",
+      "flow": "overview",
+      "category": "core-navigation",
+      "title": "Vowly — Overview",
+      "theme": "dark",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_overview_desktop/code.html",
+      "previewImagePath": "screens/vowly_overview_desktop/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 139181
+      },
+      "pairId": "vowly_overview_light",
+      "summary": "Primary desktop workspace overview for Maya & Jordan (CAD, Aug 21, 2027, Montréal, QC): top AI natural-language update bar, 3-column financial summary card ($38,066 estimated total, $40,000 target, $1,934 left with 1 quote missing details), 3 color-coded event cards, attention callout for St-Laurent Pavilion, next payment due card ($17,001), plus embedded AI preview modal (\"Tell Vowly what changed\").",
+      "keyComponents": [
+        "256px left navigation rail with workspace switcher, AI trigger, Quick-Add CTA, 5 nav items, Appearance & Workspace settings",
+        "Inline AI natural-language bar (\"Open assistant\")",
+        "3-metric budget progress summary panel",
+        "3-column pastel event cards (Booked, Planning, Comparing)",
+        "Attention banner and Next payment due cards",
+        "Embedded AI preview dialog (dialog#modal-standard)"
+      ],
+      "aiOverlayImagePath": "screens/vowly_overview_desktop/ai-overlay.png",
+      "aiOverlayImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 149804
+      }
+    },
+    {
+      "id": "vowly_overview_light",
+      "flow": "overview",
+      "category": "core-navigation",
+      "title": "Vowly — Overview",
+      "theme": "light",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_overview_light/code.html",
+      "previewImagePath": "screens/vowly_overview_light/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 136816
+      },
+      "pairId": "vowly_overview_desktop",
+      "summary": "Primary desktop workspace overview for Maya & Jordan (CAD, Aug 21, 2027, Montréal, QC): top AI natural-language update bar, 3-column financial summary card ($38,066 estimated total, $40,000 target, $1,934 left with 1 quote missing details), 3 color-coded event cards, attention callout for St-Laurent Pavilion, next payment due card ($17,001), plus embedded AI preview modal (\"Tell Vowly what changed\").",
+      "keyComponents": [
+        "256px left navigation rail with workspace switcher, AI trigger, Quick-Add CTA, 5 nav items, Appearance & Workspace settings",
+        "Inline AI natural-language bar (\"Open assistant\")",
+        "3-metric budget progress summary panel",
+        "3-column pastel event cards (Booked, Planning, Comparing)",
+        "Attention banner and Next payment due cards",
+        "Embedded AI preview dialog (dialog#modal-standard)"
+      ],
+      "aiOverlayImagePath": "screens/vowly_overview_light/ai-overlay.png",
+      "aiOverlayImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 150678
+      }
+    },
+    {
+      "id": "vowly_overview_mobile",
+      "flow": "overview-mobile",
+      "category": "responsive-mobile",
+      "title": "Vowly — Overview (Mobile)",
+      "theme": "dark",
+      "formFactor": "mobile",
+      "viewport": {
+        "width": 390,
+        "height": 884,
+        "deviceScaleFactor": 2
+      },
+      "htmlPath": "screens/vowly_overview_mobile/code.html",
+      "previewImagePath": "screens/vowly_overview_mobile/preview.png",
+      "previewImageSize": {
+        "width": 780,
+        "height": 1768,
+        "bytes": 132069
+      },
+      "pairId": "vowly_overview_mobile_light",
+      "summary": "Mobile Overview (390×884) with sticky top bar (Vowly wordmark, Maya & Jordan, Ask AI pill, theme toggle), compact budget progress card ($38,066 / $40,000 target), stacked pastel event cards, next payment card, fixed 5-destination bottom navigation bar, and mobile AI bottom sheet (dialog#ai-overlay).",
+      "keyComponents": [
+        "Sticky mobile top header with Ask AI pill and theme toggle",
+        "Compact budget summary card with progress bar",
+        "Stacked event and next-payment cards",
+        "Fixed 5-tab bottom navigation bar (Overview, Events, Budget, Vendors, Payments)",
+        "Mobile bottom-sheet AI dialog (dialog#ai-overlay)"
+      ],
+      "aiOverlayImagePath": "screens/vowly_overview_mobile/ai-overlay.png",
+      "aiOverlayImageSize": {
+        "width": 780,
+        "height": 1768,
+        "bytes": 119027
+      }
+    },
+    {
+      "id": "vowly_overview_mobile_light",
+      "flow": "overview-mobile",
+      "category": "responsive-mobile",
+      "title": "Vowly — Overview (Mobile)",
+      "theme": "light",
+      "formFactor": "mobile",
+      "viewport": {
+        "width": 390,
+        "height": 884,
+        "deviceScaleFactor": 2
+      },
+      "htmlPath": "screens/vowly_overview_mobile_light/code.html",
+      "previewImagePath": "screens/vowly_overview_mobile_light/preview.png",
+      "previewImageSize": {
+        "width": 780,
+        "height": 1768,
+        "bytes": 129878
+      },
+      "pairId": "vowly_overview_mobile",
+      "summary": "Mobile Overview (390×884) with sticky top bar (Vowly wordmark, Maya & Jordan, Ask AI pill, theme toggle), compact budget progress card ($38,066 / $40,000 target), stacked pastel event cards, next payment card, fixed 5-destination bottom navigation bar, and mobile AI bottom sheet (dialog#ai-overlay).",
+      "keyComponents": [
+        "Sticky mobile top header with Ask AI pill and theme toggle",
+        "Compact budget summary card with progress bar",
+        "Stacked event and next-payment cards",
+        "Fixed 5-tab bottom navigation bar (Overview, Events, Budget, Vendors, Payments)",
+        "Mobile bottom-sheet AI dialog (dialog#ai-overlay)"
+      ],
+      "aiOverlayImagePath": "screens/vowly_overview_mobile_light/ai-overlay.png",
+      "aiOverlayImageSize": {
+        "width": 780,
+        "height": 1768,
+        "bytes": 118327
+      }
+    },
+    {
+      "id": "vowly_payments_desktop",
+      "flow": "payments",
+      "category": "core-navigation",
+      "title": "Vowly — Payments",
+      "theme": "dark",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_payments_desktop/code.html",
+      "previewImagePath": "screens/vowly_payments_desktop/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 107118
+      },
+      "pairId": "vowly_payments_light",
+      "summary": "Desktop Payments schedule grouping booked vendor installments by due date: KPI cards (Next due Thu, Jul 1, 2027 $17,001, Paid so far $1,059, Still to pay $22,179 across 3 upcoming payments), scheduled due-date group ($17,000.95), Dates to be confirmed group ($5,178.12), Mark paid controls, and collapsible Paid history ($1,059.38).",
+      "keyComponents": [
+        "Persistent left navigation rail",
+        "3-column payment obligation summary cards",
+        "Due-date grouped installment sections with payer attribution and Mark paid buttons",
+        "Unresolved due-date (\"Dates to be confirmed\") group",
+        "Collapsible Paid history section and embedded AI dialog (dialog#ai-overlay)"
+      ]
+    },
+    {
+      "id": "vowly_payments_light",
+      "flow": "payments",
+      "category": "core-navigation",
+      "title": "Vowly — Payments",
+      "theme": "light",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_payments_light/code.html",
+      "previewImagePath": "screens/vowly_payments_light/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 104934
+      },
+      "pairId": "vowly_payments_desktop",
+      "summary": "Desktop Payments schedule grouping booked vendor installments by due date: KPI cards (Next due Thu, Jul 1, 2027 $17,001, Paid so far $1,059, Still to pay $22,179 across 3 upcoming payments), scheduled due-date group ($17,000.95), Dates to be confirmed group ($5,178.12), Mark paid controls, and collapsible Paid history ($1,059.38).",
+      "keyComponents": [
+        "Persistent left navigation rail",
+        "3-column payment obligation summary cards",
+        "Due-date grouped installment sections with payer attribution and Mark paid buttons",
+        "Unresolved due-date (\"Dates to be confirmed\") group",
+        "Collapsible Paid history section and embedded AI dialog (dialog#ai-overlay)"
+      ]
+    },
+    {
+      "id": "vowly_quick_add_dropdown_dark",
+      "flow": "quick-add-dropdown",
+      "category": "workspace-and-creation",
+      "title": "Vowly — Quick-Add Dropdown",
+      "theme": "dark",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_quick_add_dropdown_dark/code.html",
+      "previewImagePath": "screens/vowly_quick_add_dropdown_dark/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 70463
+      },
+      "pairId": "vowly_quick_add_dropdown_light",
+      "summary": "Open \"+ Add quote or expense\" popover menu anchored in the left navigation rail over the Overview screen, offering 4 creation paths: Import vendor quote, Add manual expense, Add vendor, and Create event.",
+      "keyComponents": [
+        "Left rail with active \"+ Add quote or expense\" trigger",
+        "Elevated popover menu with 4 color-coded icon action rows",
+        "Overview canvas behind open dropdown"
+      ]
+    },
+    {
+      "id": "vowly_quick_add_dropdown_light",
+      "flow": "quick-add-dropdown",
+      "category": "workspace-and-creation",
+      "title": "Vowly — Quick-Add Dropdown (Light)",
+      "theme": "light",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_quick_add_dropdown_light/code.html",
+      "previewImagePath": "screens/vowly_quick_add_dropdown_light/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 71496
+      },
+      "pairId": "vowly_quick_add_dropdown_dark",
+      "summary": "Open \"+ Add quote or expense\" popover menu anchored in the left navigation rail over the Overview screen, offering 4 creation paths: Import vendor quote, Add manual expense, Add vendor, and Create event.",
+      "keyComponents": [
+        "Left rail with active \"+ Add quote or expense\" trigger",
+        "Elevated popover menu with 4 color-coded icon action rows",
+        "Overview canvas behind open dropdown"
+      ]
+    },
+    {
+      "id": "vowly_vendor_drawer_dark",
+      "flow": "vendor-drawer",
+      "category": "decision-and-import",
+      "title": "Vowly — Vendor Detail Drawer",
+      "theme": "dark",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_vendor_drawer_dark/code.html",
+      "previewImagePath": "screens/vowly_vendor_drawer_dark/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 71889
+      },
+      "pairId": "vowly_vendor_drawer_light",
+      "summary": "Right-aligned 672px Vendor Detail Drawer over dimmed Vendors shell for Oakwood Estate Catering (Garden Reception): Booked total ($19,000.95 CAD incl. est. 13% tax), Status switcher (Booked/Quoted/Archived), Edit quote & Import revision actions, locked Plated dinner line item ($50/guest × 150), expandable accordions (inclusions, original message & PDF, revision history), and couple notes textarea.",
+      "keyComponents": [
+        "Dimmed workspace backdrop behind right-aligned drawer",
+        "Vendor header with category, Booked badge, and event pill",
+        "Monospace booked total card with tax breakdown",
+        "Status segmented control + Edit quote / Import revision buttons",
+        "Latest quote card, 3 collapsible detail accordions, and couple notes field"
+      ]
+    },
+    {
+      "id": "vowly_vendor_drawer_light",
+      "flow": "vendor-drawer",
+      "category": "decision-and-import",
+      "title": "Vowly — Vendor Detail Drawer (Light)",
+      "theme": "light",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_vendor_drawer_light/code.html",
+      "previewImagePath": "screens/vowly_vendor_drawer_light/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 79831
+      },
+      "pairId": "vowly_vendor_drawer_dark",
+      "summary": "Right-aligned 672px Vendor Detail Drawer over dimmed Vendors shell for Oakwood Estate Catering (Garden Reception): Booked total ($19,000.95 CAD incl. est. 13% tax), Status switcher (Booked/Quoted/Archived), Edit quote & Import revision actions, locked Plated dinner line item ($50/guest × 150), expandable accordions (inclusions, original message & PDF, revision history), and couple notes textarea.",
+      "keyComponents": [
+        "Dimmed workspace backdrop behind right-aligned drawer",
+        "Vendor header with category, Booked badge, and event pill",
+        "Monospace booked total card with tax breakdown",
+        "Status segmented control + Edit quote / Import revision buttons",
+        "Latest quote card, 3 collapsible detail accordions, and couple notes field"
+      ]
+    },
+    {
+      "id": "vowly_vendors_desktop",
+      "flow": "vendors",
+      "category": "core-navigation",
+      "title": "Vowly — Vendors",
+      "theme": "dark",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_vendors_desktop/code.html",
+      "previewImagePath": "screens/vowly_vendors_desktop/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 105993
+      },
+      "pairId": "vowly_vendors_light",
+      "summary": "Desktop Vendors directory enforcing single-favorite-per-category selection (no double-counting competing quotes), segmented view toggle (All vendors (8) / Compare quotes), category and status filter chips, and vendor cards for Oakwood Estate Catering, St-Laurent Pavilion, Harbourview Hall, and Lumina Studio.",
+      "keyComponents": [
+        "Persistent left navigation rail",
+        "Segmented view toggle (All vendors / Compare quotes) + Import quote CTA",
+        "Category & status filter pills",
+        "Vendor cards with status badges (Booked, Needs review, Alternative, Shared package) and Use for budget / Review quote actions",
+        "Embedded AI dialog (dialog#ai-overlay)"
+      ]
+    },
+    {
+      "id": "vowly_vendors_light",
+      "flow": "vendors",
+      "category": "core-navigation",
+      "title": "Vowly — Vendors",
+      "theme": "light",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_vendors_light/code.html",
+      "previewImagePath": "screens/vowly_vendors_light/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 103506
+      },
+      "pairId": "vowly_vendors_desktop",
+      "summary": "Desktop Vendors directory enforcing single-favorite-per-category selection (no double-counting competing quotes), segmented view toggle (All vendors (8) / Compare quotes), category and status filter chips, and vendor cards for Oakwood Estate Catering, St-Laurent Pavilion, Harbourview Hall, and Lumina Studio.",
+      "keyComponents": [
+        "Persistent left navigation rail",
+        "Segmented view toggle (All vendors / Compare quotes) + Import quote CTA",
+        "Category & status filter pills",
+        "Vendor cards with status badges (Booked, Needs review, Alternative, Shared package) and Use for budget / Review quote actions",
+        "Embedded AI dialog (dialog#ai-overlay)"
+      ]
+    },
+    {
+      "id": "vowly_workspace_settings_dark",
+      "flow": "workspace-settings",
+      "category": "workspace-and-creation",
+      "title": "Vowly — Workspace Settings (Dark)",
+      "theme": "dark",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_workspace_settings_dark/code.html",
+      "previewImagePath": "screens/vowly_workspace_settings_dark/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 65259
+      },
+      "pairId": "vowly_workspace_settings_light",
+      "summary": "Centered Workspace Settings dialog over dimmed background shell for editing Workspace name, Couple names, Location, Wedding date, Currency (CAD/USD/EUR), and Overall budget target, with private-workspace reassurance footer.",
+      "keyComponents": [
+        "Dimmed workspace shell backdrop",
+        "Structured form dialog for couple, date, location, currency selector, and budget target",
+        "Footer with privacy note, Cancel, and Save settings actions"
+      ]
+    },
+    {
+      "id": "vowly_workspace_settings_light",
+      "flow": "workspace-settings",
+      "category": "workspace-and-creation",
+      "title": "Vowly — Workspace Settings (Light)",
+      "theme": "light",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_workspace_settings_light/code.html",
+      "previewImagePath": "screens/vowly_workspace_settings_light/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 77638
+      },
+      "pairId": "vowly_workspace_settings_dark",
+      "summary": "Centered Workspace Settings dialog over dimmed background shell for editing Workspace name, Couple names, Location, Wedding date, Currency (CAD/USD/EUR), and Overall budget target, with private-workspace reassurance footer.",
+      "keyComponents": [
+        "Dimmed workspace shell backdrop",
+        "Structured form dialog for couple, date, location, currency selector, and budget target",
+        "Footer with privacy note, Cancel, and Save settings actions"
+      ]
+    },
+    {
+      "id": "vowly_workspace_switcher_dark",
+      "flow": "workspace-switcher",
+      "category": "workspace-and-creation",
+      "title": "Vowly — Workspace Switcher (Dark)",
+      "theme": "dark",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_workspace_switcher_dark/code.html",
+      "previewImagePath": "screens/vowly_workspace_switcher_dark/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 77680
+      },
+      "pairId": "vowly_workspace_switcher_light",
+      "summary": "Open \"Your workspaces\" dropdown menu in the left rail listing Maya & Jordan (active, Montréal · CAD) and Priya & Sam (Oct 10, 2027 · Toronto · CAD), plus Create new wedding workspace and Workspace settings actions.",
+      "keyComponents": [
+        "Focused workspace switcher button with active ring",
+        "Popover workspace list with active checkmark and metadata",
+        "Footer actions for creating a new workspace and opening workspace settings"
+      ]
+    },
+    {
+      "id": "vowly_workspace_switcher_light",
+      "flow": "workspace-switcher",
+      "category": "workspace-and-creation",
+      "title": "Vowly — Workspace Switcher (Light)",
+      "theme": "light",
+      "formFactor": "desktop",
+      "viewport": {
+        "width": 1440,
+        "height": 1024,
+        "deviceScaleFactor": 1
+      },
+      "htmlPath": "screens/vowly_workspace_switcher_light/code.html",
+      "previewImagePath": "screens/vowly_workspace_switcher_light/preview.png",
+      "previewImageSize": {
+        "width": 1440,
+        "height": 1024,
+        "bytes": 78723
+      },
+      "pairId": "vowly_workspace_switcher_dark",
+      "summary": "Open \"Your workspaces\" dropdown menu in the left rail listing Maya & Jordan (active, Montréal · CAD) and Priya & Sam (Oct 10, 2027 · Toronto · CAD), plus Create new wedding workspace and Workspace settings actions.",
+      "keyComponents": [
+        "Focused workspace switcher button with active ring",
+        "Popover workspace list with active checkmark and metadata",
+        "Footer actions for creating a new workspace and opening workspace settings"
+      ]
+    }
+  ]
+}

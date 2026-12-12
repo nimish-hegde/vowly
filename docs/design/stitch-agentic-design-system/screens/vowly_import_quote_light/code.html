@@ -1,0 +1,197 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vowly — Import Vendor Quote (Light)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-primary': '#3E5C4B',
+        'light-primary-hover': '#31493B',
+        'light-on-primary': '#FFFFFF',
+        'light-canvas': '#F7F4EE',
+        'light-on-canvas': '#1E1C19',
+        'light-surface': '#FFFFFF',
+        'light-on-surface': '#1E1C19',
+        'light-linen': '#EFEAE1',
+        'light-on-linen': '#1E1C19',
+        'light-rail': '#EFEAE1',
+        'light-border': '#E0D9CD',
+        'light-ink': '#1E1C19',
+        'light-muted-ink': '#686157',
+        'light-sage-soft': '#E2EFE6',
+        'light-sage-border': '#B8D6C2',
+        'light-sage-ink': '#1E3A2B',
+        'light-lavender-soft': '#EDE6F8',
+        'light-lavender-border': '#CEC0EA',
+        'light-lavender-ink': '#3E2C66',
+        'light-blush-soft': '#F7E5EB',
+        'light-blush-border': '#E5C0CE',
+        'light-blush-ink': '#66283C',
+        'light-peach-soft': '#FAE8DC',
+        'light-peach-border': '#E8C6B0',
+        'light-peach-ink': '#6B361C',
+        'light-blue-soft': '#E1EEF8',
+        'light-blue-border': '#B8D4EC',
+        'light-blue-ink': '#1E4363',
+        'light-danger-soft': '#FCE6E6',
+        'light-danger-ink': '#8F1D1D',
+        'dark-primary': '#9BC5AD',
+        'dark-primary-hover': '#87B69B',
+        'dark-on-primary': '#14281E',
+        'dark-canvas': '#181715',
+        'dark-on-canvas': '#F4EFE6',
+        'dark-surface': '#211F1C',
+        'dark-on-surface': '#F4EFE6',
+        'dark-linen': '#2A2723',
+        'dark-on-linen': '#E8E1D5',
+        'dark-rail': '#1D1B18',
+        'dark-border': '#38342F',
+        'dark-ink': '#F4EFE6',
+        'dark-muted-ink': '#A8A095',
+        'dark-sage-soft': '#213128',
+        'dark-sage-border': '#365242',
+        'dark-sage-ink': '#BFE2CE',
+        'dark-lavender-soft': '#282334',
+        'dark-lavender-border': '#443B59',
+        'dark-lavender-ink': '#D9CCF5',
+        'dark-blush-soft': '#332128',
+        'dark-blush-border': '#543541',
+        'dark-blush-ink': '#F3C6D3',
+        'dark-peach-soft': '#34261E',
+        'dark-peach-border': '#573E31',
+        'dark-peach-ink': '#F5CEB8',
+        'dark-blue-soft': '#1E2B37',
+        'dark-blue-border': '#344A5E',
+        'dark-blue-ink': '#BDD9F2',
+        'dark-danger-soft': '#3B2022',
+        'dark-danger-ink': '#F7B4B4',
+      },
+      borderRadius: {
+        'field-compact': '8px',
+        'control': '12px',
+        'panel': '16px',
+        'pill': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'xxl': '24px',
+        'section': '32px',
+      },
+      fontFamily: {
+        'display': ['"Fraunces"', 'sans-serif'],
+        'headline': ['"Fraunces"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'amount': ['"IBM Plex Mono"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '500' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '500' }],
+        'headline-lg': ['30px', { lineHeight: '38px', letterSpacing: '-0.25px', fontWeight: '500' }],
+        'headline-sm': ['18px', { lineHeight: '26px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '22px', fontWeight: '400' }],
+        'label-md': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', fontWeight: '500' }],
+        'amount-lg': ['30px', { lineHeight: '36px', fontWeight: '600' }],
+        'amount-md': ['18px', { lineHeight: '24px', fontWeight: '600' }],
+        'amount-sm': ['14px', { lineHeight: '20px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '250ms',
+        'surface-exit': '150ms',
+        'amount-update': '900ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+        'amount-update': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+        'amount-update': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script>document.addEventListener('DOMContentLoaded', () => lucide.createIcons());</script>
+</head>
+<body class="bg-light-canvas dark:bg-dark-canvas text-light-ink dark:text-dark-ink font-body antialiased">
+  <div class="min-h-[1024px] flex items-center justify-center p-xxl bg-light-canvas dark:bg-dark-canvas" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <section role="dialog" aria-labelledby="import-quote-title" class="w-full max-w-2xl rounded-panel border border-light-border dark:border-dark-border bg-light-surface dark:bg-dark-surface text-light-ink dark:text-dark-ink shadow-2xl overflow-hidden">
+      <header class="flex items-start justify-between gap-md p-xxl border-b border-light-border dark:border-dark-border">
+        <div>
+          <h1 id="import-quote-title" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-ink dark:text-dark-ink">Import vendor quote</h1>
+          <p data-design-text-token="body-md" class="font-body text-body-md text-light-muted-ink dark:text-dark-muted-ink mt-xs">
+            Drop in a PDF, screenshot, or message from your vendor. You’ll review every number before saving.
+          </p>
+        </div>
+        <button type="button" aria-label="Close" class="w-9 h-9 rounded-field-compact border border-light-border dark:border-dark-border flex items-center justify-center text-light-muted-ink dark:text-dark-muted-ink hover:bg-light-linen dark:hover:bg-dark-linen">
+          <i data-lucide="x" class="w-4 h-4" aria-hidden="true"></i>
+        </button>
+      </header>
+
+      <div class="p-xxl flex flex-col gap-xl">
+        <!-- 3-Way Source Switch -->
+        <div role="tablist" aria-label="Quote source" class="grid grid-cols-3 gap-xs p-xs rounded-control bg-light-linen dark:bg-dark-linen border border-light-border dark:border-dark-border">
+          <button type="button" role="tab" aria-selected="true" class="flex items-center justify-center gap-sm py-sm px-md rounded-field-compact bg-light-surface dark:bg-dark-surface text-light-ink dark:text-dark-ink font-body text-body-md font-medium">
+            <i data-lucide="message-square" class="w-4 h-4 text-light-primary dark:text-dark-primary" aria-hidden="true"></i>
+            <span>Paste message</span>
+          </button>
+          <button type="button" role="tab" aria-selected="false" class="flex items-center justify-center gap-sm py-sm px-md rounded-field-compact text-light-muted-ink dark:text-dark-muted-ink hover:text-light-ink dark:hover:text-dark-ink font-body text-body-md">
+            <i data-lucide="image" class="w-4 h-4" aria-hidden="true"></i>
+            <span>Screenshot</span>
+          </button>
+          <button type="button" role="tab" aria-selected="false" class="flex items-center justify-center gap-sm py-sm px-md rounded-field-compact text-light-muted-ink dark:text-dark-muted-ink hover:text-light-ink dark:hover:text-dark-ink font-body text-body-md">
+            <i data-lucide="file-text" class="w-4 h-4" aria-hidden="true"></i>
+            <span>PDF file</span>
+          </button>
+        </div>
+
+        <!-- Message Input -->
+        <label class="flex flex-col gap-sm">
+          <span data-design-text-token="label-md" class="font-label text-label-md text-light-muted-ink dark:text-dark-muted-ink">Vendor email, WhatsApp thread, or Instagram DM</span>
+          <textarea rows="6" placeholder="Paste what the vendor sent you — e.g. pricing per guest, deposit schedule, taxes, or included items…" class="w-full rounded-control border border-light-border dark:border-dark-border bg-light-canvas dark:bg-dark-canvas text-light-ink dark:text-dark-ink p-lg font-body text-body-md placeholder:text-light-muted-ink dark:placeholder:text-dark-muted-ink focus:border-light-primary dark:focus:border-dark-primary focus:ring-0"></textarea>
+        </label>
+
+        <!-- Calm Privacy Notice -->
+        <div class="rounded-control bg-light-sage-soft dark:bg-dark-sage-soft border border-light-sage-border dark:border-dark-sage-border px-lg py-md flex items-center gap-md text-light-sage-ink dark:text-dark-sage-ink">
+          <i data-lucide="shield-check" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+          <p data-design-text-token="label-md" class="font-label text-label-md">
+            Stored privately for Maya &amp; Jordan’s workspace. AI only reads this if you choose to extract details below.
+          </p>
+        </div>
+      </div>
+
+      <footer class="flex flex-wrap items-center justify-between gap-md p-xxl border-t border-light-border dark:border-dark-border bg-light-linen dark:bg-dark-linen">
+        <button type="button" class="px-lg py-sm rounded-control border border-light-border dark:border-dark-border bg-light-surface dark:bg-dark-surface text-light-ink dark:text-dark-ink hover:bg-light-canvas dark:hover:bg-dark-canvas font-body text-body-md font-medium">
+          Continue manually
+        </button>
+        <button type="button" class="inline-flex items-center gap-sm px-xl py-sm rounded-control bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary hover:bg-light-primary-hover dark:hover:bg-dark-primary-hover font-body text-body-md font-semibold">
+          <i data-lucide="sparkles" class="w-4 h-4" aria-hidden="true"></i>
+          <span>Extract quote details</span>
+        </button>
+      </footer>
+    </section>
+  </div>
+
+
+</body></html>
