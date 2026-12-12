@@ -2873,6 +2873,45 @@ test('Overview draft matcher blocks silent auto-open on multi-category, multi-ev
     matchSavedDrafts([sgc, lens], events, 'Resume Synthetic Grand Catering or Lens Studio for Grand Reception').kind,
     'none',
   );
+
+  // Slash and shared-word partial event/vendor alternatives must preserve ambiguity before auto-opening.
+  assert.equal(matchSavedDrafts([sgc], events, 'Resume Grand/Garden quote').kind, 'none');
+  assert.equal(matchSavedDrafts([sgc], events, 'Resume Grand, Garden quote').kind, 'none');
+  assert.equal(matchSavedDrafts([sgc], events, 'Resume the reception quote').kind, 'none');
+  const slashBothEvents = matchSavedDrafts([sgc, lens], events, 'Resume Grand/Garden quote');
+  assert.equal(slashBothEvents.kind, 'multiple');
+  if (slashBothEvents.kind === 'multiple') {
+    assert.deepEqual(slashBothEvents.matches.map((m) => m.vendorId), ['v-sgc', 'v-lens']);
+  }
+  assert.equal(matchSavedDrafts([sharedFlorals], events, 'Resume Grand/Day quote').kind, 'none');
+
+  const sangeetEvents = [...events, { id: 'evt-sangeet', name: 'Sangeet / Jaggo' }];
+  const sangeetDraft = {
+    ...ws.vendors[0],
+    id: 'v-sangeet',
+    name: 'Royal Tent Decor',
+    category: 'decor' as const,
+    eventIds: ['evt-sangeet'],
+    archived: false,
+    draftQuote: baseDraft,
+  };
+  const sangeetMatch = matchSavedDrafts([sangeetDraft], sangeetEvents, 'Resume Sangeet / Jaggo quote');
+  assert.equal(sangeetMatch.kind, 'single');
+  if (sangeetMatch.kind === 'single') assert.equal(sangeetMatch.draft.vendorId, 'v-sangeet');
+
+  const bistroGrand = {
+    ...ws.vendors[0],
+    id: 'v-bistro',
+    name: 'Bistro Catering',
+    category: 'catering' as const,
+    eventIds: ['evt-grand'],
+    archived: false,
+    draftQuote: baseDraft,
+  };
+  assert.equal(
+    matchSavedDrafts([bistroGrand, lens], events, 'Resume Bistro/Lens for Grand Reception').kind,
+    'none',
+  );
 });
 
 test('confirmed fees reconcile with both explicit gratuity bases and an unknown basis stays blocked', () => {
