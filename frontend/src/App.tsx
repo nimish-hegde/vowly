@@ -74,6 +74,7 @@ function VowlyAppContent() {
   };
 
   const openResumeDraft = (vendorId: string) => {
+    setQuoteEventId(undefined);
     setQuotePresetId(undefined);
     setQuoteTargetVendorId(undefined);
     setEditApprovedVendorId(undefined);
@@ -82,6 +83,7 @@ function VowlyAppContent() {
   };
 
   const openEditApprovedQuote = (vendorId: string) => {
+    setQuoteEventId(undefined);
     setQuotePresetId(undefined);
     setQuoteTargetVendorId(undefined);
     setResumeDraftVendorId(undefined);
@@ -146,6 +148,7 @@ function VowlyAppContent() {
             {activeNav === 'overview' && (
               <OverviewView
                 onOpenQuoteImport={openQuoteImport}
+                onResumeDraft={openResumeDraft}
                 onOpenEvent={openEvent}
                 onOpenVendor={(id) => setSelectedVendorId(id)}
                 onOpenUnpricedBudget={openUnpricedBudget}

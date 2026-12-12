@@ -1,5 +1,5 @@
 import { reconcileQuoteRevision } from './quoteRevision.ts';
-import { requestedQuoteEvent } from './quoteRequest.ts';
+import { getResumableDrafts, matchSavedDrafts, requestedQuoteEvent } from './quoteRequest.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createDemoWorkspace } from '../data/demoWorkspace.ts';
@@ -2623,6 +2623,119 @@ test('trailing prose on an alternative event still requires manual assignment', 
   const events = [{ id: 'grand', name: 'Grand Reception' }, { id: 'garden', name: 'Garden Ceremony' }];
   assert.equal(requestedQuoteEvent(events, 'For reception or ceremony please'), undefined);
   assert.equal(requestedQuoteEvent(events, 'For Grand Reception and show me what to confirm'), 'grand');
+});
+
+test('Overview draft matcher handles single match, multiple matches, no match, staged metadata, and out-of-scope guards', () => {
+  const ws = createDemoWorkspace();
+  const events = [
+    { id: 'evt-grand', name: 'Grand Reception' },
+    { id: 'evt-ceremony', name: 'Garden Ceremony' },
+    { id: 'evt-day', name: 'Day Reception' },
+  ];
+  const baseDraft = { ...ws.vendors[0].quotes[0], approvalState: 'draft' as const };
+  const vendors = [
+    {
+      ...ws.vendors[0],
+      id: 'v-catering',
+      name: 'Synthetic Grand Catering',
+      category: 'catering' as const,
+      eventIds: ['evt-grand'],
+      archived: false,
+      draftQuote: baseDraft,
+    },
+    {
+      ...ws.vendors[0],
+      id: 'v-decor',
+      name: 'Petal & Bloom Studio',
+      category: 'decor' as const,
+      eventIds: ['evt-ceremony'],
+      archived: false,
+      draftQuote: baseDraft,
+      draftVendorMetadata: {
+        name: 'Cedar Florals Draft',
+        category: 'decor' as const,
+        eventIds: ['evt-grand', 'evt-day'],
+        location: 'Toronto, ON',
+      },
+    },
+    {
+      ...ws.vendors[0],
+      id: 'v-archived',
+      name: 'Archived Photo Draft',
+      category: 'photography' as const,
+      eventIds: ['evt-grand'],
+      archived: true,
+      draftQuote: baseDraft,
+    },
+  ];
+
+  // Excludes archived drafts and prefers staged draftVendorMetadata
+  const resumable = getResumableDrafts(vendors, events);
+  assert.deepEqual(resumable.map((d) => d.vendorId), ['v-catering', 'v-decor']);
+  assert.equal(resumable[1].vendorName, 'Cedar Florals Draft');
+  assert.deepEqual(resumable[1].eventNames, ['Grand Reception', 'Day Reception']);
+
+  // Single matches (category, vendor name, vendor+event, vendor word collision with event name)
+  const cateringOnly = matchSavedDrafts(vendors, events, 'Resume my catering quote');
+  assert.equal(cateringOnly.kind, 'single');
+  if (cateringOnly.kind === 'single') assert.equal(cateringOnly.draft.vendorId, 'v-catering');
+
+  const stagedVendorMatch = matchSavedDrafts(vendors, events, 'Finish Cedar Florals Draft');
+  assert.equal(stagedVendorMatch.kind, 'single');
+  if (stagedVendorMatch.kind === 'single') assert.equal(stagedVendorMatch.draft.vendorId, 'v-decor');
+
+  const partialVendorWithCategoryMatch = matchSavedDrafts(
+    [
+      vendors[1],
+      {
+        ...vendors[1],
+        id: 'v-decor-2',
+        name: 'Rose Florals Studio',
+        draftVendorMetadata: { name: 'Rose Florals Studio', category: 'decor', eventIds: ['evt-grand'], location: 'Toronto, ON' },
+      },
+    ],
+    events,
+    'Resume Cedar Florals',
+  );
+  assert.equal(partialVendorWithCategoryMatch.kind, 'single');
+  if (partialVendorWithCategoryMatch.kind === 'single') assert.equal(partialVendorWithCategoryMatch.draft.vendorId, 'v-decor');
+
+  const dayEventMatch = matchSavedDrafts(vendors, events, 'Finish the Day Reception quote');
+  assert.equal(dayEventMatch.kind, 'single');
+  if (dayEventMatch.kind === 'single') assert.equal(dayEventMatch.draft.vendorId, 'v-decor');
+
+  // "Synthetic Grand Catering" strips "grand" with the vendor name rather than triggering Grand Reception
+  const vendorStrip = matchSavedDrafts(vendors, events, 'Reopen Synthetic Grand Catering');
+  assert.equal(vendorStrip.kind, 'single');
+  if (vendorStrip.kind === 'single') assert.equal(vendorStrip.draft.vendorId, 'v-catering');
+
+  // Multiple matches (shared event, generic multi-draft request)
+  const sharedGrand = matchSavedDrafts(vendors, events, 'Finish the Grand Reception quote');
+  assert.equal(sharedGrand.kind, 'multiple');
+  if (sharedGrand.kind === 'multiple') {
+    assert.deepEqual(sharedGrand.matches.map((m) => m.vendorId), ['v-catering', 'v-decor']);
+  }
+
+  const genericMulti = matchSavedDrafts(vendors, events, 'Resume my quote');
+  assert.equal(genericMulti.kind, 'multiple');
+  if (genericMulti.kind === 'multiple') assert.equal(genericMulti.matches.length, 2);
+
+  // Generic single-draft request opens directly when only 1 non-archived draft exists
+  const genericSingle = matchSavedDrafts([vendors[0], vendors[2]], events, 'Finish my draft');
+  assert.equal(genericSingle.kind, 'single');
+  if (genericSingle.kind === 'single') assert.equal(genericSingle.draft.vendorId, 'v-catering');
+
+  // Empty, no-match, negation, ambiguous OR, unrecognized entity, and out-of-scope guards
+  assert.equal(matchSavedDrafts(vendors, events, '   ').kind, 'empty');
+  assert.equal(matchSavedDrafts(vendors, events, 'Resume my photography quote').kind, 'none');
+  assert.equal(matchSavedDrafts(vendors, events, 'Resume my brunch quote').kind, 'none');
+  assert.equal(matchSavedDrafts(vendors, events, 'Resume the Garden Ceremony quote').kind, 'none');
+  assert.equal(matchSavedDrafts([vendors[0]], events, 'Resume Grand Reception or Garden Ceremony').kind, 'none');
+  assert.equal(matchSavedDrafts(vendors, events, 'Not for Grand Reception').kind, 'none');
+  assert.equal(matchSavedDrafts(vendors, events, 'Compare quotes for Grand Reception').kind, 'none');
+  assert.equal(matchSavedDrafts(vendors, events, 'Book Synthetic Grand Catering').kind, 'none');
+  assert.equal(matchSavedDrafts(vendors, events, 'Pay the deposit').kind, 'none');
+  assert.equal(matchSavedDrafts([], events, 'Resume my quote').kind, 'none');
 });
 
 test('confirmed fees reconcile with both explicit gratuity bases and an unknown basis stays blocked', () => {

@@ -1,9 +1,10 @@
 import { uniqueQuoteEventId } from './financialCalculator.ts';
-import type { WeddingEvent } from '../types/vowly.ts';
+import type { Vendor, VendorCategory, WeddingEvent } from '../types/vowly.ts';
+
+const words = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}'’-]+/gu, ' ').trim();
 
 // Instructions can steer a draft to an existing event. They are never vendor facts.
 export function requestedQuoteEvent(events: Pick<WeddingEvent, 'id' | 'name'>[], request: string) {
-  const words = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}'’-]+/gu, ' ').trim();
   const text = words(request);
   if (!text || /\b(not|except|exclude|instead|don't|don’t|without)\b/.test(text)) return;
   const candidates = events.map(({ id, name }) => ({ id, name: words(name) })).filter(event => event.name);
@@ -27,4 +28,263 @@ export function requestedQuoteEvent(events: Pick<WeddingEvent, 'id' | 'name'>[],
     else if (names.some(name => name.split(' ').includes(hint.split(' ')[0]))) return;
   }
   return uniqueQuoteEventId(candidates, hints);
+}
+
+export interface MatchedDraft {
+  vendorId: string;
+  vendorName: string;
+  category: VendorCategory;
+  eventIds: string[];
+  eventNames: string[];
+  manualEntry: boolean;
+  receivedDate: string;
+}
+
+export type DraftMatchOutcome =
+  | { kind: 'empty'; drafts: MatchedDraft[] }
+  | { kind: 'single'; draft: MatchedDraft; drafts: MatchedDraft[] }
+  | { kind: 'multiple'; matches: MatchedDraft[]; drafts: MatchedDraft[] }
+  | { kind: 'none'; drafts: MatchedDraft[] };
+
+const CATEGORY_KEYWORDS: Record<VendorCategory, string[]> = {
+  venue: ['venue', 'venues', 'hall', 'banquet', 'space', 'reception hall'],
+  catering: ['catering', 'caterer', 'caterers', 'food', 'dinner', 'buffet', 'menu'],
+  photography: ['photography', 'photographer', 'photographers', 'photo', 'photos'],
+  videography: ['videography', 'videographer', 'videographers', 'video', 'film'],
+  decor: ['decor', 'floral', 'florals', 'florist', 'florists', 'flowers'],
+  dj: ['dj', 'sound', 'audio', 'music'],
+  entertainment: ['entertainment', 'band', 'live music', 'performer', 'performers'],
+  beauty: ['beauty', 'hair', 'makeup'],
+  transportation: ['transportation', 'transport', 'limo', 'shuttle', 'bus'],
+  other: ['officiant'],
+};
+
+const RESUME_INTENT_WORDS = new Set([
+  'resume',
+  'finish',
+  'continue',
+  'reopen',
+  'resolve',
+  'open',
+  'check',
+  'review',
+  'edit',
+  'draft',
+  'drafts',
+  'quote',
+  'quotes',
+  'vendor',
+  'vendors',
+]);
+
+const REQUEST_FILLER_WORDS = new Set([
+  ...RESUME_INTENT_WORDS,
+  'a',
+  'an',
+  'the',
+  'my',
+  'our',
+  'their',
+  'this',
+  'that',
+  'for',
+  'of',
+  'on',
+  'to',
+  'in',
+  'with',
+  'and',
+  'or',
+  'please',
+  'help',
+  'me',
+  'us',
+  'need',
+  'want',
+  'work',
+  'saved',
+  'pending',
+  'incomplete',
+  'unresolved',
+  'fee',
+  'fees',
+  'missing',
+  'up',
+  'back',
+  'existing',
+]);
+
+export function getResumableDrafts(
+  vendors: Pick<Vendor, 'id' | 'name' | 'category' | 'eventIds' | 'archived' | 'draftQuote' | 'draftVendorMetadata'>[],
+  events: Pick<WeddingEvent, 'id' | 'name'>[],
+): MatchedDraft[] {
+  const eventNameById = new Map(events.map((event) => [event.id, event.name]));
+  return vendors
+    .filter((vendor) => !vendor.archived && Boolean(vendor.draftQuote))
+    .map((vendor) => {
+      const staged = vendor.draftVendorMetadata;
+      const vendorName = staged?.name?.trim() || vendor.name;
+      const category = staged?.category ?? vendor.category;
+      const eventIds = staged?.eventIds ?? vendor.eventIds;
+      const eventNames = eventIds
+        .map((id) => eventNameById.get(id))
+        .filter((name): name is string => Boolean(name));
+      return {
+        vendorId: vendor.id,
+        vendorName,
+        category,
+        eventIds,
+        eventNames,
+        manualEntry: Boolean(vendor.draftQuote?.manualEntry),
+        receivedDate: vendor.draftQuote?.receivedDate ?? '',
+      };
+    });
+}
+
+// Local Overview assistant matching routes saved drafts for explicit review without calling an LLM.
+export function matchSavedDrafts(
+  vendors: Pick<Vendor, 'id' | 'name' | 'category' | 'eventIds' | 'archived' | 'draftQuote' | 'draftVendorMetadata'>[],
+  events: Pick<WeddingEvent, 'id' | 'name'>[],
+  request: string,
+): DraftMatchOutcome {
+  const drafts = getResumableDrafts(vendors, events);
+  const text = words(request);
+  if (!text) return { kind: 'empty', drafts };
+  if (drafts.length === 0) return { kind: 'none', drafts };
+  if (/\b(not|except|exclude|instead|don't|don’t|without)\b/.test(text)) {
+    return { kind: 'none', drafts };
+  }
+  if (
+    /\b(compare|comparison|book|booking|pay|payment|payments|paid)\b/.test(text) &&
+    !/\b(resume|finish|continue|reopen|resolve)\b/.test(text)
+  ) {
+    return { kind: 'none', drafts };
+  }
+
+  let remaining = ` ${text} `;
+
+  // 1. Exact normalized vendor name matches (longest first, stripped so vendor words don't trigger event hints).
+  const matchedVendorIds = new Set<string>();
+  const draftsByVendorName = new Map<string, string[]>();
+  for (const draft of drafts) {
+    const normalized = words(draft.vendorName);
+    if (normalized.length < 2) continue;
+    const ids = draftsByVendorName.get(normalized) ?? [];
+    ids.push(draft.vendorId);
+    draftsByVendorName.set(normalized, ids);
+  }
+  for (const vName of [...draftsByVendorName.keys()].sort((a, b) => b.length - a.length)) {
+    if (!remaining.includes(` ${vName} `)) continue;
+    for (const id of draftsByVendorName.get(vName) ?? []) matchedVendorIds.add(id);
+    remaining = remaining.replaceAll(` ${vName} `, ' | ');
+  }
+
+  // 2. Category keyword matches on remaining text.
+  const matchedCategories = new Set<VendorCategory>();
+  const matchedCategoryWords = new Set<string>();
+  for (const [category, phrases] of Object.entries(CATEGORY_KEYWORDS) as [VendorCategory, string[]][]) {
+    for (const phrase of phrases) {
+      if (!remaining.includes(` ${phrase} `)) continue;
+      matchedCategories.add(category);
+      for (const token of phrase.split(' ')) matchedCategoryWords.add(token);
+    }
+  }
+
+  // 3. Event matches on remaining text (full event names first, then distinctive event tokens).
+  const matchedEventIds = new Set<string>();
+  const matchedEventWords = new Set<string>();
+  const eventCandidates = events
+    .map((event) => ({ id: event.id, name: words(event.name) }))
+    .filter((event) => event.name.length > 0);
+  const eventIdsByName = new Map<string, string[]>();
+  for (const event of eventCandidates) {
+    const ids = eventIdsByName.get(event.name) ?? [];
+    ids.push(event.id);
+    eventIdsByName.set(event.name, ids);
+  }
+
+  let eventRemaining = remaining;
+  for (const eName of [...eventIdsByName.keys()].sort((a, b) => b.length - a.length)) {
+    if (!eventRemaining.includes(` ${eName} `)) continue;
+    for (const id of eventIdsByName.get(eName) ?? []) matchedEventIds.add(id);
+    for (const token of eName.split(' ')) matchedEventWords.add(token);
+    eventRemaining = eventRemaining.replaceAll(` ${eName} `, ' | ');
+  }
+
+  const eventTokensRemaining = eventRemaining
+    .split(/[\s|]+/)
+    .filter((token) => token.length >= 3 && !REQUEST_FILLER_WORDS.has(token) && !matchedCategoryWords.has(token));
+  for (const token of eventTokensRemaining) {
+    for (const event of eventCandidates) {
+      if (event.name.split(' ').includes(token)) {
+        matchedEventIds.add(event.id);
+        matchedEventWords.add(token);
+      }
+    }
+  }
+
+  // 4. Distinctive vendor-name token fallback if no full vendor name matched.
+  const matchedVendorTokens = new Set<string>();
+  if (matchedVendorIds.size === 0) {
+    const vendorTokens = remaining
+      .split(/[\s|]+/)
+      .filter(
+        (token) =>
+          token.length >= 4 &&
+          !REQUEST_FILLER_WORDS.has(token) &&
+          !matchedCategoryWords.has(token) &&
+          !matchedEventWords.has(token),
+      );
+    for (const token of vendorTokens) {
+      for (const draft of drafts) {
+        const draftTokens = words(draft.vendorName).split(' ');
+        if (draftTokens.includes(token)) {
+          matchedVendorIds.add(draft.vendorId);
+          matchedVendorTokens.add(token);
+        }
+      }
+    }
+  }
+
+  const hasSignal =
+    matchedVendorIds.size > 0 || matchedCategories.size > 0 || matchedEventIds.size > 0;
+
+  if (hasSignal) {
+    let matches = drafts;
+    if (matchedVendorIds.size > 0) {
+      matches = matches.filter((draft) => matchedVendorIds.has(draft.vendorId));
+    }
+    if (matchedCategories.size > 0) {
+      matches = matches.filter((draft) => matchedCategories.has(draft.category));
+    }
+    if (matchedEventIds.size > 0) {
+      matches = matches.filter((draft) => draft.eventIds.some((id) => matchedEventIds.has(id)));
+    }
+
+    if (matches.length === 0) return { kind: 'none', drafts };
+    if (matchedEventIds.size > 1 && /\bor\b/.test(text) && matches.length === 1) {
+      return { kind: 'none', drafts };
+    }
+    return matches.length === 1
+      ? { kind: 'single', draft: matches[0], drafts }
+      : { kind: 'multiple', matches, drafts };
+  }
+
+  // Generic request without a specific entity (e.g. "Resume my quote") only succeeds when no unrecognized topic words remain.
+  const tokens = text.split(' ').filter(Boolean);
+  const hasResumeIntent = tokens.some((token) => RESUME_INTENT_WORDS.has(token));
+  const leftoverTokens = tokens.filter(
+    (token) =>
+      !REQUEST_FILLER_WORDS.has(token) &&
+      !matchedCategoryWords.has(token) &&
+      !matchedEventWords.has(token) &&
+      !matchedVendorTokens.has(token),
+  );
+  if (hasResumeIntent && leftoverTokens.length === 0) {
+    return drafts.length === 1
+      ? { kind: 'single', draft: drafts[0], drafts }
+      : { kind: 'multiple', matches: drafts, drafts };
+  }
+
+  return { kind: 'none', drafts };
 }

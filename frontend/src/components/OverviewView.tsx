@@ -17,9 +17,11 @@ import { useWorkspace } from '../store/workspaceStore';
 import { getActivePlanningTasks } from '../store/workspaceTransitions';
 import { PASTEL_TONES } from '../utils/pastelStyles';
 import { DemoDataNote, StatusText } from './DemoLabel';
+import { OverviewAssistant } from './OverviewAssistant';
 
 interface OverviewViewProps {
   onOpenQuoteImport: (presetId?: string, vendorId?: string) => void;
+  onResumeDraft: (vendorId: string) => void;
   onOpenEvent: (eventId: string) => void;
   onOpenVendor: (vendorId: string) => void;
   onOpenUnpricedBudget: () => void;
@@ -37,6 +39,7 @@ function formatReadableDate(iso: string): string {
 
 export function OverviewView({
   onOpenQuoteImport,
+  onResumeDraft,
   onOpenEvent,
   onOpenVendor,
   onOpenUnpricedBudget,
@@ -59,6 +62,14 @@ export function OverviewView({
   // Single highest-priority next action
   const openTasks = getActivePlanningTasks(activeWorkspace).filter((task) => task.status === 'Open');
   const nextAction = openTasks.find((task) => task.priority === 'high') ?? openTasks[0];
+  const nextActionDraftVendor = nextAction?.vendorId
+    ? activeWorkspace.vendors.find(
+        (vendor) =>
+          vendor.id === nextAction.vendorId &&
+          !vendor.archived &&
+          Boolean(vendor.draftQuote),
+      )
+    : undefined;
 
   // Next unpaid payment chronologically (overdue first, then soonest dated, then undated)
   const nextPayment = useMemo(() => {
@@ -115,14 +126,22 @@ export function OverviewView({
           </h1>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onOpenQuoteImport()}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-xl bg-[#486755] text-white hover:bg-[#395344] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <FileUp className="w-4 h-4" />
-          Import quote
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <OverviewAssistant
+            vendors={activeWorkspace.vendors}
+            events={activeWorkspace.events}
+            onResumeDraft={onResumeDraft}
+            onOpenQuoteImport={() => onOpenQuoteImport()}
+          />
+          <button
+            type="button"
+            onClick={() => onOpenQuoteImport()}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-xl bg-[#486755] text-white hover:bg-[#395344] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <FileUp className="w-4 h-4" />
+            Import quote
+          </button>
+        </div>
       </section>
 
       {/* Lead Budget Card: Projected Spend vs Target & Remaining Headroom */}
@@ -428,12 +447,21 @@ export function OverviewView({
                   </select>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  {nextActionDraftVendor && (
+                    <button
+                      type="button"
+                      onClick={() => onResumeDraft(nextActionDraftVendor.id)}
+                      className="font-semibold text-[#486755] hover:underline cursor-pointer"
+                    >
+                      Resume review
+                    </button>
+                  )}
                   {nextAction.vendorId ? (
                     <button
                       type="button"
                       onClick={() => onOpenVendor(nextAction.vendorId!)}
-                      className="font-semibold text-[#486755] hover:underline cursor-pointer"
+                      className={`${nextActionDraftVendor ? 'font-medium text-[#6B655C] hover:text-[#22201D]' : 'font-semibold text-[#486755]'} hover:underline cursor-pointer`}
                     >
                       Open vendor
                     </button>
