@@ -297,7 +297,7 @@ export type OverviewAssistantOutcome =
   | { mode: 'compare'; outcome: ComparisonMatchOutcome };
 
 const COMPARE_FILLER_WORDS = new Set([
-  ...REQUEST_FILLER_WORDS,
+  ...[...REQUEST_FILLER_WORDS].filter((word) => word !== 'draft' && word !== 'drafts' && word !== 'edit'),
   'compare',
   'comparison',
   'option',

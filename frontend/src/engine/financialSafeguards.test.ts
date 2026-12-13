@@ -7,6 +7,7 @@ import {
   matchSavedDrafts,
   requestedQuoteEvent,
 } from './quoteRequest.ts';
+import { isUnsavedComparisonPackagePreview } from './vendorComparison.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createDemoWorkspace } from '../data/demoWorkspace.ts';
@@ -3147,6 +3148,14 @@ test('Overview comparison matcher routes exact event+category, ambiguous choices
   assert.equal(matchComparisonRequest(vendors, events, 'Compare and book my catering quotes').kind, 'none');
   assert.equal(matchComparisonRequest(vendors, events, 'Compare and resume my catering quotes').kind, 'none');
   assert.equal(matchComparisonRequest(vendors, events, 'Compare not for Grand Reception').kind, 'none');
+  assert.equal(matchComparisonRequest(vendors, events, 'Compare my catering drafts for Grand Reception').kind, 'none');
+
+  // Alternate unsaved package previews in vendor comparison must be distinguished from the saved budget package.
+  assert.equal(isUnsavedComparisonPackagePreview('vendors', 'pkg-gold', 'pkg-silver'), true);
+  assert.equal(isUnsavedComparisonPackagePreview('vendors', 'pkg-gold', null), true);
+  assert.equal(isUnsavedComparisonPackagePreview('vendors', 'pkg-silver', 'pkg-silver'), false);
+  assert.equal(isUnsavedComparisonPackagePreview('vendors', undefined, undefined), false);
+  assert.equal(isUnsavedComparisonPackagePreview('packages', 'pkg-gold', 'pkg-silver'), false);
 
   // Opening comparison leaves projected spend unchanged; explicit Use for budget changes projected spend by exact difference ($1,200).
   const isolatedWs = {

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowLeftRight, Check, FileUp, Info, RotateCcw } from 'lucide-react';
 import { CATEGORY_META, formatCurrency, getVendorActiveQuote } from '../engine/financialCalculator';
-import { buildVendorComparison, describeComparisonDifference, supportsCoverageHours, type ComparisonOption } from '../engine/vendorComparison';
+import { buildVendorComparison, describeComparisonDifference, isUnsavedComparisonPackagePreview, supportsCoverageHours, type ComparisonOption } from '../engine/vendorComparison';
 import { useWorkspace } from '../store/workspaceStore';
 import type { VendorCategory, WeddingWorkspace } from '../types/vowly';
 import { DemoDataNote, StatusText } from './DemoLabel';
@@ -155,6 +155,11 @@ function ComparisonTable({
             const packages = quote?.packages ?? [];
             const savedQuote = getVendorActiveQuote(vendor);
             const isSavedTier = mode === 'packages' && entry.packageId && entry.packageId === savedQuote?.selectedPackageId;
+            const isAlternatePackagePreview = isUnsavedComparisonPackagePreview(
+              mode,
+              entry.packageId,
+              savedQuote?.selectedPackageId,
+            );
             const canReview = onEditQuote && !vendor.draftQuote
               && savedQuote?.id === quote?.id
               && quote?.approvalState === 'approved';
@@ -196,7 +201,13 @@ function ComparisonTable({
                   </button>
                 )}
                 {mode === 'vendors' && !vendor.archived && vendor.status !== 'Declined' && (
-                  vendor.isPreferred ? (
+                  isAlternatePackagePreview ? (
+                    <span className="mt-2 block text-[11px] font-normal text-[#6B655C]">
+                      {vendor.isPreferred
+                        ? 'Previewing alternate package · saved tier in budget'
+                        : 'Previewing unsaved package — review quote to switch packages'}
+                    </span>
+                  ) : vendor.isPreferred ? (
                     <span className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-[#234733]">
                       <Check className="size-3.5 shrink-0" aria-hidden="true" />
                       In projected budget

@@ -405,6 +405,14 @@ function buildOption(
   return { id, vendor, quote: selected, packageId: pkg?.id, title, calc, rows, unresolved, contractTotal };
 }
 
+export function isUnsavedComparisonPackagePreview(
+  mode: 'vendors' | 'packages',
+  entryPackageId?: string,
+  savedPackageId?: string | null,
+): boolean {
+  return mode === 'vendors' && Boolean(entryPackageId) && entryPackageId !== (savedPackageId ?? undefined);
+}
+
 export function isVendorEligibleForComparison(
   vendor: Pick<Vendor, 'archived' | 'status' | 'quotes' | 'activeQuoteId' | 'bookedContractTotal'>,
 ): boolean {
