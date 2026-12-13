@@ -238,8 +238,10 @@ export function QuoteImportModal({
 
   const [step, setStep] = useState<'input' | 'extracting' | 'review'>('input');
   useEffect(() => {
-    if (isOpen && step === 'review' && assistantRequest) guide.current?.querySelector('summary')?.focus();
-  }, [isOpen, step, assistantRequest]);
+    if (isOpen && step === 'review' && (assistantRequest || resumeDraftForVendorId)) {
+      guide.current?.querySelector('summary')?.focus();
+    }
+  }, [isOpen, step, assistantRequest, resumeDraftForVendorId]);
   const [loadingMsgIdx, setLoadingMsgIdx] = useState(0);
   const [extractError, setExtractError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState(false);
@@ -366,6 +368,8 @@ export function QuoteImportModal({
     if (!isOpen) return;
 
     setAssistantRequest('');
+    setActiveEvidenceId(null);
+    setFeeInputs({});
     setExtractError(null);
     setSaveError(false);
     setUploadError(null);
@@ -443,8 +447,6 @@ export function QuoteImportModal({
 
     setStep('input');
     setDraftQuote(null);
-    setActiveEvidenceId(null);
-    setFeeInputs({});
     setLinkedVendorId(initialVendorId ?? null);
     setSelectedEventIds(activeWorkspace.vendors.find((vendor) => vendor.id === initialVendorId)?.eventIds ?? (initialEventId ? [initialEventId] : []));
     setUploadedAttachment(null);
@@ -1249,14 +1251,16 @@ export function QuoteImportModal({
     if (nextReviewFee?.evidenceId) setActiveEvidenceId(nextReviewFee.evidenceId);
     collapseGuide();
     if (!nextReviewFee && eventRequired) setShowVendorDetails(true);
-    // The event picker mounts when Vendor details expands.
-    requestAnimationFrame(() => {
+    const focusTarget = () => {
       const attention = document.getElementById(`${reviewGuideId}-attention`);
       const target = nextReviewFee ? document.getElementById(`${reviewGuideId}-fee`)
         : eventRequired ? document.getElementById(`${reviewGuideId}-events`)?.querySelector<HTMLButtonElement>('button:enabled')
         : document.getElementById('review-vendor-prompt');
       (target ?? attention?.querySelector<HTMLElement>('input:enabled, select:enabled, button:enabled') ?? attention)?.focus();
-    });
+    };
+    focusTarget();
+    // The event picker mounts after Vendor details expands.
+    requestAnimationFrame(focusTarget);
   };
 
   const renderFeeEditor = (fee: (typeof scopedFees)[number]) => (
@@ -2198,7 +2202,7 @@ export function QuoteImportModal({
                 {!revisionDraft && !onCompleteForOnboarding && (
                   <details ref={guide} open className="rounded-xl border border-[#B6D7C0] bg-[#F3F8F5] px-4 py-3 space-y-2">
                     <summary className="cursor-pointer text-sm font-semibold text-[#234733]">
-                      <Sparkles aria-hidden="true" className="inline size-4" /> Vowly Assistant · {draftQuote.manualEntry ? 'Manual draft' : 'Draft prepared'}
+                      <Sparkles aria-hidden="true" className="inline size-4" /> Vowly Assistant · {draftQuote.manualEntry ? 'Manual draft' : resumeDraftForVendorId ? 'Draft resumed' : 'Draft prepared'}
                     </summary>
                     <div role="status" className="space-y-1">
                       <p className="text-xs text-[#234733]">
