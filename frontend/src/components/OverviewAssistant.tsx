@@ -2,24 +2,28 @@ import React, { useRef, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
 import { CATEGORY_META } from '../engine/financialCalculator';
 import {
+  getComparisonGroups,
   getResumableDrafts,
-  matchSavedDrafts,
-  type DraftMatchOutcome,
+  matchOverviewRequest,
+  type ComparisonGroup,
   type MatchedDraft,
+  type OverviewAssistantOutcome,
 } from '../engine/quoteRequest';
-import type { Vendor, WeddingEvent } from '../types/vowly';
+import type { Vendor, VendorCategory, WeddingEvent } from '../types/vowly';
 
 interface OverviewAssistantProps {
   vendors: Vendor[];
   events: WeddingEvent[];
   onResumeDraft: (vendorId: string) => void;
-  onOpenQuoteImport: () => void;
+  onOpenComparison: (eventId: string, category: VendorCategory) => void;
+  onOpenQuoteImport: (presetId?: string, vendorId?: string, eventId?: string) => void;
 }
 
 export function OverviewAssistant({
   vendors,
   events,
   onResumeDraft,
+  onOpenComparison,
   onOpenQuoteImport,
 }: OverviewAssistantProps) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -29,9 +33,10 @@ export function OverviewAssistant({
   const closingForActionRef = useRef(false);
 
   const [text, setText] = useState('');
-  const [outcome, setOutcome] = useState<DraftMatchOutcome | null>(null);
+  const [result, setResult] = useState<OverviewAssistantOutcome | null>(null);
 
   const resumableDrafts = getResumableDrafts(vendors, events);
+  const comparisonGroups = getComparisonGroups(vendors, events);
 
   const focusFirstFallbackAction = () => {
     requestAnimationFrame(() => {
@@ -41,7 +46,7 @@ export function OverviewAssistant({
 
   const openDialog = () => {
     setText('');
-    setOutcome(null);
+    setResult(null);
     closingForActionRef.current = false;
     dialog.current?.showModal();
     textareaRef.current?.focus();
@@ -49,7 +54,7 @@ export function OverviewAssistant({
 
   const closeAndHandoff = (handoff: () => void) => {
     closingForActionRef.current = true;
-    setOutcome(null);
+    setResult(null);
     dialog.current?.close();
     handoff();
   };
@@ -58,12 +63,18 @@ export function OverviewAssistant({
     e.preventDefault();
     const trimmed = text.trim();
     if (!trimmed) return;
-    const result = matchSavedDrafts(vendors, events, trimmed);
-    if (result.kind === 'single') {
-      closeAndHandoff(() => onResumeDraft(result.draft.vendorId));
+    const matched = matchOverviewRequest(vendors, events, trimmed);
+    if (matched.mode === 'draft' && matched.outcome.kind === 'single') {
+      const vendorId = matched.outcome.draft.vendorId;
+      closeAndHandoff(() => onResumeDraft(vendorId));
       return;
     }
-    setOutcome(result);
+    if (matched.mode === 'compare' && matched.outcome.kind === 'single') {
+      const { eventId, category } = matched.outcome.group;
+      closeAndHandoff(() => onOpenComparison(eventId, category));
+      return;
+    }
+    setResult(matched);
     focusFirstFallbackAction();
   };
 
@@ -91,6 +102,60 @@ export function OverviewAssistant({
     </li>
   );
 
+  const renderComparisonChoice = (group: ComparisonGroup) => (
+    <li
+      key={`${group.eventId}:${group.category}`}
+      className="flex items-center justify-between gap-3 rounded-xl border border-[#E5DED2] bg-[#FAF8F4] px-3 py-2.5"
+    >
+      <div className="min-w-0">
+        <div className="text-sm font-semibold text-[#22201D] truncate">
+          {CATEGORY_META[group.category].label} · {group.eventName}
+        </div>
+        <div className="text-xs text-[#6B655C] truncate">
+          {group.eligibleCount} reviewed quotes ({group.vendorNames.join(', ')})
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={() => closeAndHandoff(() => onOpenComparison(group.eventId, group.category))}
+        className="shrink-0 rounded-lg bg-[#486755] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#395344] cursor-pointer"
+      >
+        Compare quotes
+      </button>
+    </li>
+  );
+
+  const renderInsufficientMessage = (
+    eligibleCount: number,
+    eventName?: string,
+    category?: VendorCategory,
+  ) => {
+    const categoryLabel = category ? CATEGORY_META[category].label : undefined;
+    if (eventName && categoryLabel) {
+      return eligibleCount === 1
+        ? `${eventName} has only 1 reviewed ${categoryLabel} quote — at least 2 reviewed quotes are needed to compare.`
+        : `${eventName} has no reviewed ${categoryLabel} quotes yet — at least 2 reviewed quotes are needed to compare.`;
+    }
+    if (eventName) {
+      return eligibleCount === 1
+        ? `${eventName} does not have 2 reviewed quotes in the same category yet.`
+        : `${eventName} has no reviewed quotes ready to compare yet.`;
+    }
+    if (categoryLabel) {
+      return `You need at least 2 reviewed ${categoryLabel} quotes for the same event to compare.`;
+    }
+    return 'You need at least 2 reviewed quotes for the same event and category to compare.';
+  };
+
+  const showStatusPanel =
+    result !== null &&
+    ((result.mode === 'draft' &&
+      (result.outcome.kind === 'multiple' || result.outcome.kind === 'none')) ||
+      (result.mode === 'compare' &&
+        (result.outcome.kind === 'multiple' ||
+          result.outcome.kind === 'insufficient' ||
+          result.outcome.kind === 'none')));
+
   return (
     <>
       <button
@@ -111,7 +176,7 @@ export function OverviewAssistant({
           if (e.target === dialog.current) dialog.current?.close();
         }}
         onClose={() => {
-          setOutcome(null);
+          setResult(null);
           if (!closingForActionRef.current) triggerRef.current?.focus();
           closingForActionRef.current = false;
         }}
@@ -119,7 +184,7 @@ export function OverviewAssistant({
       >
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="font-editorial text-xl">Resume quote work</h3>
+            <h3 className="font-editorial text-xl">Ask Vowly</h3>
             <button
               type="button"
               aria-label="Dismiss assistant"
@@ -139,40 +204,118 @@ export function OverviewAssistant({
               value={text}
               onChange={(e) => {
                 setText(e.target.value);
-                if (outcome) setOutcome(null);
+                if (result) setResult(null);
               }}
-              placeholder="Resume my catering quote or finish the Grand Reception quote."
+              placeholder="Compare my catering quotes for Grand Reception, or resume a saved draft."
               className="mt-2 w-full rounded-xl border border-[#E5DED2] bg-[#FAF8F4] p-3 text-base"
             />
           </label>
 
           <p className="text-xs leading-relaxed text-[#6B655C]">
-            I match your request against saved quote drafts locally without changing prices or projected spend.
+            I match your request locally to resume saved drafts or open quote comparisons without changing prices or projected spend.
           </p>
 
-          {outcome && (outcome.kind === 'multiple' || outcome.kind === 'none') && (
+          {showStatusPanel && result && (
             <div
               ref={actionListRef}
               role="status"
               className="space-y-3 rounded-xl border border-[#B6D7C0] bg-[#F3F8F5] p-3.5"
             >
-              {outcome.kind === 'multiple' ? (
+              {result.mode === 'draft' ? (
+                result.outcome.kind === 'multiple' ? (
+                  <>
+                    <p className="text-xs font-semibold text-[#234733]">
+                      Multiple saved drafts match — choose one to resume:
+                    </p>
+                    <ul className="space-y-2">{result.outcome.matches.map(renderDraftChoice)}</ul>
+                  </>
+                ) : result.outcome.drafts.length > 0 ? (
+                  <>
+                    <p className="text-xs font-semibold text-[#234733]">
+                      No single draft matched that request. Pick a saved draft below or import a new quote.
+                    </p>
+                    <ul className="space-y-2">{result.outcome.drafts.map(renderDraftChoice)}</ul>
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => closeAndHandoff(() => onOpenQuoteImport())}
+                        className="text-xs font-semibold text-[#234733] underline underline-offset-2 cursor-pointer"
+                      >
+                        Import a quote
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-xs font-semibold text-[#234733]">
+                      No saved quote drafts yet. Import a quote to start one.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => closeAndHandoff(() => onOpenQuoteImport())}
+                      className="rounded-lg bg-[#486755] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#395344] cursor-pointer"
+                    >
+                      Import a quote
+                    </button>
+                  </>
+                )
+              ) : result.outcome.kind === 'multiple' ? (
                 <>
                   <p className="text-xs font-semibold text-[#234733]">
-                    Multiple saved drafts match — choose one to resume:
+                    Multiple comparison groups match — choose one to compare:
                   </p>
-                  <ul className="space-y-2">{outcome.matches.map(renderDraftChoice)}</ul>
+                  <ul className="space-y-2">
+                    {result.outcome.matches.map(renderComparisonChoice)}
+                  </ul>
                 </>
-              ) : outcome.drafts.length > 0 ? (
+              ) : result.outcome.kind === 'insufficient' ? (
                 <>
                   <p className="text-xs font-semibold text-[#234733]">
-                    No single draft matched that request. Pick a saved draft below or import a new quote.
+                    {renderInsufficientMessage(
+                      result.outcome.eligibleCount,
+                      result.outcome.eventName,
+                      result.outcome.category,
+                    )}
                   </p>
-                  <ul className="space-y-2">{outcome.drafts.map(renderDraftChoice)}</ul>
+                  {result.outcome.relevantDrafts.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-xs text-[#234733]">
+                        Finish a saved draft to include it in this comparison:
+                      </p>
+                      <ul className="space-y-2">
+                        {result.outcome.relevantDrafts.map(renderDraftChoice)}
+                      </ul>
+                    </div>
+                  )}
                   <div className="pt-1">
                     <button
                       type="button"
-                      onClick={() => closeAndHandoff(onOpenQuoteImport)}
+                      onClick={() => {
+                        const eventId = result.outcome.kind === 'insufficient' ? result.outcome.eventId : undefined;
+                        closeAndHandoff(() => onOpenQuoteImport(undefined, undefined, eventId));
+                      }}
+                      className={
+                        result.outcome.relevantDrafts.length > 0
+                          ? 'text-xs font-semibold text-[#234733] underline underline-offset-2 cursor-pointer'
+                          : 'rounded-lg bg-[#486755] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#395344] cursor-pointer'
+                      }
+                    >
+                      Import a quote
+                    </button>
+                  </div>
+                </>
+              ) : result.outcome.groups.length > 0 ? (
+                <>
+                  <p className="text-xs font-semibold text-[#234733]">
+                    No single comparison matched that request. Pick a comparison below or import a quote.
+                  </p>
+                  <ul className="space-y-2">
+                    {result.outcome.groups.map(renderComparisonChoice)}
+                  </ul>
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => closeAndHandoff(() => onOpenQuoteImport())}
                       className="text-xs font-semibold text-[#234733] underline underline-offset-2 cursor-pointer"
                     >
                       Import a quote
@@ -182,11 +325,14 @@ export function OverviewAssistant({
               ) : (
                 <>
                   <p className="text-xs font-semibold text-[#234733]">
-                    No saved quote drafts yet. Import a quote to start one.
+                    No event and category has 2 reviewed quotes to compare yet.
                   </p>
+                  {resumableDrafts.length > 0 && (
+                    <ul className="space-y-2">{resumableDrafts.map(renderDraftChoice)}</ul>
+                  )}
                   <button
                     type="button"
-                    onClick={() => closeAndHandoff(onOpenQuoteImport)}
+                    onClick={() => closeAndHandoff(() => onOpenQuoteImport())}
                     className="rounded-lg bg-[#486755] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#395344] cursor-pointer"
                   >
                     Import a quote
@@ -196,9 +342,18 @@ export function OverviewAssistant({
             </div>
           )}
 
-          {!outcome && resumableDrafts.length > 0 && (
+          {!result && (resumableDrafts.length > 0 || comparisonGroups.length > 0) && (
             <div className="text-xs text-[#6B655C]">
-              {resumableDrafts.length} saved {resumableDrafts.length === 1 ? 'draft' : 'drafts'} available to resume.
+              {[
+                comparisonGroups.length > 0
+                  ? `${comparisonGroups.length} ${comparisonGroups.length === 1 ? 'comparison' : 'comparisons'} ready`
+                  : null,
+                resumableDrafts.length > 0
+                  ? `${resumableDrafts.length} saved ${resumableDrafts.length === 1 ? 'draft' : 'drafts'} to resume`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             </div>
           )}
 
@@ -215,7 +370,7 @@ export function OverviewAssistant({
               disabled={!text.trim()}
               className="rounded-xl bg-[#486755] px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50 cursor-pointer"
             >
-              Find draft
+              Continue
             </button>
           </div>
         </form>

@@ -18,10 +18,12 @@ import { getActivePlanningTasks } from '../store/workspaceTransitions';
 import { PASTEL_TONES } from '../utils/pastelStyles';
 import { DemoDataNote, StatusText } from './DemoLabel';
 import { OverviewAssistant } from './OverviewAssistant';
+import type { VendorCategory } from '../types/vowly';
 
 interface OverviewViewProps {
-  onOpenQuoteImport: (presetId?: string, vendorId?: string) => void;
+  onOpenQuoteImport: (presetId?: string, vendorId?: string, eventId?: string) => void;
   onResumeDraft: (vendorId: string) => void;
+  onOpenComparison: (eventId: string, category: VendorCategory) => void;
   onOpenEvent: (eventId: string) => void;
   onOpenVendor: (vendorId: string) => void;
   onOpenUnpricedBudget: () => void;
@@ -40,6 +42,7 @@ function formatReadableDate(iso: string): string {
 export function OverviewView({
   onOpenQuoteImport,
   onResumeDraft,
+  onOpenComparison,
   onOpenEvent,
   onOpenVendor,
   onOpenUnpricedBudget,
@@ -131,7 +134,8 @@ export function OverviewView({
             vendors={activeWorkspace.vendors}
             events={activeWorkspace.events}
             onResumeDraft={onResumeDraft}
-            onOpenQuoteImport={() => onOpenQuoteImport()}
+            onOpenComparison={onOpenComparison}
+            onOpenQuoteImport={onOpenQuoteImport}
           />
           <button
             type="button"
