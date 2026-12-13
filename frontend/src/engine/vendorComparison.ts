@@ -405,6 +405,17 @@ function buildOption(
   return { id, vendor, quote: selected, packageId: pkg?.id, title, calc, rows, unresolved, contractTotal };
 }
 
+export function isVendorEligibleForComparison(
+  vendor: Pick<Vendor, 'archived' | 'status' | 'quotes' | 'activeQuoteId' | 'bookedContractTotal'>,
+): boolean {
+  if (vendor.archived || vendor.status === 'Declined') return false;
+  const active =
+    vendor.quotes.find((quote) => quote.id === vendor.activeQuoteId && quote.approvalState === 'approved') ??
+    [...vendor.quotes].reverse().find((quote) => quote.approvalState === 'approved') ??
+    null;
+  return Boolean(active) || (vendor.status === 'Booked' && vendor.bookedContractTotal !== undefined);
+}
+
 export function buildVendorComparison(workspace: WeddingWorkspace, scenario: ComparisonScenario): ComparisonResult {
   const event = workspace.events.find((item) => item.id === scenario.eventId);
   const entries: ComparisonOption[] = [];
@@ -414,7 +425,7 @@ export function buildVendorComparison(workspace: WeddingWorkspace, scenario: Com
         (scenario.vendorId && vendor.id !== scenario.vendorId)) continue;
     const active = vendor.quotes.find((quote) => quote.id === vendor.activeQuoteId && quote.approvalState === 'approved')
       ?? [...vendor.quotes].reverse().find((quote) => quote.approvalState === 'approved') ?? null;
-    if (!active && (vendor.status !== 'Booked' || vendor.bookedContractTotal === undefined)) {
+    if (!isVendorEligibleForComparison(vendor)) {
       unquotedVendors.push(vendor);
       continue;
     }

@@ -26,6 +26,7 @@ import { VendorComparisonView } from './VendorComparisonView';
 interface VendorsViewProps {
   initialMode?: 'directory' | 'compare';
   initialCompareEventId?: string;
+  initialCompareCategory?: VendorCategory;
   onAddVendor: () => void;
   onOpenVendor: (vendorId: string) => void;
   onOpenQuoteImport: (presetId?: string, vendorId?: string) => void;
@@ -45,6 +46,7 @@ const ALL_STATUSES: VendorStatus[] = [
 export function VendorsView({
   initialMode = 'directory',
   initialCompareEventId,
+  initialCompareCategory,
   onAddVendor,
   onOpenVendor,
   onOpenQuoteImport,
@@ -175,7 +177,7 @@ export function VendorsView({
       {mode === 'compare' ? (
         <VendorComparisonView
           initialEventId={initialCompareEventId}
-          initialCategory={categoryFilter === 'all' ? undefined : categoryFilter}
+          initialCategory={categoryFilter !== 'all' ? categoryFilter : initialCompareCategory}
           onOpenVendor={onOpenVendor}
           onOpenQuoteImport={onOpenQuoteImport}
           onEditQuote={onEditApprovedQuote}

@@ -1,5 +1,12 @@
 import { reconcileQuoteRevision } from './quoteRevision.ts';
-import { getResumableDrafts, matchSavedDrafts, requestedQuoteEvent } from './quoteRequest.ts';
+import {
+  getComparisonGroups,
+  getResumableDrafts,
+  matchComparisonRequest,
+  matchOverviewRequest,
+  matchSavedDrafts,
+  requestedQuoteEvent,
+} from './quoteRequest.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createDemoWorkspace } from '../data/demoWorkspace.ts';
@@ -2948,6 +2955,219 @@ test('Overview draft matcher blocks silent auto-open on multi-category, multi-ev
     matchSavedDrafts([bistroGrand, lens], events, 'Resume Bistro/Lens for Grand Reception').kind,
     'none',
   );
+});
+
+test('Overview comparison matcher routes exact event+category, ambiguous choices, insufficient drafts, and leaves projected spend unchanged until Use for budget', () => {
+  const ws = createDemoWorkspace();
+  const events = [
+    { ...ws.events[0], id: 'evt-grand', name: 'Grand Reception', guestCount: 100 },
+    { ...ws.events[0], id: 'evt-rehearsal', name: 'Rehearsal Dinner', guestCount: 50 },
+    { ...ws.events[0], id: 'evt-ceremony', name: 'Garden Ceremony', guestCount: 80 },
+  ];
+  const makeQuote = (id: string, amount: number, approvalState: 'approved' | 'draft') => ({
+    ...ws.vendors[0].quotes[0],
+    id,
+    approvalState,
+    currency: 'CAD' as const,
+    taxHandling: 'included' as const,
+    taxRate: 0,
+    gratuityStatus: 'included' as const,
+    gratuityPercent: null,
+    packages: undefined,
+    selectedPackageId: undefined,
+    lineItems: [
+      {
+        id: `li-${id}`,
+        label: 'Flat Package',
+        pricingModel: 'flat' as const,
+        unitPrice: amount,
+        isFoodItem: true,
+        sourceExcerpt: `Flat Package CAD $${amount}`,
+      },
+    ],
+    addOns: [],
+    unconfirmedFees: [],
+    conflicts: [],
+  });
+
+  const catA = {
+    ...ws.vendors[0],
+    id: 'v-cat-a',
+    name: 'Grand Feast Catering',
+    category: 'catering' as const,
+    status: 'Quoted' as const,
+    eventIds: ['evt-grand'],
+    archived: false,
+    isPreferred: true,
+    activeQuoteId: 'q-cat-a',
+    quotes: [makeQuote('q-cat-a', 5000, 'approved')],
+    draftQuote: undefined,
+  };
+  const catB = {
+    ...ws.vendors[0],
+    id: 'v-cat-b',
+    name: 'Harbour Table Catering',
+    category: 'catering' as const,
+    status: 'Quoted' as const,
+    eventIds: ['evt-grand'],
+    archived: false,
+    isPreferred: false,
+    activeQuoteId: 'q-cat-b',
+    quotes: [makeQuote('q-cat-b', 6200, 'approved')],
+    draftQuote: undefined,
+  };
+  const catDeclined = {
+    ...catB,
+    id: 'v-cat-declined',
+    name: 'Declined Caterer',
+    status: 'Declined' as const,
+  };
+  const photoReviewed = {
+    ...ws.vendors[0],
+    id: 'v-photo-reviewed',
+    name: 'North Light Photo',
+    category: 'photography' as const,
+    status: 'Quoted' as const,
+    eventIds: ['evt-rehearsal'],
+    archived: false,
+    isPreferred: true,
+    activeQuoteId: 'q-photo-1',
+    quotes: [makeQuote('q-photo-1', 1800, 'approved')],
+    draftQuote: undefined,
+  };
+  const photoDraftOnly = {
+    ...ws.vendors[0],
+    id: 'v-photo-draft',
+    name: 'Lens Studio',
+    category: 'photography' as const,
+    status: 'Researching' as const,
+    eventIds: ['evt-rehearsal'],
+    archived: false,
+    isPreferred: false,
+    activeQuoteId: undefined,
+    quotes: [],
+    draftQuote: makeQuote('q-photo-draft', 2100, 'draft'),
+  };
+  const venueA = {
+    ...ws.vendors[0],
+    id: 'v-venue-a',
+    name: 'Atrium Hall',
+    category: 'venue' as const,
+    status: 'Quoted' as const,
+    eventIds: ['evt-grand'],
+    archived: false,
+    isPreferred: true,
+    activeQuoteId: 'q-venue-a',
+    quotes: [makeQuote('q-venue-a', 9000, 'approved')],
+    draftQuote: undefined,
+  };
+  const venueB = {
+    ...ws.vendors[0],
+    id: 'v-venue-b',
+    name: 'Conservatory Hall',
+    category: 'venue' as const,
+    status: 'Quoted' as const,
+    eventIds: ['evt-grand'],
+    archived: false,
+    isPreferred: false,
+    activeQuoteId: 'q-venue-b',
+    quotes: [makeQuote('q-venue-b', 10500, 'approved')],
+    draftQuote: undefined,
+  };
+
+  const vendors = [catA, catB, catDeclined, photoReviewed, photoDraftOnly, venueA, venueB];
+
+  // Eligibility matches buildVendorComparison: declined and draft-only vendors are excluded.
+  const groups = getComparisonGroups(vendors, events);
+  assert.deepEqual(
+    groups.map((g) => `${g.eventId}:${g.category}:${g.eligibleCount}`),
+    ['evt-grand:venue:2', 'evt-grand:catering:2'],
+  );
+
+  // Clear exact request opens the single comparison group.
+  const clear = matchOverviewRequest(vendors, events, 'Compare my catering quotes for Grand Reception');
+  assert.equal(clear.mode, 'compare');
+  assert.equal(clear.outcome.kind, 'single');
+  if (clear.mode === 'compare' && clear.outcome.kind === 'single') {
+    assert.equal(clear.outcome.group.eventId, 'evt-grand');
+    assert.equal(clear.outcome.group.category, 'catering');
+    assert.equal(clear.outcome.group.eligibleCount, 2);
+  }
+
+  // Category-only opens when only one event has >= 2 eligible quotes.
+  const categoryOnly = matchComparisonRequest(vendors, events, 'Compare my catering quotes');
+  assert.equal(categoryOnly.kind, 'single');
+  if (categoryOnly.kind === 'single') assert.equal(categoryOnly.group.eventId, 'evt-grand');
+
+  // Ambiguous request matching multiple comparison groups returns a choice list.
+  const ambiguousEvent = matchComparisonRequest(vendors, events, 'Compare quotes for Grand Reception');
+  assert.equal(ambiguousEvent.kind, 'multiple');
+  if (ambiguousEvent.kind === 'multiple') {
+    assert.deepEqual(
+      ambiguousEvent.matches.map((g) => `${g.eventId}:${g.category}`),
+      ['evt-grand:venue', 'evt-grand:catering'],
+    );
+  }
+
+  const genericCompare = matchComparisonRequest(vendors, events, 'Compare my quotes');
+  assert.equal(genericCompare.kind, 'multiple');
+  if (genericCompare.kind === 'multiple') assert.equal(genericCompare.matches.length, 2);
+
+  // One reviewed quote + one incomplete draft explains what's missing and surfaces the relevant draft.
+  const insufficientPhoto = matchComparisonRequest(vendors, events, 'Compare my photography quotes for Rehearsal Dinner');
+  assert.equal(insufficientPhoto.kind, 'insufficient');
+  if (insufficientPhoto.kind === 'insufficient') {
+    assert.equal(insufficientPhoto.eligibleCount, 1);
+    assert.equal(insufficientPhoto.eventId, 'evt-rehearsal');
+    assert.equal(insufficientPhoto.category, 'photography');
+    assert.deepEqual(insufficientPhoto.relevantDrafts.map((d) => d.vendorId), ['v-photo-draft']);
+  }
+
+  // Matched full event name ("Rehearsal Dinner") must not supply catering ("dinner").
+  const rehearsalGeneric = matchComparisonRequest(vendors, events, 'Compare quotes for Rehearsal Dinner');
+  assert.equal(rehearsalGeneric.kind, 'insufficient');
+  if (rehearsalGeneric.kind === 'insufficient') {
+    assert.equal(rehearsalGeneric.eventId, 'evt-rehearsal');
+    assert.equal(rehearsalGeneric.category, undefined);
+    assert.equal(rehearsalGeneric.eligibleCount, 1);
+    assert.deepEqual(rehearsalGeneric.relevantDrafts.map((d) => d.vendorId), ['v-photo-draft']);
+  }
+
+  // Conservative exact-match & ambiguity guards.
+  assert.equal(matchComparisonRequest(vendors, events, 'Compare Rose Catering for Grand Reception').kind, 'none');
+  assert.equal(matchComparisonRequest(vendors, events, 'Compare my catering quotes for brunch').kind, 'none');
+  assert.equal(matchComparisonRequest(vendors, events, 'Compare Grand/Garden quotes').kind, 'none');
+  assert.equal(
+    matchComparisonRequest(vendors, events, 'Compare my catering or photography quotes for Grand Reception').kind,
+    'none',
+  );
+  const twoValidOr = matchComparisonRequest(vendors, events, 'Compare my venue or catering quotes for Grand Reception');
+  assert.equal(twoValidOr.kind, 'multiple');
+  if (twoValidOr.kind === 'multiple') assert.equal(twoValidOr.matches.length, 2);
+  assert.equal(matchComparisonRequest(vendors, events, 'Compare and book my catering quotes').kind, 'none');
+  assert.equal(matchComparisonRequest(vendors, events, 'Compare and resume my catering quotes').kind, 'none');
+  assert.equal(matchComparisonRequest(vendors, events, 'Compare not for Grand Reception').kind, 'none');
+
+  // Opening comparison leaves projected spend unchanged; explicit Use for budget changes projected spend by exact difference ($1,200).
+  const isolatedWs = {
+    ...ws,
+    events,
+    vendors: [catA, catB],
+    manualExpenses: [],
+    payments: [],
+  };
+  const before = calculateWorkspaceFinancials(isolatedWs).projectedSpend;
+  assert.equal(before, 5000);
+  const opened = matchOverviewRequest(isolatedWs.vendors, isolatedWs.events, 'Compare my catering quotes for Grand Reception');
+  assert.equal(opened.mode, 'compare');
+  assert.equal(opened.outcome.kind, 'single');
+  assert.equal(calculateWorkspaceFinancials(isolatedWs).projectedSpend, 5000);
+
+  const switched = applySetPreferredVendor(isolatedWs, 'v-cat-b');
+  assert.equal(switched.blockingReason, undefined);
+  const after = calculateWorkspaceFinancials(switched.workspace).projectedSpend;
+  assert.equal(after, 6200);
+  assert.equal(after - before, 1200);
 });
 
 test('confirmed fees reconcile with both explicit gratuity bases and an unknown basis stays blocked', () => {

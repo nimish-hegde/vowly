@@ -19,7 +19,7 @@ import { VendorDetailDrawer } from './components/VendorDetailDrawer';
 import { VendorsView } from './components/VendorsView';
 import { PilotWorkspace } from './PilotWorkspace';
 import { useWorkspace, WorkspaceProvider } from './store/workspaceStore';
-import { ManualExpense, WeddingEvent } from './types/vowly';
+import { ManualExpense, VendorCategory, WeddingEvent } from './types/vowly';
 
 function VowlyAppContent() {
   const {
@@ -34,6 +34,7 @@ function VowlyAppContent() {
 
   const [vendorsMode, setVendorsMode] = useState<'directory' | 'compare'>('directory');
   const [compareEventId, setCompareEventId] = useState<string | undefined>(undefined);
+  const [compareCategory, setCompareCategory] = useState<VendorCategory | undefined>(undefined);
   const [budgetSourceFilter, setBudgetSourceFilter] = useState<string | undefined>(
     undefined
   );
@@ -91,8 +92,9 @@ function VowlyAppContent() {
     setQuoteModalOpen(true);
   };
 
-  const openComparison = (eventId?: string) => {
+  const openComparison = (eventId?: string, category?: VendorCategory) => {
     setCompareEventId(eventId);
+    setCompareCategory(category);
     setVendorsMode('compare');
     setActiveNav('vendors');
   };
@@ -149,6 +151,7 @@ function VowlyAppContent() {
               <OverviewView
                 onOpenQuoteImport={openQuoteImport}
                 onResumeDraft={openResumeDraft}
+                onOpenComparison={openComparison}
                 onOpenEvent={openEvent}
                 onOpenVendor={(id) => setSelectedVendorId(id)}
                 onOpenUnpricedBudget={openUnpricedBudget}
@@ -192,6 +195,7 @@ function VowlyAppContent() {
               <VendorsView
                 initialMode={vendorsMode}
                 initialCompareEventId={compareEventId}
+                initialCompareCategory={compareCategory}
                 onEditApprovedQuote={openEditApprovedQuote}
                 onAddVendor={openAddVendorGlobal}
                 onOpenVendor={(id) => setSelectedVendorId(id)}

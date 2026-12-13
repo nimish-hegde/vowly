@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArrowLeftRight, FileUp, Info, RotateCcw } from 'lucide-react';
+import { AlertTriangle, ArrowLeftRight, Check, FileUp, Info, RotateCcw } from 'lucide-react';
 import { CATEGORY_META, formatCurrency, getVendorActiveQuote } from '../engine/financialCalculator';
 import { buildVendorComparison, describeComparisonDifference, supportsCoverageHours, type ComparisonOption } from '../engine/vendorComparison';
 import { useWorkspace } from '../store/workspaceStore';
@@ -110,6 +110,7 @@ interface ComparisonTableProps {
   mobile?: boolean;
   onOpenVendor: VendorComparisonViewProps['onOpenVendor'];
   onEditQuote?: VendorComparisonViewProps['onEditQuote'];
+  onSelectPreferred: (vendorId: string) => void;
   onChoosePackage: (vendorId: string, packageId: string) => void;
 }
 
@@ -120,6 +121,7 @@ function ComparisonTable({
   mobile = false,
   onOpenVendor,
   onEditQuote,
+  onSelectPreferred,
   onChoosePackage,
 }: ComparisonTableProps) {
   const categoryRows = CATEGORY_ROWS[category] ?? [['coverage', 'Coverage']];
@@ -193,6 +195,23 @@ function ComparisonTable({
                     Review quote
                   </button>
                 )}
+                {mode === 'vendors' && !vendor.archived && vendor.status !== 'Declined' && (
+                  vendor.isPreferred ? (
+                    <span className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-[#234733]">
+                      <Check className="size-3.5 shrink-0" aria-hidden="true" />
+                      In projected budget
+                    </span>
+                  ) : vendor.status !== 'Booked' && Boolean(savedQuote) ? (
+                    <button
+                      type="button"
+                      aria-label={`Use ${vendor.name} for budget`}
+                      onClick={() => onSelectPreferred(vendor.id)}
+                      className="mt-2 block text-left text-xs font-semibold text-[#42306B] underline underline-offset-2 hover:text-[#30224B] cursor-pointer"
+                    >
+                      Use for budget
+                    </button>
+                  ) : null
+                )}
               </th>
             );
           })}
@@ -252,7 +271,7 @@ export function VendorComparisonView({
   onOpenQuoteImport,
   onEditQuote,
 }: VendorComparisonViewProps) {
-  const { activeWorkspace } = useWorkspace();
+  const { activeWorkspace, setPreferredVendor } = useWorkspace();
   const [category, setCategory] = useState(initialCategory);
   const [eventId, setEventId] = useState(() => defaultEventId(activeWorkspace, initialCategory, initialEventId));
   const [mode, setMode] = useState<ComparisonMode>('vendors');
@@ -321,6 +340,7 @@ export function VendorComparisonView({
     category,
     onOpenVendor,
     onEditQuote,
+    onSelectPreferred: setPreferredVendor,
     onChoosePackage: (vendorId: string, packageId: string) => {
       setPackageByVendor((current) => {
         const next = { ...current };
