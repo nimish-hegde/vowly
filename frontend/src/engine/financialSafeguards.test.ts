@@ -3261,7 +3261,9 @@ test('issue #56: Quote Review percentage target picker handles manual & imported
   // 2. Selecting Floral Arrangement ($1,000) yields $100 surcharge; untargeted $2,000 item contributes $0 -> $3,100 total.
   const floralCandidate = candidates.find((c) => c.label === 'Floral Arrangement')!;
   const djCandidate = candidates.find((c) => c.label === 'DJ Package')!;
-  let targetLabels = togglePercentageTarget(quote.lineItems[2].percentageTargetLabels, floralCandidate, candidates);
+  let toggleResult = togglePercentageTarget(quote.lineItems[2].percentageTargetLabels, floralCandidate, candidates);
+  assert.equal(toggleResult.safe, true);
+  let targetLabels = toggleResult.nextTargetLabels;
   assert.deepEqual(targetLabels, ['Floral Arrangement']);
   quote = {
     ...quote,
@@ -3292,10 +3294,12 @@ test('issue #56: Quote Review percentage target picker handles manual & imported
     resumedDraft.lineItems.find((li) => li.id === 'li-pct')?.percentageTargetLabels,
     getPercentageTargetCandidates(resumedDraft, resumedCalc),
   );
-  assert.equal(resumedState.selectedKeys.has('floral arrangement'), true);
+  assert.equal(resumedState.selectedKeys.has('line:li-floral'), true);
 
   // 4. User can edit targets later: add DJ Package (+$200 -> $300 surcharge), uncheck Floral (-$100 -> $200), clear invalid target, or switch to Confirmed custom amount.
-  targetLabels = togglePercentageTarget(targetLabels, djCandidate, candidates);
+  toggleResult = togglePercentageTarget(targetLabels, djCandidate, candidates);
+  assert.equal(toggleResult.safe, true);
+  targetLabels = toggleResult.nextTargetLabels;
   assert.deepEqual(targetLabels, ['Floral Arrangement', 'DJ Package']);
   quote = {
     ...quote,
@@ -3303,7 +3307,9 @@ test('issue #56: Quote Review percentage target picker handles manual & imported
   };
   assert.equal(calculateQuoteFinancials(quote, ws.events, [baseEvent.id]).estimatedAllInTotal, 3300);
 
-  targetLabels = togglePercentageTarget(targetLabels, floralCandidate, candidates);
+  toggleResult = togglePercentageTarget(targetLabels, floralCandidate, candidates);
+  assert.equal(toggleResult.safe, true);
+  targetLabels = toggleResult.nextTargetLabels;
   assert.deepEqual(targetLabels, ['DJ Package']);
   quote = {
     ...quote,
@@ -3328,7 +3334,8 @@ test('issue #56: Quote Review percentage target picker handles manual & imported
     multiCandidates.find((c) => c.label === 'Floral Centerpieces')!,
     multiCandidates,
   );
-  assert.deepEqual(afterUncheckCenterpieces, ['Floral Arch']);
+  assert.equal(afterUncheckCenterpieces.safe, true);
+  assert.deepEqual(afterUncheckCenterpieces.nextTargetLabels, ['Floral Arch']);
 
   // Deleted / missing target stays unresolved & blocks approval; clearing invalid target removes stale text.
   const missingTargetQuote: Quote = {
@@ -3467,6 +3474,180 @@ test('issue #56: Quote Review percentage target picker handles manual & imported
   assert.equal(feeCalc.unresolvedPercentageCount, 0);
   assert.equal(feeCalc.canApprove, true);
   assert.equal(feeCalc.estimatedAllInTotal, 0);
+});
+
+test('PR #68 Codex P1: percentage target picker blocks unsafe overlapping or duplicate label selections without silently overcharging', () => {
+  const ws = createDemoWorkspace();
+  const baseEvent = ws.events[0];
+  const baselineSpend = calculateWorkspaceFinancials(ws).projectedSpend;
+
+  // 1. Overlapping labels: Flowers ($1,000), Flowers delivery ($200), and a 10% charge.
+  const overlappingQuote: Quote = {
+    ...createManualQuoteDraft({
+      sourceType: 'pasted_message',
+      sourceChannel: 'Manual',
+      sourceText: 'Flowers $1,000, Flowers delivery $200, 10% service charge',
+    }),
+    currency: 'CAD',
+    taxHandling: 'included',
+    taxPercent: 0,
+    lineItems: [
+      { id: 'li-flowers', label: 'Flowers', pricingModel: 'flat', unitPrice: 1000 },
+      { id: 'li-delivery', label: 'Flowers delivery', pricingModel: 'flat', unitPrice: 200 },
+      {
+        id: 'li-pct',
+        label: 'Service Charge',
+        pricingModel: 'percentage',
+        unitPrice: 10,
+        percentageBasis: 'specific_line_items',
+      },
+    ],
+  };
+
+  const overlapCalc = calculateQuoteFinancials(overlappingQuote, ws.events, [baseEvent.id]);
+  const overlapCandidates = getPercentageTargetCandidates(overlappingQuote, overlapCalc);
+  const flowersCand = overlapCandidates.find((c) => c.key === 'line:li-flowers')!;
+  const deliveryCand = overlapCandidates.find((c) => c.key === 'line:li-delivery')!;
+
+  // Selecting Flowers alone MUST NOT store ['Flowers'] (which would silently calculate $120).
+  const selectFlowersAlone = togglePercentageTarget(undefined, flowersCand, overlapCandidates);
+  assert.equal(selectFlowersAlone.safe, false);
+  assert.equal(selectFlowersAlone.nextTargetLabels, undefined);
+  assert.deepEqual(selectFlowersAlone.extraMatchedLabels, ['Flowers delivery']);
+  assert.match(selectFlowersAlone.conflictReason ?? '', /Flowers delivery/);
+  assert.match(selectFlowersAlone.conflictReason ?? '', /Confirmed custom amount/);
+
+  const stillUnresolvedQuote: Quote = {
+    ...overlappingQuote,
+    lineItems: overlappingQuote.lineItems.map((li) =>
+      li.id === 'li-pct' ? { ...li, percentageTargetLabels: selectFlowersAlone.nextTargetLabels } : li,
+    ),
+  };
+  const stillUnresolvedCalc = calculateQuoteFinancials(stillUnresolvedQuote, ws.events, [baseEvent.id]);
+  assert.equal(stillUnresolvedCalc.unresolvedPercentageCount, 1);
+  assert.equal(stillUnresolvedCalc.canApprove, false);
+  assert.equal(stillUnresolvedCalc.lineItemBreakdowns.find((b) => b.id === 'li-pct')?.amount, null);
+
+  // Incomplete draft can still be saved without altering projected spend.
+  const savedIncomplete = applySaveDraftQuote(
+    ws,
+    null,
+    {
+      name: 'Overlapping Floral Studio',
+      category: 'decor',
+      location: 'Toronto, ON',
+      eventIds: [baseEvent.id],
+      status: 'Researching',
+      isPreferred: false,
+      contactName: '',
+      contactEmail: '',
+      contactPhone: '',
+      notes: '',
+    },
+    stillUnresolvedQuote,
+    'overlapping-floral-draft',
+  );
+  assert.equal(calculateWorkspaceFinancials(savedIncomplete.workspace).projectedSpend, baselineSpend);
+
+  // Switching to Confirmed custom amount ($1,000) yields $100 charge -> $1,300 total and enables approval.
+  const customBasisQuote: Quote = {
+    ...stillUnresolvedQuote,
+    lineItems: stillUnresolvedQuote.lineItems.map((li) =>
+      li.id === 'li-pct'
+        ? { ...li, percentageBasis: 'custom_amount', percentageTargetLabels: undefined, customBasisAmount: 1000 }
+        : li,
+    ),
+  };
+  const customBasisCalc = calculateQuoteFinancials(customBasisQuote, ws.events, [baseEvent.id]);
+  assert.equal(customBasisCalc.unresolvedPercentageCount, 0);
+  assert.equal(customBasisCalc.canApprove, true);
+  assert.equal(customBasisCalc.lineItemBreakdowns.find((b) => b.id === 'li-pct')?.amount, 100);
+  assert.equal(customBasisCalc.estimatedAllInTotal, 1300);
+
+  // Imported/saved substring target ['Flowers'] keeps compatibility ($120), while unchecking delivery refuses to silently stay at $120.
+  const importedOverlapQuote: Quote = {
+    ...overlappingQuote,
+    lineItems: overlappingQuote.lineItems.map((li) =>
+      li.id === 'li-pct' ? { ...li, percentageTargetLabels: ['Flowers'] } : li,
+    ),
+  };
+  assert.equal(
+    calculateQuoteFinancials(importedOverlapQuote, ws.events, [baseEvent.id]).lineItemBreakdowns.find((b) => b.id === 'li-pct')?.amount,
+    120,
+  );
+  const uncheckDelivery = togglePercentageTarget(['Flowers'], deliveryCand, overlapCandidates);
+  assert.equal(uncheckDelivery.safe, false);
+  assert.equal(uncheckDelivery.nextTargetLabels, undefined);
+
+  // Selecting only the longer label ("Flowers delivery") is exact ($20), and adding "Flowers" explicitly targets both ($120).
+  const selectDeliveryAlone = togglePercentageTarget(undefined, deliveryCand, overlapCandidates);
+  assert.equal(selectDeliveryAlone.safe, true);
+  assert.deepEqual(selectDeliveryAlone.nextTargetLabels, ['Flowers delivery']);
+  const selectBoth = togglePercentageTarget(selectDeliveryAlone.nextTargetLabels, flowersCand, overlapCandidates);
+  assert.equal(selectBoth.safe, true);
+  assert.deepEqual(selectBoth.nextTargetLabels, ['Flowers', 'Flowers delivery']);
+
+  // 2. Duplicate labels: two distinct "Flowers" rows ($1,000 and $200).
+  const duplicateLabelQuote: Quote = {
+    ...overlappingQuote,
+    lineItems: [
+      { id: 'li-dup-1', label: 'Flowers', pricingModel: 'flat', unitPrice: 1000 },
+      { id: 'li-dup-2', label: 'Flowers', pricingModel: 'flat', unitPrice: 200 },
+      {
+        id: 'li-pct',
+        label: 'Service Charge',
+        pricingModel: 'percentage',
+        unitPrice: 10,
+        percentageBasis: 'specific_line_items',
+      },
+    ],
+  };
+  const dupCalc = calculateQuoteFinancials(duplicateLabelQuote, ws.events, [baseEvent.id]);
+  const dupCandidates = getPercentageTargetCandidates(duplicateLabelQuote, dupCalc);
+  assert.equal(dupCandidates.length, 2);
+  assert.deepEqual(
+    dupCandidates.map((c) => `${c.key}:${c.label}:${c.amount}`),
+    ['line:li-dup-1:Flowers:1000', 'line:li-dup-2:Flowers:200'],
+  );
+  const selectFirstDuplicate = togglePercentageTarget(undefined, dupCandidates[0], dupCandidates);
+  assert.equal(selectFirstDuplicate.safe, false);
+  assert.equal(selectFirstDuplicate.nextTargetLabels, undefined);
+  assert.match(selectFirstDuplicate.conflictReason ?? '', /another item also uses the label "Flowers"/i);
+
+  // 3. Ordinary non-overlapping selection: "Centerpieces" ($1,000) and "Delivery" ($200).
+  const ordinaryQuote: Quote = {
+    ...overlappingQuote,
+    lineItems: [
+      { id: 'li-ord-1', label: 'Centerpieces', pricingModel: 'flat', unitPrice: 1000 },
+      { id: 'li-ord-2', label: 'Delivery', pricingModel: 'flat', unitPrice: 200 },
+      {
+        id: 'li-pct',
+        label: 'Service Charge',
+        pricingModel: 'percentage',
+        unitPrice: 10,
+        percentageBasis: 'specific_line_items',
+      },
+    ],
+  };
+  const ordCalc = calculateQuoteFinancials(ordinaryQuote, ws.events, [baseEvent.id]);
+  const ordCandidates = getPercentageTargetCandidates(ordinaryQuote, ordCalc);
+  const selectCenterpieces = togglePercentageTarget(undefined, ordCandidates[0], ordCandidates);
+  assert.equal(selectCenterpieces.safe, true);
+  assert.deepEqual(selectCenterpieces.nextTargetLabels, ['Centerpieces']);
+  const ordResolvedCalc = calculateQuoteFinancials(
+    {
+      ...ordinaryQuote,
+      lineItems: ordinaryQuote.lineItems.map((li) =>
+        li.id === 'li-pct' ? { ...li, percentageTargetLabels: selectCenterpieces.nextTargetLabels } : li,
+      ),
+    },
+    ws.events,
+    [baseEvent.id],
+  );
+  assert.equal(ordResolvedCalc.unresolvedPercentageCount, 0);
+  assert.equal(ordResolvedCalc.canApprove, true);
+  assert.equal(ordResolvedCalc.lineItemBreakdowns.find((b) => b.id === 'li-pct')?.amount, 100);
+  assert.equal(ordResolvedCalc.estimatedAllInTotal, 1300);
 });
 
 test('confirmed fees reconcile with both explicit gratuity bases and an unknown basis stays blocked', () => {

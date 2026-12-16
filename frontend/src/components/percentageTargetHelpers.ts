@@ -4,6 +4,7 @@ import type { Quote, QuoteLineItem } from '../types/vowly.ts';
 export interface PercentageTargetCandidate {
   key: string;
   label: string;
+  normalizedLabel: string;
   amount: number | null;
   kind: 'package' | 'line_item' | 'fee' | 'addon';
   statusNote?: string;
@@ -15,11 +16,19 @@ export interface PercentageTargetSelectionState {
   unconfirmedSelectedLabels: string[];
 }
 
+export interface PercentageTargetToggleResult {
+  safe: boolean;
+  nextTargetLabels: string[] | undefined;
+  conflictReason?: string;
+  extraMatchedLabels: string[];
+}
+
 const normalizeLabel = (label: string) => label.trim().toLowerCase();
 
 /**
- * Returns the selectable non-percentage target items in the current quote / selected package scope,
+ * Returns the selectable non-percentage target rows in the current quote / selected package scope,
  * matching the exact base-item scope evaluated by `shared/finance/calculator.ts`.
+ * Each active row keeps its own candidate entry so duplicate labels are never silently merged.
  */
 export function getPercentageTargetCandidates(
   quote: Quote,
@@ -36,29 +45,32 @@ export function getPercentageTargetCandidates(
     }
   }
 
-  const byKey = new Map<string, PercentageTargetCandidate>();
-  const addCandidate = (candidate: Omit<PercentageTargetCandidate, 'key'>) => {
+  const candidates: PercentageTargetCandidate[] = [];
+  const usedKeys = new Set<string>();
+  const addCandidate = (
+    baseKey: string,
+    candidate: Omit<PercentageTargetCandidate, 'key' | 'normalizedLabel'>,
+  ) => {
     const trimmed = candidate.label.trim();
     if (!trimmed) return;
-    const key = normalizeLabel(trimmed);
-    const existing = byKey.get(key);
-    if (!existing) {
-      byKey.set(key, { ...candidate, key, label: trimmed });
-      return;
+    let key = baseKey;
+    let suffix = 2;
+    while (usedKeys.has(key)) {
+      key = `${baseKey}#${suffix}`;
+      suffix += 1;
     }
-    byKey.set(key, {
-      ...existing,
-      amount:
-        existing.amount === null || candidate.amount === null
-          ? null
-          : Math.round((existing.amount + candidate.amount) * 100) / 100,
-      statusNote: existing.statusNote ?? candidate.statusNote,
+    usedKeys.add(key);
+    candidates.push({
+      ...candidate,
+      key,
+      label: trimmed,
+      normalizedLabel: normalizeLabel(trimmed),
     });
   };
 
   for (const row of calc.lineItemBreakdowns) {
     if (percentageLineIds.has(row.id)) continue;
-    addCandidate({
+    addCandidate(`line:${row.id}`, {
       label: row.label,
       amount: row.amount,
       kind: row.id.startsWith('pkg-') ? 'package' : 'line_item',
@@ -79,7 +91,7 @@ export function getPercentageTargetCandidates(
         : fee.status === 'waived_or_included'
           ? 'Included / waived'
           : 'Unconfirmed — confirm fee to calculate';
-    addCandidate({
+    addCandidate(`fee:${fee.id}`, {
       label: fee.label,
       amount,
       kind: 'fee',
@@ -92,7 +104,7 @@ export function getPercentageTargetCandidates(
     if ((addOn.pricingModel ?? 'flat') === 'percentage') continue;
     if (addOn.packageId && addOn.packageId !== selectedPackage?.id) continue;
     const impact = calc.addOnImpacts.find((entry) => entry.id === addOn.id);
-    addCandidate({
+    addCandidate(`addon:${addOn.id}`, {
       label: addOn.label,
       amount: impact?.pricePreTax ?? addOn.pricePreTax,
       kind: 'addon',
@@ -100,7 +112,7 @@ export function getPercentageTargetCandidates(
     });
   }
 
-  return [...byKey.values()];
+  return candidates;
 }
 
 export function getPercentageTargetSelectionState(
@@ -112,7 +124,9 @@ export function getPercentageTargetSelectionState(
   const unconfirmedSelectedLabels: string[] = [];
 
   for (const candidate of candidates) {
-    const matched = rawTargets.some((target) => candidate.key.includes(target.toLowerCase()));
+    const matched = rawTargets.some((target) =>
+      candidate.normalizedLabel.includes(target.toLowerCase()),
+    );
     if (!matched) continue;
     selectedKeys.add(candidate.key);
     if (candidate.amount === null) {
@@ -122,45 +136,84 @@ export function getPercentageTargetSelectionState(
 
   const unmatchedTargets = rawTargets.filter((target) => {
     const norm = target.toLowerCase();
-    return !candidates.some((candidate) => candidate.key.includes(norm));
+    return !candidates.some((candidate) => candidate.normalizedLabel.includes(norm));
   });
 
   return { selectedKeys, unmatchedTargets, unconfirmedSelectedLabels };
 }
 
+/**
+ * Evaluates an explicit checkbox toggle against the existing calculator's substring matching.
+ * Returns `safe: false` and leaves the charge unresolved (`nextTargetLabels: undefined`)
+ * whenever storing the intended labels would silently match additional unselected rows
+ * (such as overlapping labels like "Flowers" vs "Flowers delivery" or duplicate labels).
+ */
 export function togglePercentageTarget(
   currentTargetLabels: string[] | undefined,
   candidate: PercentageTargetCandidate,
   candidates: PercentageTargetCandidate[],
-): string[] | undefined {
+): PercentageTargetToggleResult {
   const { selectedKeys } = getPercentageTargetSelectionState(currentTargetLabels, candidates);
-  const nextKeys = new Set(selectedKeys);
-  if (nextKeys.has(candidate.key)) {
-    nextKeys.delete(candidate.key);
-    // Drop any shorter selected target that would still substring-match this unchecked candidate.
-    for (const other of candidates) {
-      if (nextKeys.has(other.key) && candidate.key.includes(other.key)) {
-        nextKeys.delete(other.key);
-      }
-    }
+  const intendedKeys = new Set(selectedKeys);
+  if (intendedKeys.has(candidate.key)) {
+    intendedKeys.delete(candidate.key);
   } else {
-    nextKeys.add(candidate.key);
+    intendedKeys.add(candidate.key);
   }
-  const nextLabels = candidates
-    .filter((entry) => nextKeys.has(entry.key))
-    .map((entry) => entry.label);
-  return nextLabels.length > 0 ? nextLabels : undefined;
+
+  if (intendedKeys.size === 0) {
+    return {
+      safe: true,
+      nextTargetLabels: undefined,
+      extraMatchedLabels: [],
+    };
+  }
+
+  const intendedCandidates = candidates.filter((entry) => intendedKeys.has(entry.key));
+  const intendedLabels = Array.from(new Set(intendedCandidates.map((entry) => entry.label)));
+  const normalizedTargets = intendedLabels.map(normalizeLabel).filter(Boolean);
+
+  const extraMatched = candidates.filter(
+    (entry) =>
+      !intendedKeys.has(entry.key) &&
+      normalizedTargets.some((target) => entry.normalizedLabel.includes(target)),
+  );
+
+  if (extraMatched.length > 0) {
+    const extraMatchedLabels = Array.from(new Set(extraMatched.map((entry) => entry.label)));
+    const intendedDesc = intendedLabels.map((label) => `"${label}"`).join(', ');
+    const extraDesc = extraMatchedLabels.map((label) => `"${label}"`).join(', ');
+    const isDuplicateLabel = extraMatchedLabels.every((label) =>
+      intendedLabels.some((intended) => normalizeLabel(intended) === normalizeLabel(label)),
+    );
+    const conflictReason = isDuplicateLabel
+      ? `Cannot select ${intendedDesc} alone because another item also uses the label ${extraDesc}. Rename an item to make it unique, or use Confirmed custom amount.`
+      : `Cannot select ${intendedDesc} alone because its label also matches ${extraDesc}. Rename an item to make it unique, or use Confirmed custom amount.`;
+    return {
+      safe: false,
+      nextTargetLabels: undefined,
+      conflictReason,
+      extraMatchedLabels,
+    };
+  }
+
+  return {
+    safe: true,
+    nextTargetLabels: intendedLabels,
+    extraMatchedLabels: [],
+  };
 }
 
 export function clearUnmatchedPercentageTargets(
   currentTargetLabels: string[] | undefined,
   candidates: PercentageTargetCandidate[],
 ): string[] | undefined {
-  const { selectedKeys } = getPercentageTargetSelectionState(currentTargetLabels, candidates);
-  const nextLabels = candidates
-    .filter((entry) => selectedKeys.has(entry.key))
-    .map((entry) => entry.label);
-  return nextLabels.length > 0 ? nextLabels : undefined;
+  const rawTargets = (currentTargetLabels ?? []).map((label) => label.trim()).filter(Boolean);
+  const kept = rawTargets.filter((target) => {
+    const norm = target.toLowerCase();
+    return candidates.some((candidate) => candidate.normalizedLabel.includes(norm));
+  });
+  return kept.length > 0 ? kept : undefined;
 }
 
 export function isItemScopedToOtherPackage(

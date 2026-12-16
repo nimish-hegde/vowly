@@ -301,6 +301,7 @@ export function QuoteImportModal({
   const [activeEvidenceId, setActiveEvidenceId] = useState<string | null>(null);
   const [mobilePane, setMobilePane] = useState<'extracted' | 'source'>('extracted');
   const [feeInputs, setFeeInputs] = useState<Record<string, string>>({});
+  const [percentageTargetErrors, setPercentageTargetErrors] = useState<Record<string, string>>({});
   const [pendingDeadlineEdits, setPendingDeadlineEdits] = useState<Partial<Record<number, MilestoneDeadlineEdit>>>({});
   const hasPendingDeadlineEdit = Object.keys(pendingDeadlineEdits).length > 0;
   const [showLineItemEditor, setShowLineItemEditor] = useState(false);
@@ -378,6 +379,7 @@ export function QuoteImportModal({
     setAssistantRequest('');
     setActiveEvidenceId(null);
     setFeeInputs({});
+    setPercentageTargetErrors({});
     setExtractError(null);
     setSaveError(false);
     setUploadError(null);
@@ -1050,6 +1052,7 @@ export function QuoteImportModal({
       setVendorLocation(linkedVendor.location);
       setSelectedEventIds(linkedVendor.eventIds);
       setFeeInputs({});
+    setPercentageTargetErrors({});
       setActiveEvidenceId(null);
     }
   };
@@ -1390,6 +1393,15 @@ export function QuoteImportModal({
         ? getPercentageTargetSelectionState(item.percentageTargetLabels, percentageTargetCandidates)
         : null;
     const chargeLabel = item.label.trim() || 'percentage charge';
+    const targetError = percentageTargetErrors[item.id];
+    const clearTargetError = () => {
+      setPercentageTargetErrors((prev) => {
+        if (!(item.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
+    };
 
     return (
       <div className="space-y-2 text-[11px] text-[#6B655C]">
@@ -1398,7 +1410,10 @@ export function QuoteImportModal({
           <select
             aria-label={`Calculation basis for ${chargeLabel}`}
             value={basis}
-            onChange={(e) => onPatch({ percentageBasis: e.target.value as PercentageBasis })}
+            onChange={(e) => {
+              clearTargetError();
+              onPatch({ percentageBasis: e.target.value as PercentageBasis });
+            }}
             className="rounded border border-[#E5DED2] bg-white px-2 py-1 text-xs text-[#22201D]"
           >
             {(Object.keys(PERCENTAGE_BASIS_LABELS) as PercentageBasis[]).map((b) => (
@@ -1437,6 +1452,27 @@ export function QuoteImportModal({
                 <div className="font-medium text-[#22201D]">
                   Target items for {chargeLabel}
                 </div>
+                {targetError && (
+                  <div
+                    role="alert"
+                    className="rounded bg-[#FFFBEB] border border-[#F59E0B]/50 px-2.5 py-2 text-[#92400E] space-y-1.5"
+                  >
+                    <p>{targetError}</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearTargetError();
+                        onPatch({
+                          percentageBasis: 'custom_amount',
+                          percentageTargetLabels: undefined,
+                        });
+                      }}
+                      className="inline-flex items-center rounded border border-[#D97706]/50 bg-white px-2 py-1 text-[11px] font-semibold text-[#92400E] hover:bg-[#FEF3C7] cursor-pointer"
+                    >
+                      Use Confirmed custom amount
+                    </button>
+                  </div>
+                )}
                 {targetState && targetState.unmatchedTargets.length > 0 && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-[#FFFBEB] border border-[#F59E0B]/40 px-2 py-1 text-[#92400E]">
                     <span>
@@ -1444,14 +1480,15 @@ export function QuoteImportModal({
                     </span>
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        clearTargetError();
                         onPatch({
                           percentageTargetLabels: clearUnmatchedPercentageTargets(
                             item.percentageTargetLabels,
                             percentageTargetCandidates
                           ),
-                        })
-                      }
+                        });
+                      }}
                       className="font-semibold underline cursor-pointer"
                     >
                       Clear invalid target
@@ -1475,15 +1512,22 @@ export function QuoteImportModal({
                             <input
                               type="checkbox"
                               checked={checked}
-                              onChange={() =>
-                                onPatch({
-                                  percentageTargetLabels: togglePercentageTarget(
-                                    item.percentageTargetLabels,
-                                    candidate,
-                                    percentageTargetCandidates
-                                  ),
-                                })
-                              }
+                              onChange={() => {
+                                const result = togglePercentageTarget(
+                                  item.percentageTargetLabels,
+                                  candidate,
+                                  percentageTargetCandidates
+                                );
+                                if (result.safe) {
+                                  clearTargetError();
+                                } else if (result.conflictReason) {
+                                  setPercentageTargetErrors((prev) => ({
+                                    ...prev,
+                                    [item.id]: result.conflictReason!,
+                                  }));
+                                }
+                                onPatch({ percentageTargetLabels: result.nextTargetLabels });
+                              }}
                               className="accent-[#486755]"
                             />
                             <span className="truncate font-medium">{candidate.label}</span>
