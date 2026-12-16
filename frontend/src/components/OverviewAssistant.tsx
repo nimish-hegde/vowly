@@ -163,7 +163,7 @@ export function OverviewAssistant({
         type="button"
         aria-haspopup="dialog"
         onClick={openDialog}
-        className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-xl border border-[#B6D7C0] bg-[#F3F8F5] text-[#234733] hover:bg-[#E4EFE8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        className="inline-flex justify-center min-h-11 text-sm items-center gap-2 px-4 font-semibold rounded-xl border border-[#C6DACC] bg-[#E2EEE5] text-[#284737] hover:bg-[#D5E7DA] transition-colors whitespace-nowrap cursor-pointer"
       >
         <Sparkles className="w-4 h-4" aria-hidden="true" />
         Ask Vowly
@@ -180,11 +180,11 @@ export function OverviewAssistant({
           if (!closingForActionRef.current) triggerRef.current?.focus();
           closingForActionRef.current = false;
         }}
-        className="m-auto w-[min(32rem,94vw)] rounded-2xl bg-white p-5 text-[#22201D] shadow-xl backdrop:bg-black/40 max-sm:mb-0 max-sm:w-full max-sm:max-w-full max-sm:rounded-b-none max-sm:max-h-[85dvh] overflow-y-auto"
+        className="m-auto w-[min(32rem,94vw)] rounded-2xl bg-[#FFFEFA] p-5 sm:p-6 text-[#22201D] shadow-xl backdrop:bg-black/40 max-sm:mb-0 max-sm:w-full max-sm:max-w-full max-sm:rounded-b-none max-sm:max-h-[85dvh] overflow-y-auto"
       >
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="font-editorial text-xl">Ask Vowly</h3>
+            <h3 className="font-editorial text-2xl">Ask Vowly</h3>
             <button
               type="button"
               aria-label="Dismiss assistant"
@@ -206,13 +206,13 @@ export function OverviewAssistant({
                 setText(e.target.value);
                 if (result) setResult(null);
               }}
-              placeholder="Compare my catering quotes for Grand Reception, or resume a saved draft."
+              placeholder="Resume my catering quote."
               className="mt-2 w-full rounded-xl border border-[#E5DED2] bg-[#FAF8F4] p-3 text-base"
             />
           </label>
 
           <p className="text-xs leading-relaxed text-[#6B655C]">
-            I match your request locally to resume saved drafts or open quote comparisons without changing prices or projected spend.
+            Resume a draft or compare quotes. Your projected spend stays the same.
           </p>
 
           {showStatusPanel && result && (
