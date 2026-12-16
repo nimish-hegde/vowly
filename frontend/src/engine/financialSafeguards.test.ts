@@ -1,5 +1,13 @@
 import { reconcileQuoteRevision } from './quoteRevision.ts';
 import {
+  clearUnmatchedPercentageTargets,
+  getPercentageTargetCandidates,
+  getPercentageTargetSelectionState,
+  getScopedPercentageItems,
+  isItemScopedToOtherPackage,
+  togglePercentageTarget,
+} from '../components/percentageTargetHelpers.ts';
+import {
   getComparisonGroups,
   getResumableDrafts,
   matchComparisonRequest,
@@ -3177,6 +3185,288 @@ test('Overview comparison matcher routes exact event+category, ambiguous choices
   const after = calculateWorkspaceFinancials(switched.workspace).projectedSpend;
   assert.equal(after, 6200);
   assert.equal(after - before, 1200);
+});
+
+test('issue #56: Quote Review percentage target picker handles manual & imported charges, package scoping, draft resume, and unconfirmed fee bases', () => {
+  const ws = createDemoWorkspace();
+  const baseEvent = ws.events[0];
+  const makeBaseDraft = (): Quote => ({
+    ...createManualQuoteDraft({ sourceType: 'pasted_message', sourceChannel: 'Email', sourceText: 'Manual quote' }),
+    currency: 'CAD',
+    currencySource: 'user_confirmed',
+    taxHandling: 'included',
+    gratuityStatus: 'included',
+    gratuityPercent: null,
+    lineItems: [
+      {
+        id: 'li-floral',
+        label: 'Floral Arrangement',
+        pricingModel: 'flat',
+        unitPrice: 1000,
+      },
+      {
+        id: 'li-dj',
+        label: 'DJ Package',
+        pricingModel: 'flat',
+        unitPrice: 2000,
+      },
+      {
+        id: 'li-pct',
+        label: 'Service Surcharge',
+        pricingModel: 'percentage',
+        unitPrice: 10,
+        percentageBasis: 'specific_line_items',
+      },
+    ],
+  });
+
+  // 1. Repro condition: Specific line items with no targets selected is unresolved and blocks approval.
+  let quote: Quote = makeBaseDraft();
+  let calc = calculateQuoteFinancials(quote, ws.events, [baseEvent.id]);
+  assert.equal(calc.unresolvedPercentageCount, 1);
+  assert.equal(calc.canApprove, false);
+  assert.equal(calc.blockingReasons.some((r) => r.includes('percentage-based charge')), true);
+  const candidates = getPercentageTargetCandidates(quote, calc);
+  assert.deepEqual(
+    candidates.map((c) => `${c.label}:${c.amount}`),
+    ['Floral Arrangement:1000', 'DJ Package:2000'],
+  );
+  const scoped = getScopedPercentageItems(quote, calc, candidates);
+  assert.deepEqual(scoped.unresolvedLineItems.map((i) => i.id), ['li-pct']);
+
+  // Incomplete draft can be saved without affecting workspace projected spend.
+  const baselineSpend = calculateWorkspaceFinancials(ws).projectedSpend;
+  const savedIncomplete = applySaveDraftQuote(
+    ws,
+    null,
+    {
+      name: 'Manual Target Test Vendor',
+      category: 'decor',
+      location: 'Toronto, ON',
+      eventIds: [baseEvent.id],
+      status: 'Researching',
+      isPreferred: false,
+      contactName: '',
+      contactEmail: '',
+      contactPhone: '',
+      notes: '',
+    },
+    quote,
+    'manual-target-test',
+  );
+  assert.equal(calculateWorkspaceFinancials(savedIncomplete.workspace).projectedSpend, baselineSpend);
+  const savedVendor = savedIncomplete.workspace.vendors.find((v) => v.name === 'Manual Target Test Vendor');
+  assert.ok(savedVendor);
+
+  // 2. Selecting Floral Arrangement ($1,000) yields $100 surcharge; untargeted $2,000 item contributes $0 -> $3,100 total.
+  const floralCandidate = candidates.find((c) => c.label === 'Floral Arrangement')!;
+  const djCandidate = candidates.find((c) => c.label === 'DJ Package')!;
+  let targetLabels = togglePercentageTarget(quote.lineItems[2].percentageTargetLabels, floralCandidate, candidates);
+  assert.deepEqual(targetLabels, ['Floral Arrangement']);
+  quote = {
+    ...quote,
+    lineItems: quote.lineItems.map((li) => (li.id === 'li-pct' ? { ...li, percentageTargetLabels: targetLabels } : li)),
+  };
+  calc = calculateQuoteFinancials(quote, ws.events, [baseEvent.id]);
+  assert.equal(calc.unresolvedPercentageCount, 0);
+  assert.equal(calc.canApprove, true);
+  assert.equal(calc.estimatedAllInTotal, 3100);
+  const pctBreakdown = calc.lineItemBreakdowns.find((b) => b.id === 'li-pct');
+  assert.equal(pctBreakdown?.amount, 100);
+
+  // 3. Selected targets survive draft save, reload/resume, and preserve the exact $3,100 total.
+  const savedComplete = applySaveDraftQuote(
+    savedIncomplete.workspace,
+    savedVendor.id,
+    null,
+    quote,
+    savedVendor.name,
+  );
+  const resumedDraft = savedComplete.workspace.vendors.find((v) => v.id === savedVendor.id)?.draftQuote;
+  assert.ok(resumedDraft);
+  assert.deepEqual(resumedDraft.lineItems.find((li) => li.id === 'li-pct')?.percentageTargetLabels, ['Floral Arrangement']);
+  const resumedCalc = calculateQuoteFinancials(resumedDraft, ws.events, [baseEvent.id]);
+  assert.equal(resumedCalc.unresolvedPercentageCount, 0);
+  assert.equal(resumedCalc.estimatedAllInTotal, 3100);
+  const resumedState = getPercentageTargetSelectionState(
+    resumedDraft.lineItems.find((li) => li.id === 'li-pct')?.percentageTargetLabels,
+    getPercentageTargetCandidates(resumedDraft, resumedCalc),
+  );
+  assert.equal(resumedState.selectedKeys.has('floral arrangement'), true);
+
+  // 4. User can edit targets later: add DJ Package (+$200 -> $300 surcharge), uncheck Floral (-$100 -> $200), clear invalid target, or switch to Confirmed custom amount.
+  targetLabels = togglePercentageTarget(targetLabels, djCandidate, candidates);
+  assert.deepEqual(targetLabels, ['Floral Arrangement', 'DJ Package']);
+  quote = {
+    ...quote,
+    lineItems: quote.lineItems.map((li) => (li.id === 'li-pct' ? { ...li, percentageTargetLabels: targetLabels } : li)),
+  };
+  assert.equal(calculateQuoteFinancials(quote, ws.events, [baseEvent.id]).estimatedAllInTotal, 3300);
+
+  targetLabels = togglePercentageTarget(targetLabels, floralCandidate, candidates);
+  assert.deepEqual(targetLabels, ['DJ Package']);
+  quote = {
+    ...quote,
+    lineItems: quote.lineItems.map((li) => (li.id === 'li-pct' ? { ...li, percentageTargetLabels: targetLabels } : li)),
+  };
+  assert.equal(calculateQuoteFinancials(quote, ws.events, [baseEvent.id]).estimatedAllInTotal, 3200);
+
+  // Imported partial substring label ("floral") matches multiple floral items and can be cleanly unchecked individually.
+  const multiFloralQuote: Quote = {
+    ...quote,
+    lineItems: [
+      { id: 'li-f1', label: 'Floral Arch', pricingModel: 'flat', unitPrice: 1000 },
+      { id: 'li-f2', label: 'Floral Centerpieces', pricingModel: 'flat', unitPrice: 500 },
+      { ...quote.lineItems[2], percentageTargetLabels: ['floral'] },
+    ],
+  };
+  const multiCalc = calculateQuoteFinancials(multiFloralQuote, ws.events, [baseEvent.id]);
+  assert.equal(multiCalc.lineItemBreakdowns.find((b) => b.id === 'li-pct')?.amount, 150);
+  const multiCandidates = getPercentageTargetCandidates(multiFloralQuote, multiCalc);
+  const afterUncheckCenterpieces = togglePercentageTarget(
+    ['floral'],
+    multiCandidates.find((c) => c.label === 'Floral Centerpieces')!,
+    multiCandidates,
+  );
+  assert.deepEqual(afterUncheckCenterpieces, ['Floral Arch']);
+
+  // Deleted / missing target stays unresolved & blocks approval; clearing invalid target removes stale text.
+  const missingTargetQuote: Quote = {
+    ...quote,
+    lineItems: quote.lineItems.map((li) =>
+      li.id === 'li-pct' ? { ...li, percentageTargetLabels: ['Removed Line Item'] } : li,
+    ),
+  };
+  const missingCalc = calculateQuoteFinancials(missingTargetQuote, ws.events, [baseEvent.id]);
+  assert.equal(missingCalc.unresolvedPercentageCount, 1);
+  assert.equal(missingCalc.canApprove, false);
+  const missingState = getPercentageTargetSelectionState(['Removed Line Item'], candidates);
+  assert.deepEqual(missingState.unmatchedTargets, ['Removed Line Item']);
+  assert.equal(clearUnmatchedPercentageTargets(['Removed Line Item'], candidates), undefined);
+
+  // Confirmed custom amount ($3,000 basis -> $300 surcharge -> $3,300 total).
+  const customQuote: Quote = {
+    ...missingTargetQuote,
+    lineItems: quote.lineItems.map((li) =>
+      li.id === 'li-pct'
+        ? { ...li, percentageBasis: 'custom_amount', customBasisAmount: 3000 }
+        : li,
+    ),
+  };
+  const customCalc = calculateQuoteFinancials(customQuote, ws.events, [baseEvent.id]);
+  assert.equal(customCalc.unresolvedPercentageCount, 0);
+  assert.equal(customCalc.canApprove, true);
+  assert.equal(customCalc.lineItemBreakdowns.find((b) => b.id === 'li-pct')?.amount, 300);
+
+  // 5. Package scoping: multi-package quote exposes only quote-wide + selected package items, flags cross-package targets.
+  const multiPkgQuote: Quote = {
+    ...createManualQuoteDraft({ sourceType: 'pasted_message', sourceChannel: 'Email', sourceText: 'Packages quote' }),
+    currency: 'CAD',
+    currencySource: 'user_confirmed',
+    taxHandling: 'included',
+    gratuityStatus: 'included',
+    gratuityPercent: null,
+    selectedPackageId: 'pkg-silver',
+    packages: [
+      {
+        id: 'pkg-silver',
+        name: 'Silver Tier',
+        pricingModel: 'flat',
+        unitPrice: 1000,
+        inclusions: [],
+      },
+      {
+        id: 'pkg-gold',
+        name: 'Gold Tier',
+        pricingModel: 'flat',
+        unitPrice: 2000,
+        inclusions: [],
+      },
+    ],
+    lineItems: [
+      { id: 'li-gold-extra', label: 'Gold Lounge', pricingModel: 'flat', unitPrice: 400, packageId: 'pkg-gold' },
+      {
+        id: 'li-pkg-pct',
+        label: 'Staffing Surcharge',
+        pricingModel: 'percentage',
+        unitPrice: 10,
+        percentageBasis: 'specific_line_items',
+        percentageTargetLabels: ['Silver Tier'],
+      },
+    ],
+  };
+  const silverCalc = calculateQuoteFinancials(multiPkgQuote, ws.events, [baseEvent.id]);
+  const silverCandidates = getPercentageTargetCandidates(multiPkgQuote, silverCalc);
+  assert.deepEqual(silverCandidates.map((c) => c.label), ['Silver Tier']);
+  assert.equal(isItemScopedToOtherPackage(multiPkgQuote, 'pkg-gold'), true);
+  assert.equal(isItemScopedToOtherPackage(multiPkgQuote, 'pkg-silver'), false);
+  assert.equal(silverCalc.lineItemBreakdowns.find((b) => b.id === 'li-pkg-pct')?.amount, 100);
+
+  // Switching to Gold Tier leaves "Silver Tier" out of scope and blocks approval.
+  const switchedToGold: Quote = { ...multiPkgQuote, selectedPackageId: 'pkg-gold' };
+  const goldCalc = calculateQuoteFinancials(switchedToGold, ws.events, [baseEvent.id]);
+  assert.equal(goldCalc.unresolvedPercentageCount, 1);
+  const goldCandidates = getPercentageTargetCandidates(switchedToGold, goldCalc);
+  assert.deepEqual(goldCandidates.map((c) => c.label), ['Gold Tier', 'Gold Lounge']);
+  assert.deepEqual(getPercentageTargetSelectionState(['Silver Tier'], goldCandidates).unmatchedTargets, ['Silver Tier']);
+
+  // 6. Targeting an unconfirmed fee (Bartender) keeps percentage unresolved -> $500 gives $50/$550 -> waived gives $0/$0.
+  const feeQuote: Quote = {
+    ...createManualQuoteDraft({ sourceType: 'pasted_message', sourceChannel: 'Email', sourceText: 'Bartender quote' }),
+    currency: 'CAD',
+    currencySource: 'user_confirmed',
+    taxHandling: 'included',
+    gratuityStatus: 'included',
+    gratuityPercent: null,
+    lineItems: [
+      {
+        id: 'li-bar-pct',
+        label: '10% Staffing Surcharge',
+        pricingModel: 'percentage',
+        unitPrice: 10,
+        percentageBasis: 'specific_line_items',
+        percentageTargetLabels: ['Bartender Fee'],
+      },
+    ],
+    unconfirmedFees: [
+      {
+        id: 'fee-bar',
+        label: 'Bartender Fee',
+        description: 'Two bartenders',
+        status: 'unconfirmed',
+        mandatory: true,
+      },
+    ],
+  };
+  let feeCalc = calculateQuoteFinancials(feeQuote, ws.events, [baseEvent.id]);
+  assert.equal(feeCalc.unresolvedMandatoryFeesCount, 1);
+  assert.equal(feeCalc.unresolvedPercentageCount, 1);
+  assert.equal(feeCalc.canApprove, false);
+  const feeState = getPercentageTargetSelectionState(
+    ['Bartender Fee'],
+    getPercentageTargetCandidates(feeQuote, feeCalc),
+  );
+  assert.deepEqual(feeState.unconfirmedSelectedLabels, ['Bartender Fee']);
+
+  const confirmedFeeQuote: Quote = {
+    ...feeQuote,
+    unconfirmedFees: [{ ...feeQuote.unconfirmedFees[0], status: 'confirmed_amount', confirmedAmount: 500 }],
+  };
+  feeCalc = calculateQuoteFinancials(confirmedFeeQuote, ws.events, [baseEvent.id]);
+  assert.equal(feeCalc.unresolvedMandatoryFeesCount, 0);
+  assert.equal(feeCalc.unresolvedPercentageCount, 0);
+  assert.equal(feeCalc.canApprove, true);
+  assert.equal(feeCalc.estimatedAllInTotal, 550);
+
+  const waivedFeeQuote: Quote = {
+    ...feeQuote,
+    unconfirmedFees: [{ ...feeQuote.unconfirmedFees[0], status: 'waived_or_included', confirmedAmount: 0 }],
+  };
+  feeCalc = calculateQuoteFinancials(waivedFeeQuote, ws.events, [baseEvent.id]);
+  assert.equal(feeCalc.unresolvedMandatoryFeesCount, 0);
+  assert.equal(feeCalc.unresolvedPercentageCount, 0);
+  assert.equal(feeCalc.canApprove, true);
+  assert.equal(feeCalc.estimatedAllInTotal, 0);
 });
 
 test('confirmed fees reconcile with both explicit gratuity bases and an unknown basis stays blocked', () => {

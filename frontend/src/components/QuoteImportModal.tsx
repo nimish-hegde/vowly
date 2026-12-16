@@ -77,6 +77,14 @@ import {
 } from '../types/vowly';
 import { DemoDataNote } from './DemoLabel';
 import { ImageLightboxModal } from './ImageLightboxModal';
+import {
+  clearUnmatchedPercentageTargets,
+  getPercentageTargetCandidates,
+  getPercentageTargetSelectionState,
+  getScopedPercentageItems,
+  isItemScopedToOtherPackage,
+  togglePercentageTarget,
+} from './percentageTargetHelpers';
 import { QuoteRevisionReview } from './QuoteRevisionReview';
 
 interface QuoteImportModalProps {
@@ -577,6 +585,22 @@ export function QuoteImportModal({
     activeWorkspace.events,
     selectedEventIds,
   ]);
+
+  const percentageTargetCandidates = useMemo(
+    () => (draftQuote && calc ? getPercentageTargetCandidates(draftQuote, calc) : []),
+    [draftQuote, calc]
+  );
+  const {
+    unresolvedLineItems: unresolvedPercentageLineItems,
+    packagePercentageFees,
+    unresolvedAddOns: unresolvedPercentageAddOns,
+  } = useMemo(
+    () =>
+      draftQuote && calc
+        ? getScopedPercentageItems(draftQuote, calc, percentageTargetCandidates)
+        : { unresolvedLineItems: [], packagePercentageFees: [], unresolvedAddOns: [] },
+    [draftQuote, calc, percentageTargetCandidates]
+  );
 
   if (!isOpen) return null;
 
@@ -1344,6 +1368,155 @@ export function QuoteImportModal({
       </div>
     </div>
   );
+
+  const renderPercentageBasisControls = (
+    item: {
+      id: string;
+      label: string;
+      percentageBasis?: PercentageBasis;
+      percentageTargetLabels?: string[];
+      customBasisAmount?: number;
+    },
+    onPatch: (patch: {
+      percentageBasis?: PercentageBasis;
+      percentageTargetLabels?: string[];
+      customBasisAmount?: number;
+    }) => void,
+    options?: { crossPackage?: boolean }
+  ) => {
+    const basis = item.percentageBasis ?? 'unknown';
+    const targetState =
+      basis === 'specific_line_items' && !options?.crossPackage
+        ? getPercentageTargetSelectionState(item.percentageTargetLabels, percentageTargetCandidates)
+        : null;
+    const chargeLabel = item.label.trim() || 'percentage charge';
+
+    return (
+      <div className="space-y-2 text-[11px] text-[#6B655C]">
+        <div className="flex flex-wrap items-center gap-2">
+          <span>Applies to:</span>
+          <select
+            aria-label={`Calculation basis for ${chargeLabel}`}
+            value={basis}
+            onChange={(e) => onPatch({ percentageBasis: e.target.value as PercentageBasis })}
+            className="rounded border border-[#E5DED2] bg-white px-2 py-1 text-xs text-[#22201D]"
+          >
+            {(Object.keys(PERCENTAGE_BASIS_LABELS) as PercentageBasis[]).map((b) => (
+              <option key={b} value={b}>
+                {PERCENTAGE_BASIS_LABELS[b]}
+              </option>
+            ))}
+          </select>
+          {basis === 'custom_amount' && (
+            <input
+              type="number"
+              min="0"
+              step="any"
+              aria-label={`Confirmed custom amount for ${chargeLabel}`}
+              placeholder="Confirmed basis $"
+              value={item.customBasisAmount ?? ''}
+              onChange={(e) => {
+                const val = parseFloat(e.target.value);
+                onPatch({
+                  customBasisAmount: Number.isNaN(val) || val < 0 ? undefined : val,
+                });
+              }}
+              className="w-32 rounded border border-[#E5DED2] bg-white px-2 py-1 font-num text-xs text-[#22201D]"
+            />
+          )}
+        </div>
+
+        {basis === 'specific_line_items' && (
+          <div className="rounded-lg border border-[#E5DED2] bg-white p-2.5 space-y-1.5">
+            {options?.crossPackage ? (
+              <p className="text-[11px] text-[#6B655C]">
+                Select this item’s package to choose target line items.
+              </p>
+            ) : (
+              <>
+                <div className="font-medium text-[#22201D]">
+                  Target items for {chargeLabel}
+                </div>
+                {targetState && targetState.unmatchedTargets.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-[#FFFBEB] border border-[#F59E0B]/40 px-2 py-1 text-[#92400E]">
+                    <span>
+                      Target not found in current quote scope: {targetState.unmatchedTargets.join(', ')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onPatch({
+                          percentageTargetLabels: clearUnmatchedPercentageTargets(
+                            item.percentageTargetLabels,
+                            percentageTargetCandidates
+                          ),
+                        })
+                      }
+                      className="font-semibold underline cursor-pointer"
+                    >
+                      Clear invalid target
+                    </button>
+                  </div>
+                )}
+                {percentageTargetCandidates.length === 0 ? (
+                  <p className="text-[11px] text-[#6B655C]">
+                    Add or name a non-percentage line item first, or switch to Confirmed custom amount.
+                  </p>
+                ) : (
+                  <div className="space-y-1">
+                    {percentageTargetCandidates.map((candidate) => {
+                      const checked = targetState?.selectedKeys.has(candidate.key) ?? false;
+                      return (
+                        <label
+                          key={candidate.key}
+                          className="flex items-center justify-between gap-2 rounded px-1.5 py-1 hover:bg-[#FAF8F4] cursor-pointer text-[#22201D]"
+                        >
+                          <span className="inline-flex items-center gap-2 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                onPatch({
+                                  percentageTargetLabels: togglePercentageTarget(
+                                    item.percentageTargetLabels,
+                                    candidate,
+                                    percentageTargetCandidates
+                                  ),
+                                })
+                              }
+                              className="accent-[#486755]"
+                            />
+                            <span className="truncate font-medium">{candidate.label}</span>
+                          </span>
+                          <span className="shrink-0 font-num text-[11px] text-[#6B655C]">
+                            {candidate.amount !== null
+                              ? formatCurrency(candidate.amount, calc?.currencyLabel ?? draftQuote?.currency ?? 'CAD', {
+                                  decimals: 2,
+                                })
+                              : candidate.statusNote ?? 'Amount TBD'}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+                {targetState && targetState.selectedKeys.size === 0 && (
+                  <p className="text-[11px] text-[#92400E]">
+                    Select at least one target item to calculate this charge, or Save as Draft.
+                  </p>
+                )}
+                {targetState && targetState.unconfirmedSelectedLabels.length > 0 && (
+                  <p className="text-[11px] text-[#92400E]">
+                    Confirm or waive {targetState.unconfirmedSelectedLabels.join(', ')} to calculate this charge.
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div
@@ -2515,6 +2688,72 @@ export function QuoteImportModal({
                     {/* Unconfirmed Mandatory Fees (quote-wide + selected package) */}
                     {unresolvedScopedFees.map(renderFeeEditor)}
 
+                    {/* Unresolved Percentage Calculation Bases (line items, package percentage fees, selected add-ons) */}
+                    {unresolvedPercentageLineItems.map((item) => {
+                      const excerpt = item.sourceExcerpt
+                        ?? (item.evidenceId
+                          ? draftQuote.evidenceSpans.find((span) => span.id === item.evidenceId)?.excerpt
+                          : undefined);
+                      return (
+                        <div
+                          key={item.id}
+                          onClick={() => item.evidenceId && setActiveEvidenceId(item.evidenceId)}
+                          className="rounded-xl bg-white border border-[#E5DED2] p-3 space-y-2"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <div className="text-xs font-semibold text-[#22201D]">
+                                Confirm basis for {item.label.trim() || 'Percentage charge'} ({item.unitPrice}%)
+                              </div>
+                              {excerpt && (
+                                <p className="text-[11px] text-[#6B655C]">“{excerpt}”</p>
+                              )}
+                            </div>
+                            <span className="text-[11px] font-semibold text-[#B45309]">
+                              Needs basis
+                            </span>
+                          </div>
+                          {renderPercentageBasisControls(item, (patch) =>
+                            updateQuoteLineItem(item.id, patch)
+                          )}
+                        </div>
+                      );
+                    })}
+                    {unresolvedPercentageAddOns.map((addOn) => {
+                      const excerpt = addOn.evidenceId
+                        ? draftQuote.evidenceSpans.find((span) => span.id === addOn.evidenceId)?.excerpt
+                        : undefined;
+                      return (
+                        <div
+                          key={addOn.id}
+                          onClick={() => addOn.evidenceId && setActiveEvidenceId(addOn.evidenceId)}
+                          className="rounded-xl bg-white border border-[#E5DED2] p-3 space-y-2"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <div className="text-xs font-semibold text-[#22201D]">
+                                Confirm basis for {addOn.label.trim() || 'Percentage add-on'} ({addOn.pricePreTax}%)
+                              </div>
+                              {excerpt && (
+                                <p className="text-[11px] text-[#6B655C]">“{excerpt}”</p>
+                              )}
+                            </div>
+                            <span className="text-[11px] font-semibold text-[#B45309]">
+                              Needs basis
+                            </span>
+                          </div>
+                          {renderPercentageBasisControls(addOn, (patch) =>
+                            updateQuote((q) => ({
+                              ...q,
+                              addOns: q.addOns.map((a) =>
+                                a.id === addOn.id ? { ...a, ...patch } : a
+                              ),
+                            }))
+                          )}
+                        </div>
+                      );
+                    })}
+
                     {/* Source Evidence Warnings */}
                     {draftQuote.sourceWarnings &&
                       draftQuote.sourceWarnings.length > 0 &&
@@ -3025,60 +3264,12 @@ export function QuoteImportModal({
                             </div>
                           )}
 
-                          {item.pricingModel === 'percentage' && (
-                            <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#6B655C]">
-                              <span>Applies to:</span>
-                              <select
-                                value={item.percentageBasis ?? 'unknown'}
-                                onChange={(e) =>
-                                  updateQuote((q) => ({
-                                    ...q,
-                                    lineItems: q.lineItems.map((li) =>
-                                      li.id === item.id
-                                        ? {
-                                            ...li,
-                                            percentageBasis: e.target.value as PercentageBasis,
-                                          }
-                                        : li
-                                    ),
-                                  }))
-                                }
-                                className="rounded border border-[#E5DED2] bg-white px-2 py-1 text-xs text-[#22201D]"
-                              >
-                                {(Object.keys(PERCENTAGE_BASIS_LABELS) as PercentageBasis[]).map(
-                                  (b) => (
-                                    <option key={b} value={b}>
-                                      {PERCENTAGE_BASIS_LABELS[b]}
-                                    </option>
-                                  )
-                                )}
-                              </select>
-                              {item.percentageBasis === 'custom_amount' && (
-                                <input
-                                  type="number"
-                                  placeholder="Confirmed basis $"
-                                  value={item.customBasisAmount ?? ''}
-                                  onChange={(e) => {
-                                    const val = parseFloat(e.target.value);
-                                    updateQuote((q) => ({
-                                      ...q,
-                                      lineItems: q.lineItems.map((li) =>
-                                        li.id === item.id
-                                          ? {
-                                              ...li,
-                                              customBasisAmount: Number.isNaN(val)
-                                                ? undefined
-                                                : val,
-                                            }
-                                          : li
-                                      ),
-                                    }));
-                                  }}
-                                  className="w-32 rounded border border-[#E5DED2] bg-white px-2 py-1 font-num text-xs text-[#22201D]"
-                                />
-                              )}
-                            </div>
-                          )}
+                          {item.pricingModel === 'percentage' &&
+                            renderPercentageBasisControls(
+                              item,
+                              (patch) => updateQuoteLineItem(item.id, patch),
+                              { crossPackage: isItemScopedToOtherPackage(draftQuote, item.packageId) }
+                            )}
                           {/* Extra-guest threshold, minGuests, or quantity editing + Delete */}
                           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6B655C]">
                             <div className="flex flex-wrap items-center gap-2">
@@ -3207,6 +3398,28 @@ export function QuoteImportModal({
                         Add line item
                       </button>
 
+                      {packagePercentageFees.length > 0 && (
+                        <div className="space-y-2 pt-2 border-t border-[#F0EAE0]">
+                          <div className="text-[11px] font-medium text-[#6B655C]">
+                            Package percentage charges
+                          </div>
+                          {packagePercentageFees.map((fee) => (
+                            <div
+                              key={fee.id}
+                              onClick={() => fee.evidenceId && setActiveEvidenceId(fee.evidenceId)}
+                              className="rounded-xl border border-[#E5DED2] bg-[#FAF8F4] p-3 space-y-2"
+                            >
+                              <div className="text-xs font-medium text-[#22201D]">
+                                {fee.label} ({fee.unitPrice}%)
+                              </div>
+                              {renderPercentageBasisControls(fee, (patch) =>
+                                updateQuoteLineItem(fee.id, patch)
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
                       {resolvedScopedFees.length > 0 && (
                         <div className="space-y-2 pt-2 border-t border-[#F0EAE0]">
                           <div className="text-[11px] font-medium text-[#6B655C]">
@@ -3278,6 +3491,18 @@ export function QuoteImportModal({
                       {rawAddOn && <GuestTierFields item={rawAddOn} onChange={(patch) => updateQuote((q) => ({
                         ...q, addOns: q.addOns.map((a) => a.id === addon.id ? { ...a, ...patch } : a),
                       }))} />}
+                      {rawAddOn && rawAddOn.pricingModel === 'percentage' && effectiveSelected && (
+                        <div className="mt-2 pl-6">
+                          {renderPercentageBasisControls(rawAddOn, (patch) =>
+                            updateQuote((q) => ({
+                              ...q,
+                              addOns: q.addOns.map((a) =>
+                                a.id === addon.id ? { ...a, ...patch } : a
+                              ),
+                            }))
+                          )}
+                        </div>
+                      )}
                       </div>
                       );
                     })}
