@@ -13,6 +13,7 @@ import {
   formatShortCad,
   getLocalTodayIso,
 } from '../engine/financialCalculator';
+import { getResumableDrafts } from '../engine/quoteRequest';
 import { useWorkspace } from '../store/workspaceStore';
 import { getActivePlanningTasks } from '../store/workspaceTransitions';
 import { PASTEL_TONES } from '../utils/pastelStyles';
@@ -65,14 +66,8 @@ export function OverviewView({
   // Single highest-priority next action
   const openTasks = getActivePlanningTasks(activeWorkspace).filter((task) => task.status === 'Open');
   const nextAction = openTasks.find((task) => task.priority === 'high') ?? openTasks[0];
-  const nextActionDraftVendor = nextAction?.vendorId
-    ? activeWorkspace.vendors.find(
-        (vendor) =>
-          vendor.id === nextAction.vendorId &&
-          !vendor.archived &&
-          Boolean(vendor.draftQuote),
-      )
-    : undefined;
+  const drafts = getResumableDrafts(activeWorkspace.vendors, activeWorkspace.events);
+  const resumeDraft = drafts.find((draft) => draft.vendorId === nextAction?.vendorId) ?? drafts[0];
 
   // Next unpaid payment chronologically (overdue first, then soonest dated, then undated)
   const nextPayment = useMemo(() => {
@@ -111,7 +106,7 @@ export function OverviewView({
   return (
     <div className="space-y-6">
       {/* Compact Header */}
-      <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+      <section className="space-y-4">
         <div>
           <div className="flex flex-wrap items-center gap-2 text-xs text-[#6B655C]">
             <span>{activeWorkspace.dateRangeLabel}</span>
@@ -124,12 +119,12 @@ export function OverviewView({
               </>
             )}
           </div>
-          <h1 className="mt-1 font-editorial text-2xl sm:text-3xl font-medium tracking-tight text-[#22201D]">
+          <h1 className="mt-1 font-editorial text-3xl sm:text-4xl font-medium tracking-tight text-[#22201D]">
             {pilotAccount === null ? activeWorkspace.coupleNames : activeWorkspace.name}
           </h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-3">
           <OverviewAssistant
             vendors={activeWorkspace.vendors}
             events={activeWorkspace.events}
@@ -140,18 +135,33 @@ export function OverviewView({
           <button
             type="button"
             onClick={() => onOpenQuoteImport()}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-xl bg-[#486755] text-white hover:bg-[#395344] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex min-h-12 items-center justify-center gap-2 px-4 text-sm font-medium rounded-xl border border-[#D7DED5] bg-white text-[#31493B] hover:bg-[#F3F8F5] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <FileUp className="w-4 h-4" />
             Import quote
           </button>
         </div>
+        {resumeDraft && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#D7DED5] bg-[#FFFEFA] px-4 py-3">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-[#486755]">Saved draft · Projected spend unchanged</p>
+              <h2 className="font-editorial text-xl break-words">{resumeDraft.vendorName || 'Unnamed vendor'}</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => onResumeDraft(resumeDraft.vendorId)}
+              className="rounded-xl bg-[#3E5C4B] px-4 py-3 text-sm font-semibold text-white hover:bg-[#31493B] cursor-pointer"
+            >
+              Resume review
+            </button>
+          </div>
+        )}
       </section>
 
       {/* Lead Budget Card: Projected Spend vs Target & Remaining Headroom */}
-      <section className="rounded-2xl bg-white border border-[#E5DED2] p-5 sm:p-6">
+      <section className="rounded-2xl bg-[#FFFEFA] border border-[#E5DED2] p-5 sm:p-6">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-5">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 flex-1">
+          <div className="flex flex-wrap gap-4 flex-1 [&>div]:flex-1 max-sm:[&>div:first-child]:basis-full">
             {/* Projected Spend */}
             <div>
               <div className="text-xs font-medium text-[#6B655C]">
@@ -196,7 +206,7 @@ export function OverviewView({
               {editingTarget ? (
                 <form
                   onSubmit={handleSaveTarget}
-                  className="mt-1 flex items-center gap-1.5"
+                  className="mt-1 flex flex-wrap items-center gap-1.5"
                 >
                   <input
                     type="number"
@@ -348,7 +358,7 @@ export function OverviewView({
                     </span>
                     <StatusText status={evt.status} />
                   </div>
-                  <h3 className="mt-1.5 text-base font-semibold text-[#22201D] truncate">
+                  <h3 className="mt-1.5 font-editorial text-xl text-[#22201D] truncate">
                     {evt.name}
                   </h3>
                   <div className="mt-0.5 text-xs text-[#5A544C] truncate">
@@ -452,20 +462,11 @@ export function OverviewView({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3">
-                  {nextActionDraftVendor && (
-                    <button
-                      type="button"
-                      onClick={() => onResumeDraft(nextActionDraftVendor.id)}
-                      className="font-semibold text-[#486755] hover:underline cursor-pointer"
-                    >
-                      Resume review
-                    </button>
-                  )}
                   {nextAction.vendorId ? (
                     <button
                       type="button"
                       onClick={() => onOpenVendor(nextAction.vendorId!)}
-                      className={`${nextActionDraftVendor ? 'font-medium text-[#6B655C] hover:text-[#22201D]' : 'font-semibold text-[#486755]'} hover:underline cursor-pointer`}
+                      className={`${resumeDraft?.vendorId === nextAction.vendorId ? 'font-medium text-[#6B655C] hover:text-[#22201D]' : 'font-semibold text-[#486755]'} hover:underline cursor-pointer`}
                     >
                       Open vendor
                     </button>
