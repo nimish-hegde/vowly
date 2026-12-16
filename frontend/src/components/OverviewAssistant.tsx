@@ -163,11 +163,10 @@ export function OverviewAssistant({
         type="button"
         aria-haspopup="dialog"
         onClick={openDialog}
-        className="inline-flex flex-auto min-h-12 items-center gap-2 px-4 font-semibold rounded-xl border border-[#C6DACC] bg-[#E2EEE5] text-[#284737] hover:bg-[#D5E7DA] transition-colors whitespace-nowrap cursor-pointer"
+        className="inline-flex justify-center min-h-11 text-sm items-center gap-2 px-4 font-semibold rounded-xl border border-[#C6DACC] bg-[#E2EEE5] text-[#284737] hover:bg-[#D5E7DA] transition-colors whitespace-nowrap cursor-pointer"
       >
         <Sparkles className="w-4 h-4" aria-hidden="true" />
         Ask Vowly
-        <span aria-hidden="true" className="ml-auto hidden sm:inline text-sm font-normal text-[#456250]">Resume a draft or compare quotes</span>
       </button>
 
       <dialog

@@ -5,11 +5,14 @@ import {
   Edit3,
   Plus,
   Search,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import {
   calculateQuoteFinancials,
   CATEGORY_META,
+  classifyPaymentDueStatus,
+  getLocalTodayIso,
   formatCurrency,
   formatShortCurrency,
   getVendorActiveQuote,
@@ -37,10 +40,28 @@ export function BudgetView({
   const {
     activeWorkspace,
     financials,
+    setActiveNav,
     toggleVendorAddOn,
     deleteManualExpense,
     updateWorkspaceMeta,
   } = useWorkspace();
+
+  // Use the Payments booking gate and saved dates. Limit this reminder to the next week.
+  const today = getLocalTodayIso();
+  const weekEnd = new Date(today);
+  weekEnd.setUTCDate(weekEnd.getUTCDate() + 7);
+  const cutoff = weekEnd.toISOString().slice(0, 10);
+  const bookedIds = new Set(activeWorkspace.vendors.filter(v => v.status === 'Booked').map(v => v.id));
+  const reminder = activeWorkspace.payments
+    .filter(payment => {
+      if (!bookedIds.has(payment.vendorId) || !payment.dueDate || payment.amount <= 0) return false;
+      const status = classifyPaymentDueStatus(payment, today);
+      return status === 'overdue' || status === 'due_today' ||
+        (status === 'upcoming' && payment.dueDate <= cutoff);
+    })
+    .sort((a, b) => a.dueDate!.localeCompare(b.dueDate!))[0];
+
+  const reminderStatus = reminder && classifyPaymentDueStatus(reminder, today);
 
   const [eventFilter, setEventFilter] = useState<string>('all');
   const [sourceFilter, setSourceFilter] = useState<string>(
@@ -312,7 +333,7 @@ export function BudgetView({
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#22201D]">
+          <h1 className="font-editorial text-3xl sm:text-4xl tracking-tight text-[#22201D]">
             Budget
           </h1>
           <p className="mt-0.5 text-xs text-[#6B655C]">
@@ -339,121 +360,128 @@ export function BudgetView({
         </button>
       </div>
 
-      {/* Clear Distinction: Budget Headroom vs. Amount Owed on Bookings */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="rounded-2xl bg-white border border-[#E5DED2] p-4">
-          <div className="text-xs text-[#6B655C]">Projected spend</div>
-          <div className="mt-1 font-num text-xl font-semibold text-[#22201D]">
-            {formatShortCurrency(financials.projectedSpend, activeWorkspace.currency)}
-          </div>
-          <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#6B655C]">
-            {financials.unpricedExpenseCount > 0 && (
-              <button
-                type="button"
-                onClick={() =>
-                  setSourceFilter(
-                    sourceFilter === 'Unpriced / TBD' ? 'all' : 'Unpriced / TBD'
-                  )
-                }
-                className="font-semibold text-[#9A4A06] hover:underline cursor-pointer"
-              >
-                {financials.unpricedExpenseCount} unpriced excluded
-              </button>
-            )}
-            {financials.unpricedExpenseCount > 0 && financials.incompleteEstimateCount > 0 && (
-              <span aria-hidden="true">·</span>
-            )}
-            {financials.incompleteEstimateCount > 0 && (
-              <span className="font-semibold text-[#9A4A06]">
-                {financials.incompleteEstimateCount}{' '}
-                {financials.incompleteEstimateCount === 1
-                  ? 'incomplete estimate'
-                  : 'incomplete estimates'}
-              </span>
-            )}
-            {financials.isForecastComplete && 'All items priced'}
-          </div>
-        </div>
-
-        <div className="rounded-2xl bg-white border border-[#E5DED2] p-4">
-          <div className="text-xs text-[#6B655C]">Budget headroom</div>
-          {editingTarget ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const n = parseFloat(targetInput);
-                if (!Number.isNaN(n) && n > 0) {
-                  updateWorkspaceMeta({ budgetTarget: n });
-                  setEditingTarget(false);
-                }
-              }}
-              className="mt-1 flex items-center gap-1.5"
-            >
-              <input
-                type="number"
-                value={targetInput}
-                onChange={(e) => setTargetInput(e.target.value)}
-                placeholder="Target"
-                className="w-24 rounded-lg border border-[#486755] px-2 py-1 font-num text-xs"
-              />
-              <button
-                type="submit"
-                className="px-2 py-1 rounded-lg bg-[#486755] text-white text-xs font-semibold cursor-pointer"
-              >
-                Save
-              </button>
-            </form>
-          ) : financials.remainingBudget !== null ? (
-            <>
-              <div
-                className={`mt-1 font-num text-xl font-semibold ${
-                  financials.remainingBudget < 0
-                    ? 'text-[#991B1B]'
-                    : 'text-[#234733]'
-                }`}
-              >
-                {formatShortCurrency(financials.remainingBudget, activeWorkspace.currency)}
-              </div>
-              <div className="mt-1 text-[11px] text-[#6B655C]">
-                Target {formatShortCurrency(financials.budgetTarget, activeWorkspace.currency)} − Projected
-              </div>
-            </>
-          ) : (
-            <div className="mt-1">
-              <button
-                type="button"
-                onClick={() => setEditingTarget(true)}
-                className="text-xs font-semibold text-[#486755] hover:underline cursor-pointer"
-              >
-                Set target →
-              </button>
-              <div className="text-[11px] text-[#6B655C] mt-0.5">
-                Target unknown
-              </div>
+      <section className="rounded-2xl border border-[#E5DED2] bg-[#FFFEFA] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm text-[#6B655C]">Projected spend</h2>
+            <div className="mt-1 font-num text-3xl font-semibold text-[#22201D]">
+              {formatShortCurrency(financials.projectedSpend, activeWorkspace.currency)}
             </div>
-          )}
-        </div>
+            <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[#6B655C]">
+              {financials.unpricedExpenseCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSourceFilter(
+                      sourceFilter === 'Unpriced / TBD' ? 'all' : 'Unpriced / TBD'
+                    )
+                  }
+                  className="font-semibold text-[#9A4A06] hover:underline cursor-pointer"
+                >
+                  {financials.unpricedExpenseCount} unpriced excluded
+                </button>
+              )}
+              {financials.unpricedExpenseCount > 0 && financials.incompleteEstimateCount > 0 && (
+                <span aria-hidden="true">·</span>
+              )}
+              {financials.incompleteEstimateCount > 0 && (
+                <span className="font-semibold text-[#9A4A06]">
+                  {financials.incompleteEstimateCount}{' '}
+                  {financials.incompleteEstimateCount === 1
+                    ? 'incomplete estimate'
+                    : 'incomplete estimates'}
+                </span>
+              )}
+              {financials.isForecastComplete && 'All items priced'}
+            </div>
+          </div>
 
-        <div className="rounded-2xl bg-white border border-[#E5DED2] p-4">
-          <div className="text-xs text-[#6B655C]">Booked contracts</div>
-          <div className="mt-1 font-num text-xl font-semibold text-[#22201D]">
-            {formatShortCurrency(financials.committedSpend, activeWorkspace.currency)}
+          <div className="text-sm text-[#6B655C] sm:text-right">
+            {editingTarget ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const n = parseFloat(targetInput);
+                  if (!Number.isNaN(n) && n > 0) {
+                    updateWorkspaceMeta({ budgetTarget: n });
+                    setEditingTarget(false);
+                  }
+                }}
+                className="mt-1 flex items-center gap-1.5"
+              >
+                <input
+                  type="number"
+                  value={targetInput}
+                  onChange={(e) => setTargetInput(e.target.value)}
+                  placeholder="Target"
+                  className="w-24 rounded-lg border border-[#486755] px-2 py-1 font-num text-xs"
+                />
+                <button
+                  type="submit"
+                  className="px-2 py-1 rounded-lg bg-[#486755] text-white text-xs font-semibold cursor-pointer"
+                >
+                  Save
+                </button>
+              </form>
+            ) : financials.remainingBudget !== null ? (
+              <>
+                <div>Budget target <strong className="font-num">{formatShortCurrency(financials.budgetTarget, activeWorkspace.currency)}</strong></div>
+                <div className={financials.remainingBudget < 0 ? 'text-[#991B1B]' : 'text-[#234733]'}>
+                  {formatShortCurrency(Math.abs(financials.remainingBudget), activeWorkspace.currency)}
+                  {financials.remainingBudget < 0 ? ' over target' : ' remaining'}
+                  {financials.unpricedExpenseCount > 0 && ' before unpriced items'}
+                </div>
+              </>
+            ) : (
+              <div className="mt-1">
+                <button
+                  type="button"
+                  onClick={() => setEditingTarget(true)}
+                  className="text-xs font-semibold text-[#486755] hover:underline cursor-pointer"
+                >
+                  Set target →
+                </button>
+                <div className="text-[11px] text-[#6B655C] mt-0.5">
+                  Target unknown
+                </div>
+              </div>
+            )}
           </div>
-          <div className="mt-1 text-[11px] text-[#234733]">
-            {formatShortCurrency(financials.paidToDate, activeWorkspace.currency)} paid to date
-          </div>
-        </div>
 
-        <div className="rounded-2xl bg-white border border-[#E5DED2] p-4">
-          <div className="text-xs text-[#6B655C]">Owed on bookings</div>
-          <div className="mt-1 font-num text-xl font-semibold text-[#22201D]">
-            {formatShortCurrency(financials.remainingToPay, activeWorkspace.currency)}
-          </div>
-          <div className="mt-1 text-[11px] text-[#6B655C]">
-            Booked minus paid (separate from headroom)
-          </div>
         </div>
-      </div>
+        <dl className="mt-4 flex flex-wrap gap-x-6 gap-y-2 border-t border-[#E5DED2] pt-3">
+          {([
+            ['Booked', financials.committedSpend],
+            ['Paid', financials.paidToDate],
+            ['Owed', financials.remainingToPay],
+          ] as const).map(([label, amount]) => (
+            <div key={label} className="flex-1">
+              <dt className="text-xs text-[#6B655C]">{label}</dt>
+              <dd className="font-num text-sm font-semibold">{formatShortCurrency(amount, activeWorkspace.currency)}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+
+      {reminder?.dueDate && (
+        <aside aria-label="Vowly payment reminder" className="grid grid-cols-[auto_1fr] sm:grid-cols-[auto_1fr_auto] items-baseline gap-x-3 gap-y-2 rounded-xl border border-[#D7DED5] bg-[#EDF4EE] px-4 py-3 text-sm">
+          <Sparkles aria-hidden="true" className="size-4 text-[#486755]" />
+          <div className="flex-auto">
+            <strong>
+              {formatCurrency(reminder.amount, activeWorkspace.currency)}{' '}
+              {reminderStatus === 'overdue' ? 'overdue' : reminderStatus === 'due_today' ? 'due today' : 'due soon'}{' '}
+              to {reminder.vendorName}.
+            </strong>
+            <p className="text-xs text-[#514F48]">
+              <span className="block sm:inline">{reminder.label}</span><span className="hidden sm:inline"> · </span>Due{' '}
+              {new Date(reminder.dueDate + 'T12:00:00').toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric' })}
+            </p>
+          </div>
+          <button type="button" onClick={() => setActiveNav('payments')} className="col-start-2 sm:col-start-3 text-left font-semibold text-[#31493B] hover:underline cursor-pointer">
+            View payments →
+          </button>
+        </aside>
+      )}
 
       {/* Category Breakdown Disclosure (Moved here from Overview) */}
       {financials.categoryBreakdown.length > 0 && (
