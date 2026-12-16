@@ -1,0 +1,255 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vowly — Vendor Detail Drawer</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-primary': '#3E5C4B',
+        'light-primary-hover': '#31493B',
+        'light-on-primary': '#FFFFFF',
+        'light-canvas': '#F7F4EE',
+        'light-on-canvas': '#1E1C19',
+        'light-surface': '#FFFFFF',
+        'light-on-surface': '#1E1C19',
+        'light-linen': '#EFEAE1',
+        'light-on-linen': '#1E1C19',
+        'light-rail': '#EFEAE1',
+        'light-border': '#E0D9CD',
+        'light-ink': '#1E1C19',
+        'light-muted-ink': '#686157',
+        'light-sage-soft': '#E2EFE6',
+        'light-sage-border': '#B8D6C2',
+        'light-sage-ink': '#1E3A2B',
+        'light-lavender-soft': '#EDE6F8',
+        'light-lavender-border': '#CEC0EA',
+        'light-lavender-ink': '#3E2C66',
+        'light-blush-soft': '#F7E5EB',
+        'light-blush-border': '#E5C0CE',
+        'light-blush-ink': '#66283C',
+        'light-peach-soft': '#FAE8DC',
+        'light-peach-border': '#E8C6B0',
+        'light-peach-ink': '#6B361C',
+        'light-blue-soft': '#E1EEF8',
+        'light-blue-border': '#B8D4EC',
+        'light-blue-ink': '#1E4363',
+        'light-danger-soft': '#FCE6E6',
+        'light-danger-ink': '#8F1D1D',
+        'dark-primary': '#9BC5AD',
+        'dark-primary-hover': '#87B69B',
+        'dark-on-primary': '#14281E',
+        'dark-canvas': '#181715',
+        'dark-on-canvas': '#F4EFE6',
+        'dark-surface': '#211F1C',
+        'dark-on-surface': '#F4EFE6',
+        'dark-linen': '#2A2723',
+        'dark-on-linen': '#E8E1D5',
+        'dark-rail': '#1D1B18',
+        'dark-border': '#38342F',
+        'dark-ink': '#F4EFE6',
+        'dark-muted-ink': '#A8A095',
+        'dark-sage-soft': '#213128',
+        'dark-sage-border': '#365242',
+        'dark-sage-ink': '#BFE2CE',
+        'dark-lavender-soft': '#282334',
+        'dark-lavender-border': '#443B59',
+        'dark-lavender-ink': '#D9CCF5',
+        'dark-blush-soft': '#332128',
+        'dark-blush-border': '#543541',
+        'dark-blush-ink': '#F3C6D3',
+        'dark-peach-soft': '#34261E',
+        'dark-peach-border': '#573E31',
+        'dark-peach-ink': '#F5CEB8',
+        'dark-blue-soft': '#1E2B37',
+        'dark-blue-border': '#344A5E',
+        'dark-blue-ink': '#BDD9F2',
+        'dark-danger-soft': '#3B2022',
+        'dark-danger-ink': '#F7B4B4',
+      },
+      borderRadius: {
+        'field-compact': '8px',
+        'control': '12px',
+        'panel': '16px',
+        'pill': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'xxl': '24px',
+        'section': '32px',
+      },
+      fontFamily: {
+        'display': ['"Fraunces"', 'sans-serif'],
+        'headline': ['"Fraunces"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'amount': ['"IBM Plex Mono"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '500' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '500' }],
+        'headline-lg': ['30px', { lineHeight: '38px', letterSpacing: '-0.25px', fontWeight: '500' }],
+        'headline-sm': ['18px', { lineHeight: '26px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '22px', fontWeight: '400' }],
+        'label-md': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', fontWeight: '500' }],
+        'amount-lg': ['30px', { lineHeight: '36px', fontWeight: '600' }],
+        'amount-md': ['18px', { lineHeight: '24px', fontWeight: '600' }],
+        'amount-sm': ['14px', { lineHeight: '20px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '250ms',
+        'surface-exit': '150ms',
+        'amount-update': '900ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+        'amount-update': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+        'amount-update': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script>document.addEventListener('DOMContentLoaded', () => lucide.createIcons());</script>
+</head>
+<body class="bg-light-canvas dark:bg-dark-canvas text-light-ink dark:text-dark-ink font-body antialiased">
+  <div class="relative min-h-[1024px] flex" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Background Shell -->
+    <aside class="w-64 shrink-0 min-h-[1024px] bg-light-rail dark:bg-dark-rail border-r border-light-border dark:border-dark-border p-lg flex flex-col justify-between" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="flex flex-col gap-xl">
+        <div class="flex items-center justify-between px-sm pt-xs">
+          <span class="font-headline text-headline-sm">Vowly</span>
+          <span class="font-label text-label-sm px-sm py-xs rounded-pill bg-light-linen dark:bg-dark-linen text-light-muted-ink dark:text-dark-muted-ink">CAD</span>
+        </div>
+        <nav aria-label="Background navigation" class="flex flex-col gap-xs">
+          <span class="flex items-center gap-md px-md py-sm rounded-control text-light-muted-ink dark:text-dark-muted-ink font-body text-body-md">Overview</span>
+          <span class="flex items-center gap-md px-md py-sm rounded-control text-light-muted-ink dark:text-dark-muted-ink font-body text-body-md">Events</span>
+          <span class="flex items-center gap-md px-md py-sm rounded-control text-light-muted-ink dark:text-dark-muted-ink font-body text-body-md">Budget</span>
+          <span class="flex items-center gap-md px-md py-sm rounded-control bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border font-body text-body-md font-medium">Vendors</span>
+          <span class="flex items-center gap-md px-md py-sm rounded-control text-light-muted-ink dark:text-dark-muted-ink font-body text-body-md">Payments</span>
+        </nav>
+      </div>
+    </aside>
+
+    <main class="flex-1 min-w-0 p-section">
+      <h1 class="font-headline text-headline-lg">Vendors</h1>
+    </main>
+
+    <!-- Scrim + Right-Aligned Vendor Detail Drawer -->
+    <div class="fixed inset-0 z-30 flex justify-end bg-dark-canvas/60">
+      <section role="dialog" aria-labelledby="drawer-vendor-title" class="w-full max-w-xl min-h-[1024px] bg-light-surface dark:bg-dark-surface border-l border-light-border dark:border-dark-border shadow-2xl flex flex-col justify-between" data-stitch-vh="min-h-[1024px]===min-h-screen">
+        <div>
+          <!-- Drawer Header -->
+          <header class="p-xxl border-b border-light-border dark:border-dark-border flex items-start justify-between gap-md">
+            <div class="flex flex-col gap-xs">
+              <div class="flex items-center gap-sm">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-light-muted-ink dark:text-dark-muted-ink">Catering &amp; Food</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm px-sm py-xs rounded-pill bg-light-sage-soft dark:bg-dark-sage-soft text-light-sage-ink dark:text-dark-sage-ink">Booked</span>
+              </div>
+              <h2 id="drawer-vendor-title" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-light-ink dark:text-dark-ink mt-xs">Oakwood Estate Catering</h2>
+              <span data-design-text-token="label-sm" class="self-start font-label text-label-sm px-sm py-xs rounded-pill bg-light-lavender-soft dark:bg-dark-lavender-soft text-light-lavender-ink dark:text-dark-lavender-ink mt-xs">Garden Reception</span>
+            </div>
+            <button type="button" aria-label="Close drawer" class="w-9 h-9 rounded-field-compact border border-light-border dark:border-dark-border flex items-center justify-center text-light-muted-ink dark:text-dark-muted-ink hover:bg-light-linen dark:hover:bg-dark-linen">
+              <i data-lucide="x" class="w-4 h-4" aria-hidden="true"></i>
+            </button>
+          </header>
+
+          <!-- Total Banner -->
+          <div class="px-xxl py-xl bg-light-linen dark:bg-dark-linen border-b border-light-border dark:border-dark-border flex items-baseline justify-between gap-md">
+            <div>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-muted-ink dark:text-dark-muted-ink">Booked total</span>
+              <p data-design-text-token="amount-lg" class="font-amount text-amount-lg tabular-nums text-light-ink dark:text-dark-ink mt-xs">$19,000.95 CAD</p>
+            </div>
+            <span data-design-text-token="label-md" class="font-label text-label-md text-light-muted-ink dark:text-dark-muted-ink">Includes est. 13% tax ($1,151)</span>
+          </div>
+
+          <!-- Drawer Body -->
+          <div class="p-xxl flex flex-col gap-xl">
+            <!-- Status & Actions -->
+            <div class="flex flex-wrap items-center justify-between gap-md pb-lg border-b border-light-border dark:border-dark-border">
+              <label class="flex items-center gap-sm">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-light-muted-ink dark:text-dark-muted-ink">Status</span>
+                <select class="rounded-control border border-light-border dark:border-dark-border bg-light-canvas dark:bg-dark-canvas text-light-ink dark:text-dark-ink px-md py-xs font-body text-body-md">
+                  <option selected>Booked</option>
+                  <option>Quoted</option>
+                  <option>Archived</option>
+                </select>
+              </label>
+              <div class="flex items-center gap-sm">
+                <button type="button" class="px-md py-xs rounded-control border border-light-border dark:border-dark-border bg-light-canvas dark:bg-dark-canvas text-light-ink dark:text-dark-ink font-body text-body-md font-medium hover:bg-light-linen dark:hover:bg-dark-linen">Edit quote</button>
+                <button type="button" class="px-md py-xs rounded-control bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-body text-body-md font-semibold">Import revision</button>
+              </div>
+            </div>
+
+            <!-- Quote Breakdown -->
+            <div class="rounded-panel border border-light-border dark:border-dark-border bg-light-canvas dark:bg-dark-canvas p-xl flex flex-col gap-md">
+              <div class="flex items-center justify-between">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-light-ink dark:text-dark-ink">Latest quote</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-muted-ink dark:text-dark-muted-ink">Dec 1, 2026</span>
+              </div>
+              <div class="flex items-baseline justify-between pt-sm border-t border-light-border dark:border-dark-border">
+                <div>
+                  <p data-design-text-token="body-md" class="font-body text-body-md text-light-ink dark:text-dark-ink">Plated dinner</p>
+                  <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-muted-ink dark:text-dark-muted-ink">$50/guest × 150 guests (locked)</p>
+                </div>
+                <span data-design-text-token="amount-sm" class="font-amount text-amount-sm tabular-nums text-light-ink dark:text-dark-ink">$7,500.00</span>
+              </div>
+            </div>
+
+            <!-- Progressive Disclosure Sections -->
+            <div class="rounded-panel border border-light-border dark:border-dark-border divide-y divide-light-border dark:divide-dark-border overflow-hidden">
+              <details class="p-lg">
+                <summary class="list-none cursor-pointer flex items-center justify-between font-body text-body-md font-medium text-light-ink dark:text-dark-ink">
+                  <span>What’s included &amp; terms (3)</span>
+                  <i data-lucide="chevron-right" class="w-4 h-4 text-light-muted-ink dark:text-dark-muted-ink" aria-hidden="true"></i>
+                </summary>
+              </details>
+              <details class="p-lg">
+                <summary class="list-none cursor-pointer flex items-center justify-between font-body text-body-md font-medium text-light-ink dark:text-dark-ink">
+                  <span>Original message &amp; PDF</span>
+                  <i data-lucide="chevron-right" class="w-4 h-4 text-light-muted-ink dark:text-dark-muted-ink" aria-hidden="true"></i>
+                </summary>
+              </details>
+              <details class="p-lg">
+                <summary class="list-none cursor-pointer flex items-center justify-between font-body text-body-md font-medium text-light-ink dark:text-dark-ink">
+                  <span>Revision history (1)</span>
+                  <i data-lucide="chevron-right" class="w-4 h-4 text-light-muted-ink dark:text-dark-muted-ink" aria-hidden="true"></i>
+                </summary>
+              </details>
+            </div>
+
+            <!-- Couple Notes -->
+            <label class="flex flex-col gap-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-muted-ink dark:text-dark-muted-ink">Notes for Maya &amp; Jordan</span>
+              <textarea rows="2" placeholder="Add a reminder or question for your next call…" class="w-full rounded-control border border-light-border dark:border-dark-border bg-light-canvas dark:bg-dark-canvas text-light-ink dark:text-dark-ink p-md font-body text-body-md placeholder:text-light-muted-ink dark:placeholder:text-dark-muted-ink"></textarea>
+            </label>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+
+</body></html>

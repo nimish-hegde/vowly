@@ -1,0 +1,244 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vowly — Create Event (Dark)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-primary': '#3E5C4B',
+        'light-primary-hover': '#31493B',
+        'light-on-primary': '#FFFFFF',
+        'light-canvas': '#F7F4EE',
+        'light-on-canvas': '#1E1C19',
+        'light-surface': '#FFFFFF',
+        'light-on-surface': '#1E1C19',
+        'light-linen': '#EFEAE1',
+        'light-on-linen': '#1E1C19',
+        'light-rail': '#EFEAE1',
+        'light-border': '#E0D9CD',
+        'light-ink': '#1E1C19',
+        'light-muted-ink': '#686157',
+        'light-sage-soft': '#E2EFE6',
+        'light-sage-border': '#B8D6C2',
+        'light-sage-ink': '#1E3A2B',
+        'light-lavender-soft': '#EDE6F8',
+        'light-lavender-border': '#CEC0EA',
+        'light-lavender-ink': '#3E2C66',
+        'light-blush-soft': '#F7E5EB',
+        'light-blush-border': '#E5C0CE',
+        'light-blush-ink': '#66283C',
+        'light-peach-soft': '#FAE8DC',
+        'light-peach-border': '#E8C6B0',
+        'light-peach-ink': '#6B361C',
+        'light-blue-soft': '#E1EEF8',
+        'light-blue-border': '#B8D4EC',
+        'light-blue-ink': '#1E4363',
+        'light-danger-soft': '#FCE6E6',
+        'light-danger-ink': '#8F1D1D',
+        'dark-primary': '#9BC5AD',
+        'dark-primary-hover': '#87B69B',
+        'dark-on-primary': '#14281E',
+        'dark-canvas': '#181715',
+        'dark-on-canvas': '#F4EFE6',
+        'dark-surface': '#211F1C',
+        'dark-on-surface': '#F4EFE6',
+        'dark-linen': '#2A2723',
+        'dark-on-linen': '#E8E1D5',
+        'dark-rail': '#1D1B18',
+        'dark-border': '#38342F',
+        'dark-ink': '#F4EFE6',
+        'dark-muted-ink': '#A8A095',
+        'dark-sage-soft': '#213128',
+        'dark-sage-border': '#365242',
+        'dark-sage-ink': '#BFE2CE',
+        'dark-lavender-soft': '#282334',
+        'dark-lavender-border': '#443B59',
+        'dark-lavender-ink': '#D9CCF5',
+        'dark-blush-soft': '#332128',
+        'dark-blush-border': '#543541',
+        'dark-blush-ink': '#F3C6D3',
+        'dark-peach-soft': '#34261E',
+        'dark-peach-border': '#573E31',
+        'dark-peach-ink': '#F5CEB8',
+        'dark-blue-soft': '#1E2B37',
+        'dark-blue-border': '#344A5E',
+        'dark-blue-ink': '#BDD9F2',
+        'dark-danger-soft': '#3B2022',
+        'dark-danger-ink': '#F7B4B4',
+      },
+      borderRadius: {
+        'field-compact': '8px',
+        'control': '12px',
+        'panel': '16px',
+        'pill': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'xxl': '24px',
+        'section': '32px',
+      },
+      fontFamily: {
+        'display': ['"Fraunces"', 'sans-serif'],
+        'headline': ['"Fraunces"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'amount': ['"IBM Plex Mono"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '500' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '500' }],
+        'headline-lg': ['30px', { lineHeight: '38px', letterSpacing: '-0.25px', fontWeight: '500' }],
+        'headline-sm': ['18px', { lineHeight: '26px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '22px', fontWeight: '400' }],
+        'label-md': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', fontWeight: '500' }],
+        'amount-lg': ['30px', { lineHeight: '36px', fontWeight: '600' }],
+        'amount-md': ['18px', { lineHeight: '24px', fontWeight: '600' }],
+        'amount-sm': ['14px', { lineHeight: '20px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '250ms',
+        'surface-exit': '150ms',
+        'amount-update': '900ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+        'amount-update': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+        'amount-update': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script>document.addEventListener('DOMContentLoaded', () => lucide.createIcons());</script>
+</head>
+<body class="bg-light-canvas dark:bg-dark-canvas text-light-ink dark:text-dark-ink font-body antialiased">
+  <div class="relative min-h-[1024px] flex" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Background Shell -->
+    <aside class="w-64 shrink-0 min-h-[1024px] bg-light-rail dark:bg-dark-rail border-r border-light-border dark:border-dark-border p-lg flex flex-col justify-between" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="flex flex-col gap-xl">
+        <div class="flex items-center justify-between px-sm pt-xs">
+          <span class="font-headline text-headline-sm">Vowly</span>
+          <span class="font-label text-label-sm px-sm py-xs rounded-pill bg-light-linen dark:bg-dark-linen text-light-muted-ink dark:text-dark-muted-ink">CAD</span>
+        </div>
+        <nav aria-label="Background navigation" class="flex flex-col gap-xs">
+          <span class="flex items-center gap-md px-md py-sm rounded-control text-light-muted-ink dark:text-dark-muted-ink font-body text-body-md">Overview</span>
+          <span class="flex items-center gap-md px-md py-sm rounded-control bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border font-body text-body-md font-medium">Events</span>
+          <span class="flex items-center gap-md px-md py-sm rounded-control text-light-muted-ink dark:text-dark-muted-ink font-body text-body-md">Budget</span>
+          <span class="flex items-center gap-md px-md py-sm rounded-control text-light-muted-ink dark:text-dark-muted-ink font-body text-body-md">Vendors</span>
+          <span class="flex items-center gap-md px-md py-sm rounded-control text-light-muted-ink dark:text-dark-muted-ink font-body text-body-md">Payments</span>
+        </nav>
+      </div>
+    </aside>
+
+    <main class="flex-1 min-w-0 p-section">
+      <h1 class="font-headline text-headline-lg">Events</h1>
+    </main>
+
+    <!-- Centered Modal Overlay -->
+    <div class="fixed inset-0 z-30 flex items-center justify-center p-lg bg-dark-canvas/60">
+      <section role="dialog" aria-labelledby="create-event-title" class="w-full max-w-lg rounded-panel border border-light-border dark:border-dark-border bg-light-surface dark:bg-dark-surface shadow-2xl overflow-hidden">
+        <header class="flex items-start justify-between gap-md p-xl border-b border-light-border dark:border-dark-border">
+          <div>
+            <h2 id="create-event-title" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-light-ink dark:text-dark-ink">Create event</h2>
+            <p data-design-text-token="label-md" class="font-label text-label-md text-light-muted-ink dark:text-dark-muted-ink mt-xs">
+              Add a ceremony, dinner, or celebration to track its guests and vendors.
+            </p>
+          </div>
+          <button type="button" aria-label="Close modal" class="w-8 h-8 rounded-field-compact border border-light-border dark:border-dark-border flex items-center justify-center text-light-muted-ink dark:text-dark-muted-ink hover:bg-light-linen dark:hover:bg-dark-linen">
+            <i data-lucide="x" class="w-4 h-4" aria-hidden="true"></i>
+          </button>
+        </header>
+
+        <form class="p-xl flex flex-col gap-md">
+          <label class="flex flex-col gap-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-light-muted-ink dark:text-dark-muted-ink">Event name</span>
+            <input type="text" placeholder="e.g., Sangeet, Welcome Dinner, Reception" class="w-full rounded-control border border-light-border dark:border-dark-border bg-light-canvas dark:bg-dark-canvas text-light-ink dark:text-dark-ink placeholder:text-light-muted-ink dark:placeholder:text-dark-muted-ink px-md py-sm font-body text-body-md focus:border-light-primary dark:focus:border-dark-primary focus:ring-0">
+          </label>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-md">
+            <label class="flex flex-col gap-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-muted-ink dark:text-dark-muted-ink">Date (optional)</span>
+              <input type="text" placeholder="yyyy-mm-dd" class="w-full rounded-control border border-light-border dark:border-dark-border bg-light-canvas dark:bg-dark-canvas text-light-ink dark:text-dark-ink placeholder:text-light-muted-ink dark:placeholder:text-dark-muted-ink px-md py-sm font-body text-body-md focus:border-light-primary dark:focus:border-dark-primary focus:ring-0">
+            </label>
+            <label class="flex flex-col gap-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-muted-ink dark:text-dark-muted-ink">Time window</span>
+              <input type="text" placeholder="e.g., 6:00 PM – 11:30 PM" class="w-full rounded-control border border-light-border dark:border-dark-border bg-light-canvas dark:bg-dark-canvas text-light-ink dark:text-dark-ink placeholder:text-light-muted-ink dark:placeholder:text-dark-muted-ink px-md py-sm font-body text-body-md focus:border-light-primary dark:focus:border-dark-primary focus:ring-0">
+            </label>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-md">
+            <label class="flex flex-col gap-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-muted-ink dark:text-dark-muted-ink">Planned guest count</span>
+              <input type="text" placeholder="Leave blank if TBD" class="w-full rounded-control border border-light-border dark:border-dark-border bg-light-canvas dark:bg-dark-canvas text-light-ink dark:text-dark-ink placeholder:text-light-muted-ink dark:placeholder:text-dark-muted-ink px-md py-sm font-body text-body-md focus:border-light-primary dark:focus:border-dark-primary focus:ring-0">
+            </label>
+            <label class="flex flex-col gap-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-muted-ink dark:text-dark-muted-ink">Event budget target</span>
+              <input type="text" placeholder="Leave blank if TBD" class="w-full rounded-control border border-light-border dark:border-dark-border bg-light-canvas dark:bg-dark-canvas text-light-ink dark:text-dark-ink placeholder:text-light-muted-ink dark:placeholder:text-dark-muted-ink px-md py-sm font-body text-body-md focus:border-light-primary dark:focus:border-dark-primary focus:ring-0">
+            </label>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-md">
+            <label class="flex flex-col gap-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-muted-ink dark:text-dark-muted-ink">Location</span>
+              <input type="text" placeholder="Venue or city" class="w-full rounded-control border border-light-border dark:border-dark-border bg-light-canvas dark:bg-dark-canvas text-light-ink dark:text-dark-ink placeholder:text-light-muted-ink dark:placeholder:text-dark-muted-ink px-md py-sm font-body text-body-md focus:border-light-primary dark:focus:border-dark-primary focus:ring-0">
+            </label>
+            <label class="flex flex-col gap-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-muted-ink dark:text-dark-muted-ink">Planning status</span>
+              <select class="w-full rounded-control border border-light-border dark:border-dark-border bg-light-canvas dark:bg-dark-canvas text-light-ink dark:text-dark-ink px-md py-sm font-body text-body-md focus:border-light-primary dark:focus:border-dark-primary focus:ring-0">
+                <option selected>Early planning</option>
+                <option>In progress</option>
+                <option>Confirmed</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="flex flex-col gap-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-light-muted-ink dark:text-dark-muted-ink">Card color accent</span>
+            <div class="flex flex-wrap gap-sm">
+              <button type="button" class="px-md py-xs rounded-pill border border-light-sage-border dark:border-dark-sage-border bg-light-sage-soft dark:bg-dark-sage-soft text-light-sage-ink dark:text-dark-sage-ink font-label text-label-sm">Sage</button>
+              <button type="button" aria-pressed="true" class="px-md py-xs rounded-pill border-2 border-light-lavender-ink dark:border-dark-lavender-ink bg-light-lavender-soft dark:bg-dark-lavender-soft text-light-lavender-ink dark:text-dark-lavender-ink font-label text-label-sm font-semibold">Lilac</button>
+              <button type="button" class="px-md py-xs rounded-pill border border-light-blush-border dark:border-dark-blush-border bg-light-blush-soft dark:bg-dark-blush-soft text-light-blush-ink dark:text-dark-blush-ink font-label text-label-sm">Blush</button>
+              <button type="button" class="px-md py-xs rounded-pill border border-light-peach-border dark:border-dark-peach-border bg-light-peach-soft dark:bg-dark-peach-soft text-light-peach-ink dark:text-dark-peach-ink font-label text-label-sm">Peach</button>
+              <button type="button" class="px-md py-xs rounded-pill border border-light-powder-border dark:border-dark-powder-border bg-light-powder-soft dark:bg-dark-powder-soft text-light-powder-ink dark:text-dark-powder-ink font-label text-label-sm">Powder Blue</button>
+            </div>
+          </div>
+
+          <label class="flex flex-col gap-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-light-muted-ink dark:text-dark-muted-ink">Notes</span>
+            <textarea rows="2" placeholder="Optional timing, dress code, or venue notes..." class="w-full rounded-control border border-light-border dark:border-dark-border bg-light-canvas dark:bg-dark-canvas text-light-ink dark:text-dark-ink placeholder:text-light-muted-ink dark:placeholder:text-dark-muted-ink p-md font-body text-body-md focus:border-light-primary dark:focus:border-dark-primary focus:ring-0"></textarea>
+          </label>
+        </form>
+
+        <footer class="flex items-center justify-end gap-sm p-xl border-t border-light-border dark:border-dark-border bg-light-linen dark:bg-dark-linen">
+          <button type="button" class="px-lg py-sm rounded-control border border-light-border dark:border-dark-border bg-light-surface dark:bg-dark-surface text-light-ink dark:text-dark-ink font-body text-body-md font-medium">Cancel</button>
+          <button type="button" class="px-lg py-sm rounded-control bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary hover:bg-light-primary-hover dark:hover:bg-dark-primary-hover font-body text-body-md font-semibold">Create event</button>
+        </footer>
+      </section>
+    </div>
+  </div>
+
+
+</body></html>
