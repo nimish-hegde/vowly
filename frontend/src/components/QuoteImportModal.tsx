@@ -1261,11 +1261,17 @@ export function QuoteImportModal({
   const unresolvedScopedFees = scopedFees.filter(
     (fee) => fee.status === 'unconfirmed'
   );
+  const unresolvedMandatoryScopedFees = unresolvedScopedFees.filter(
+    (fee) => fee.mandatory
+  );
+  const unresolvedOptionalScopedFees = unresolvedScopedFees.filter(
+    (fee) => !fee.mandatory
+  );
   const resolvedScopedFees = scopedFees.filter(
     (fee) => fee.status !== 'unconfirmed'
   );
 
-  const nextReviewFee = unresolvedScopedFees.find(fee => fee.mandatory);
+  const nextReviewFee = unresolvedMandatoryScopedFees[0];
   const feeEvidence = nextReviewFee?.evidenceId
     ? draftQuote?.evidenceSpans.find(span => span.id === nextReviewFee.evidenceId)
     : undefined;
@@ -1279,18 +1285,19 @@ export function QuoteImportModal({
   const focusFeeInput = (fee: (typeof scopedFees)[number]) => {
     if (fee.evidenceId) setActiveEvidenceId(fee.evidenceId);
     collapseGuide();
-    const focusTarget = () => {
+    if (!fee.mandatory) setShowLineItemEditor(true);
+    const focusTarget = (allowFallback: boolean) => {
       const target = document.getElementById(getFeeInputId(fee.id));
       if (target) {
         target.scrollIntoView({ block: 'center' });
         target.focus();
-      } else {
+      } else if (allowFallback) {
         const attention = document.getElementById(`${reviewGuideId}-attention`);
         (attention?.querySelector<HTMLElement>('input:enabled, select:enabled, button:enabled') ?? attention)?.focus();
       }
     };
-    focusTarget();
-    requestAnimationFrame(focusTarget);
+    focusTarget(false);
+    requestAnimationFrame(() => focusTarget(true));
   };
 
   const reviewNextItem = () => {
@@ -2762,7 +2769,7 @@ export function QuoteImportModal({
                     )}
 
                     {/* Unconfirmed Mandatory Fees (quote-wide + selected package) */}
-                    {unresolvedScopedFees.map(renderFeeEditor)}
+                    {unresolvedMandatoryScopedFees.map(renderFeeEditor)}
 
                     {/* Unresolved Percentage Calculation Bases (line items, package percentage fees, selected add-ons) */}
                     {unresolvedPercentageLineItems.map((item) => {
@@ -3084,7 +3091,7 @@ export function QuoteImportModal({
                               <div className="font-medium text-[#22201D]">{fee.label}</div>
                               <div className="text-[11px] text-[#8C6A3B] mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                                 <span>
-                                  {fee.mandatory ? 'Mandatory fee' : 'Unresolved fee'} · Excluded from total
+                                  {fee.mandatory ? 'Mandatory fee' : 'Optional fee'} · Excluded from total
                                 </span>
                                 <button
                                   type="button"
@@ -3547,6 +3554,15 @@ export function QuoteImportModal({
                               )}
                             </div>
                           ))}
+                        </div>
+                      )}
+
+                      {unresolvedOptionalScopedFees.length > 0 && (
+                        <div className="space-y-2 pt-2 border-t border-[#F0EAE0]">
+                          <div className="text-[11px] font-medium text-[#6B655C]">
+                            Optional unpriced fees
+                          </div>
+                          {unresolvedOptionalScopedFees.map(renderFeeEditor)}
                         </div>
                       )}
 
