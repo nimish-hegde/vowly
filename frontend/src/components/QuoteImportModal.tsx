@@ -1274,13 +1274,32 @@ export function QuoteImportModal({
     if (guide.current && window.matchMedia('(max-width: 1023px)').matches) guide.current.open = false;
   };
 
+  const getFeeInputId = (feeId: string) => `${reviewGuideId}-fee-${feeId}`;
+
+  const focusFeeInput = (fee: (typeof scopedFees)[number]) => {
+    if (fee.evidenceId) setActiveEvidenceId(fee.evidenceId);
+    collapseGuide();
+    const focusTarget = () => {
+      const target = document.getElementById(getFeeInputId(fee.id));
+      if (target) {
+        target.scrollIntoView({ block: 'center' });
+        target.focus();
+      } else {
+        const attention = document.getElementById(`${reviewGuideId}-attention`);
+        (attention?.querySelector<HTMLElement>('input:enabled, select:enabled, button:enabled') ?? attention)?.focus();
+      }
+    };
+    focusTarget();
+    requestAnimationFrame(focusTarget);
+  };
+
   const reviewNextItem = () => {
     if (nextReviewFee?.evidenceId) setActiveEvidenceId(nextReviewFee.evidenceId);
     collapseGuide();
     if (!nextReviewFee && eventRequired) setShowVendorDetails(true);
     const focusTarget = () => {
       const attention = document.getElementById(`${reviewGuideId}-attention`);
-      const target = nextReviewFee ? document.getElementById(`${reviewGuideId}-fee`)
+      const target = nextReviewFee ? document.getElementById(getFeeInputId(nextReviewFee.id))
         : eventRequired ? document.getElementById(`${reviewGuideId}-events`)?.querySelector<HTMLButtonElement>('button:enabled')
         : document.getElementById('review-vendor-prompt');
       (target ?? attention?.querySelector<HTMLElement>('input:enabled, select:enabled, button:enabled') ?? attention)?.focus();
@@ -1313,7 +1332,7 @@ export function QuoteImportModal({
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <input
-          id={fee.id === nextReviewFee?.id ? `${reviewGuideId}-fee` : undefined}
+          id={getFeeInputId(fee.id)}
           type="number"
           aria-label={`Confirmed amount for ${fee.label}`}
           placeholder="Confirmed amount"
@@ -2397,7 +2416,7 @@ export function QuoteImportModal({
                       </div>
                     </div>
 
-                    <div className="text-right">
+                    <div className="text-right ml-auto">
                       <div className="text-[11px] font-medium text-[#6B655C]">
                         {calc.isEstimateComplete ? 'Estimated total' : 'Known total so far'}
                       </div>
@@ -2406,6 +2425,19 @@ export function QuoteImportModal({
                           decimals: 2,
                         })}
                       </div>
+                      {!calc.isEstimateComplete && (
+                        <div className="text-[11px] text-[#6B655C] mt-0.5">
+                          {formatCurrency(calc.preTaxTotal, calc.currencyLabel, {
+                            decimals: Number.isInteger(calc.preTaxTotal) ? 0 : 2,
+                          })}{' '}
+                          before tax
+                          {calc.unresolvedMandatoryFeesCount > 0
+                            ? ` · ${calc.unresolvedMandatoryFeesCount} mandatory ${calc.unresolvedMandatoryFeesCount === 1 ? 'fee' : 'fees'} excluded`
+                            : unresolvedScopedFees.length > 0
+                              ? ` · ${unresolvedScopedFees.length} ${unresolvedScopedFees.length === 1 ? 'fee' : 'fees'} excluded`
+                              : ''}
+                        </div>
+                      )}
                       {calc.negotiatedSavings > 0 && (
                         <div className="inline-flex items-center gap-1 mt-1 text-xs font-semibold text-[#234733] bg-[#DFEFE4] px-2.5 py-0.5 rounded-full">
                           <Tag className="w-3 h-3" />
@@ -3034,6 +3066,43 @@ export function QuoteImportModal({
                     </div>
                   ))}
 
+                    <div className="py-2 flex items-center justify-between gap-3">
+                      <span className="font-medium text-[#22201D]">Known subtotal</span>
+                      <span className="font-num font-semibold text-[#22201D] whitespace-nowrap">
+                        {formatCurrency(calc.preTaxTotal, calc.currencyLabel, { decimals: 2 })}
+                      </span>
+                    </div>
+
+                    {unresolvedScopedFees.length > 0 && (
+                      <div className="py-2.5 space-y-2">
+                        {unresolvedScopedFees.map((fee) => (
+                          <div
+                            key={fee.id}
+                            className="rounded-lg bg-[#FFF9ED] border border-[#F5E0B7]/80 px-3 py-2 flex items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-medium text-[#22201D]">{fee.label}</div>
+                              <div className="text-[11px] text-[#8C6A3B] mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                                <span>
+                                  {fee.mandatory ? 'Mandatory fee' : 'Unresolved fee'} · Excluded from total
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => focusFeeInput(fee)}
+                                  className="text-[#3A5A46] underline underline-offset-2 font-medium hover:text-[#2F4A39] cursor-pointer"
+                                >
+                                  Review fee
+                                </button>
+                              </div>
+                            </div>
+                            <div className="text-xs font-semibold text-[#B45309] shrink-0 whitespace-nowrap">
+                              Price TBD
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
                     {calc.gratuityAmount > 0 && (
                       <div className="py-2 flex items-center justify-between text-[#6B655C]">
                         <span>
@@ -3131,6 +3200,23 @@ export function QuoteImportModal({
                           </div>
                         </div>
                       )}
+                    </div>
+                  </div>
+
+                  <div className="border-t border-[#D8D3C8] pt-3 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-semibold text-[#22201D]">
+                        {calc.isEstimateComplete ? 'Estimated total' : 'Known total so far'}
+                      </div>
+                      {!calc.isEstimateComplete && unresolvedScopedFees.length > 0 && (
+                        <div className="text-[11px] text-[#6B655C]">
+                          Excludes {unresolvedScopedFees.length} unresolved{' '}
+                          {unresolvedScopedFees.length === 1 ? 'fee' : 'fees'}
+                        </div>
+                      )}
+                    </div>
+                    <div className="font-num text-sm font-bold text-[#1F3A2B] whitespace-nowrap">
+                      {formatCurrency(calc.estimatedAllInTotal, calc.currencyLabel, { decimals: 2 })}
                     </div>
                   </div>
 
